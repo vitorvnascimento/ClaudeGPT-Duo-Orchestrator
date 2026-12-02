@@ -288,6 +288,20 @@ describe("delegação ao gemini", () => {
     assert.ok(store.loadTask(String(out.summary.runId), String(out.summary.taskId))?.worktreeId); // identidade passa a ser gravada
   });
 
+  it("a task saved before worktreeId that started dirty resumes at its snapshot commit", async () => {
+    const WIN = { verified: [{ version: "1.5.3", platform: "win32" as const }], platform: "win32" as const, gate: WIN_GATE };
+    const s = setup();
+    writeFileSync(join(s.root, "src", "app.ts"), "export const app = 2;\n"); // início sujo: HEAD da worktree = snapshot
+    const first = await run(s, req(), { FAKE_AGY_AUTH: "apikey" }, WIN);
+    assert.equal(first.summary.state, "blocked", JSON.stringify(first.summary));
+    const store = new Store(s.root);
+    const t = store.loadTask(String(first.summary.runId), String(first.summary.taskId))!;
+    assert.ok(t.base?.snapshot, "snapshot do início sujo");
+    delete t.worktreeId; store.saveTask(t);
+    const out = await resume(s, String(t.taskId), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 8;\n" }) }, WIN);
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+  });
+
   it("a resume whose saved worktree path now holds another linked checkout blocks", async () => {
     const s = setup();
     const first = await run(s, req(), { FAKE_AGY_AUTH: "apikey" });
@@ -636,6 +650,20 @@ describe("conferência pós-tarefa: falha fechado (revisão)", () => {
     t.pids = { bridge: deadPid(), child: deadPid() };
     store.saveTask(t);
     refreshInterrupted(store, t.taskId, s.env);
+    const fresh = task(s, t.taskId);
+    assert.equal(fresh.drift?.status, "complete", JSON.stringify(fresh.drift));
+    assert.equal(fresh.pids.child, null);
+  });
+
+  it("the PID the caller confirmed dead is cleared even if the number is reused before the commit", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    startDrift(t, s.root, s.env, "attempt-reuse");
+    t.state = "running";
+    t.pids = { bridge: deadPid(), child: process.pid }; // número já reaproveitado por um processo vivo
+    store.saveTask(t);
+    finishDrift(store, t, s.env, { executorAlive: false, recovery: true });
     const fresh = task(s, t.taskId);
     assert.equal(fresh.drift?.status, "complete", JSON.stringify(fresh.drift));
     assert.equal(fresh.pids.child, null);

@@ -32,15 +32,47 @@ export function gitBin(): string {
 }
 
 /** Hooks e fsmonitor desligados em toda chamada interna: um hook no escopo de escrita (core.hooksPath relativo)
- * editado pelo executor rodaria fora da contenção, com as permissões da ponte (ex.: post-index-change no git add). */
-export const NO_HOOKS = ["-c", `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`, "-c", "core.fsmonitor=false"];
+ * editado pelo executor rodaria fora da contenção, com as permissões da ponte (ex.: post-index-change no git add).
+ * `core.fsmonitor=` vazio: o git novo lê como false e o antigo (< 2.36, onde o valor é um caminho) como sem hook. */
+export const NO_HOOKS = ["-c", `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`, "-c", "core.fsmonitor="];
+
+/** NO_HOOKS mais cada hook de config (`hook.<nome>.*`, Git ≥ 2.36), que ignora core.hooksPath e roda até no
+ * `git status`: desliga um a um pelo nome (o vazio inclusive). Falha fechado (lança) quando a lista pode estar
+ * incompleta: consulta que não termina com 0 (timeout, saída grande, config ilegível) ou nome que `-c` não
+ * representa (`=` no nome, bytes fora do UTF-8). */
+export function noHooks(cwd: string): string[] {
+  // só o `git config` lê GIT_CONFIG; o comando protegido lê a pilha normal (no Windows o nome ignora caixa)
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => (process.platform === "win32" ? k.toUpperCase() : k) !== "GIT_CONFIG"));
+  const r = spawnSync(gitBin(), ["config", "--list", "--name-only", "-z"], { cwd, env, timeout: 30_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+  if (r.error || r.status !== 0) throw new HookPreflightError(`não foi possível listar a config do git para desligar os hooks: ${r.error?.message ?? String(r.stderr ?? "")}`);
+  const names = new Set<string>();
+  let from = 0;
+  while (from < r.stdout.length) {
+    let end = r.stdout.indexOf(0, from); if (end < 0) end = r.stdout.length;
+    const raw = r.stdout.subarray(from, end), key = raw.toString("utf8");
+    from = end + 1;
+    if (!key.startsWith("hook.") || key.lastIndexOf(".") < 5) continue;
+    if (!Buffer.from(key, "utf8").equals(raw)) throw new HookPreflightError("hook de config com nome fora do UTF-8 não pode ser desligado");
+    const name = key.slice(5, key.lastIndexOf("."));
+    if (name.includes("=")) throw new HookPreflightError(`hook de config com '=' no nome não pode ser desligado: ${name}`);
+    names.add(name);
+  }
+  return [...NO_HOOKS, ...[...names].flatMap((name) => ["-c", `hook.${name}.enabled=false`])];
+}
+
+/** Recusa da conferência de hooks: não é "fora de um repositório" e nunca deve virar fallback de caminho. */
+export class HookPreflightError extends Error {}
 
 export function git(cwd: string, args: string[], timeoutMs = 60_000) {
-  return runQuick(gitBin(), [...NO_HOOKS, ...args], { cwd, timeoutMs });
+  let off: string[];
+  try { off = noHooks(cwd); }
+  catch (error) { const message = (error as Error).message; return { ok: false, code: null, stdout: "", stderr: message, error: message, preflight: error instanceof HookPreflightError }; }
+  return { ...runQuick(gitBin(), [...off, ...args], { cwd, timeoutMs }), preflight: false };
 }
 
 export function repoRoot(cwd: string): string | null {
   const r = git(cwd, ["rev-parse", "--show-toplevel"]);
+  if (r.preflight) throw new Error(r.stderr); // nunca cai para outra raiz por causa da recusa
   return r.ok ? r.stdout.trim() : null;
 }
 
@@ -239,7 +271,9 @@ export function isLinkedWorktree(root: string, path: string): boolean {
 }
 
 export function worktreeAdd(root: string, path: string, commit: string) {
-  return git(root, ["worktree", "add", "--detach", path, commit], 120_000);
+  // Só registra; o checkout roda dentro do destino, com a config dele (includeIf gitdir pode trazer outros hooks).
+  const added = git(root, ["worktree", "add", "--detach", "--no-checkout", path, commit], 120_000);
+  return added.ok ? git(path, ["reset", "-q", "--hard", commit], 120_000) : added;
 }
 
 /** Inclui o estado não commitado sem tocar no índice do projeto e sem levar caminhos privados. */
@@ -300,7 +334,7 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     };
     for (let i = 0; i < allowedTracked.length; i += 200) {
       const batch = allowedTracked.slice(i, i + 200).map((rel) => `:(literal)${rel}`);
-      const diff = spawnSync(gitBin(), [...NO_HOOKS, "diff", "HEAD", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--", ...batch, ...excludes], {
+      const diff = spawnSync(gitBin(), [...noHooks(root), "diff", "HEAD", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--", ...batch, ...excludes], {
         cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: Math.max(4 * 1024 * 1024, opts.maxBytes * 4), windowsHide: true,
       });
       if (diff.status !== 0 || diff.error) return { ok: false, error: diff.error?.message ?? diff.stderr };
@@ -309,12 +343,12 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     if (patch) {
       // Pathspec literal ainda casa descendentes (ex.: `config` virou diretório com `config/.env` negado):
       // confere cada caminho que o patch traz antes de aplicar qualquer coisa.
-      const listed = spawnSync(gitBin(), [...NO_HOOKS, "apply", "--numstat", "-z", "-"], { cwd: wt, input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      const listed = spawnSync(gitBin(), [...noHooks(wt), "apply", "--numstat", "-z", "-"], { cwd: wt, input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
       if (listed.status !== 0 || listed.error) return { ok: false, error: listed.error?.message ?? listed.stderr };
       const emitted = listed.stdout.split("\0").filter(Boolean).map((entry) => entry.split("\t").slice(2).join("\t"));
       const forbidden = emitted.filter((rel) => !allowed(rel));
       if (forbidden.length) return { ok: false, error: `snapshot recusado: o diff traria caminhos negados ou de .duo/ (${forbidden.length})` };
-      const applied = spawnSync(gitBin(), [...NO_HOOKS, "apply", "--index", "--binary", "-"], { cwd: wt, input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      const applied = spawnSync(gitBin(), [...noHooks(wt), "apply", "--index", "--binary", "-"], { cwd: wt, input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
       if (applied.status !== 0 || applied.error) return { ok: false, error: applied.error?.message ?? applied.stderr };
       // Link rastreado (ex.: `git add` de um link novo) segue as regras dos não rastreados. Confere o que o patch
       // gravou na worktree (privada), não o projeto, que pode mudar entre o diff e a conferência; e antes de copiar

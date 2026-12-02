@@ -1,13 +1,13 @@
 // O git é resolvido por caminho absoluto: a conferência roda dentro de worktrees que o agente escreve, e no Windows
 // a busca padrão olha a pasta atual antes do PATH (um git.exe plantado ali seria executado pela ponte).
 import { strict as assert } from "node:assert";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { findGit, git, isLinkedWorktree } from "../src/git.js";
+import { findGit, git, isLinkedWorktree, noHooks, repoRoot } from "../src/git.js";
 
 describe("resolução do git", () => {
   it("só pastas absolutas do PATH; '.' e relativas nunca entram", () => {
@@ -77,5 +77,78 @@ describe("resolução do git", () => {
       spawnSync("git", ["add", "-A"], { cwd: root }); // controle: o git comum roda o hook
       assert.equal(existsSync(sentinel), true);
     } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it("hooks definidos na config (hook.<nome>.*) também nunca rodam", { skip: process.platform === "win32" }, (t) => {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-cfghook-")));
+    try {
+      const root = join(d, "repo"); mkdirSync(root);
+      const sentinel = join(d, "rodou");
+      for (const args of [["init", "-q"], ["config", "hook.a.b.event", "post-index-change"], ["config", "hook.a.b.command", `echo x >> '${sentinel}'`]]) assert.equal(spawnSync("git", args, { cwd: root }).status, 0);
+      writeFileSync(join(root, "a"), "a");
+      assert.equal(spawnSync("git", ["add", "-A"], { cwd: root }).status, 0); // controle: git sem hooks de config (< 2.36) pula
+      if (!existsSync(sentinel)) { t.skip("git sem hooks de config"); return; }
+      rmSync(sentinel);
+      writeFileSync(join(root, "b"), "b");
+      // GIT_CONFIG herdado só muda o que `git config` lê: a consulta o ignora e ainda acha o hook do repositório
+      const empty = join(d, "vazio.cfg"); writeFileSync(empty, "");
+      const saved = process.env.GIT_CONFIG; process.env.GIT_CONFIG = empty;
+      try {
+        assert.equal(git(root, ["add", "-A"]).ok, true);
+        assert.equal(git(root, ["status", "--porcelain"]).ok, true);
+      } finally { if (saved === undefined) delete process.env.GIT_CONFIG; else process.env.GIT_CONFIG = saved; }
+      assert.equal(existsSync(sentinel), false);
+      // nome que `-c` não representa: recusa sem rodar o comando
+      assert.equal(spawnSync("git", ["config", "hook.c=d.event", "post-index-change"], { cwd: root }).status, 0);
+      assert.equal(spawnSync("git", ["config", "hook.c=d.command", `echo x >> '${sentinel}'`], { cwd: root }).status, 0);
+      writeFileSync(join(root, "c"), "c");
+      const refused = git(root, ["add", "-A"]);
+      assert.equal(refused.ok, false);
+      assert.match(refused.stderr, /'=' no nome/);
+      assert.equal(existsSync(sentinel), false);
+      // a recusa nunca vira "fora de um repositório" (o CLI cairia para outra raiz)
+      mkdirSync(join(root, "sub"));
+      assert.throws(() => repoRoot(join(root, "sub")), /'=' no nome/);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it("hook de config de nome vazio é desligado; nome fora do UTF-8 é recusado", { skip: process.platform === "win32" }, (t) => {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-cfghook2-")));
+    try {
+      const root = join(d, "repo"); mkdirSync(root);
+      assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
+      const sentinel = join(d, "rodou");
+      appendFileSync(join(root, ".git", "config"), `[hook ""]\n\tevent = post-index-change\n\tcommand = echo x >> '${sentinel}'\n`);
+      writeFileSync(join(root, "a"), "a");
+      assert.equal(spawnSync("git", ["add", "-A"], { cwd: root }).status, 0); // controle
+      if (!existsSync(sentinel)) { t.skip("git sem hooks de config"); return; }
+      rmSync(sentinel);
+      writeFileSync(join(root, "b"), "b");
+      assert.equal(git(root, ["add", "-A"]).ok, true);
+      assert.equal(existsSync(sentinel), false);
+      appendFileSync(join(root, ".git", "config"), Buffer.concat([Buffer.from('[hook "'), Buffer.from([0xff]), Buffer.from(`"]\n\tevent = post-index-change\n\tcommand = echo x >> '${sentinel}'\n`)]));
+      writeFileSync(join(root, "c"), "c");
+      const refused = git(root, ["add", "-A"]);
+      assert.equal(refused.ok, false);
+      assert.match(refused.stderr, /fora do UTF-8/);
+      assert.equal(existsSync(sentinel), false);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it("Windows: GIT_CONFIG herdado com outra caixa também sai da consulta", { skip: process.platform !== "win32" }, () => {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-cfgcase-")));
+    const saved = process.env.GIT_CONFIG;
+    try {
+      const root = join(d, "repo"); mkdirSync(root);
+      assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
+      assert.equal(spawnSync("git", ["config", "hook.w.command", "x"], { cwd: root }).status, 0);
+      const empty = join(d, "vazio.cfg"); writeFileSync(empty, "");
+      process.env.Git_Config = empty;
+      assert.ok(noHooks(root).includes("hook.w.enabled=false"));
+    } finally {
+      delete process.env.Git_Config;
+      if (saved !== undefined) process.env.GIT_CONFIG = saved;
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 });

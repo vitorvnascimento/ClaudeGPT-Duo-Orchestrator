@@ -231,7 +231,9 @@ function markBrainUnavailable<C extends { executor: Provider; model: string | nu
 function sameWorktree(task: Task, wt: string): boolean {
   try {
     if (task.worktreeId !== undefined) return sameIdent(task.worktreeId, dirIdent(wt));
-    if (!task.base?.head || headCommit(wt) !== task.base.head) return false;
+    // Início sujo: a worktree nasce no commit de snapshot, não na base.
+    const start = task.base?.snapshot ?? task.base?.head;
+    if (!start || headCommit(wt) !== start) return false;
     task.worktreeId = dirIdent(wt);
     return true;
   } catch { return false; }
@@ -377,7 +379,8 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
   if (env.CODEX_SANDBOX || env.CODEX_SANDBOX_NETWORK_DISABLED === "1") {
     return invalid("duo delegate está rodando dentro do sandbox do Codex, onde o executor não inicia (rede, login e ~/.codex ficam indisponíveis). Peça aprovação para executar este comando fora do sandbox e rode de novo; nada foi executado nem contabilizado.", [], EXIT.blocked);
   }
-  const top = repoRoot(opts.cwd);
+  let top: string | null;
+  try { top = repoRoot(opts.cwd); } catch (error) { return invalid((error as Error).message, [], EXIT.blocked); }
   if (!top && activeSlots(opts.cwd).length) return invalid("execução paralela requer um repositório git com ao menos um commit", [], EXIT.blocked);
   if (!top) return invalid("duo delegate requer um repositório Git (o estado base é registrado pelo Git)");
   const projectRoot = realpathSync(top);

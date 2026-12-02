@@ -158,6 +158,8 @@ function appliesInWindow(store: Store, task: Task, since: number, until: number,
  * alcança); recuperação e cancelamento leem o marcador e só salvam se a task ainda estiver na mesma tentativa.
  */
 export function finishDrift(store: Store, task: Task, env: NodeJS.ProcessEnv, opts: { executorAlive: boolean; marker?: DriftMarker; recovery?: boolean }): void {
+  // O chamador confirmou a morte deste PID; nunca reconsulta (no Windows o número pode já ser de outro processo).
+  const deadChild = opts.executorAlive ? null : task.pids.child;
   const commit = (drift: TaskDrift, removeMarker: boolean, corrupt = false) => {
     const apply = () => {
       let target = task;
@@ -173,7 +175,7 @@ export function finishDrift(store: Store, task: Task, env: NodeJS.ProcessEnv, op
       setLimitations(target);
       // Conferência fechada com o fim do executor confirmado: o PID morto deixa de ser evidência e sai (no Windows o
       // número volta para outro processo, e um novo `duo cancel` mataria a árvore dele).
-      if (drift.status === "complete" && !opts.executorAlive && target.pids.child && !isPidAlive(target.pids.child)) target.pids.child = null;
+      if (drift.status === "complete" && deadChild && target.pids.child === deadChild) target.pids.child = null;
       // nada mudou (ex.: pendente a cada duo status): não regrava, a task não parece mais nova do que é
       if (JSON.stringify([target.drift, target.limitations, target.pids.child]) !== before) store.saveTask(target);
       if (target !== task) { task.drift = target.drift; task.limitations = target.limitations; task.driftHistory = target.driftHistory; task.pids.child = target.pids.child; }

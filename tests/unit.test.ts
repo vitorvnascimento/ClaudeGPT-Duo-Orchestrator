@@ -452,13 +452,16 @@ describe("snapshot de worktree", () => {
       s.write("src/app.ts", "rascunho\n");
       const wt = join(s.tmp, "wt"); assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
       const original = childProcess.spawnSync;
+      let mutated = false;
       t.mock.method(childProcess, "spawnSync", ((cmd: string, args: readonly string[], opts: object) => {
-        if (args[0] === "diff" && args[1] === "HEAD" && args.includes("--binary")) writeFileSync(join(s.root, "negado.txt"), "SEGREDO\n");
+        const i = args.indexOf("diff"); // depois das opções globais (-c ...) que desligam os hooks
+        if (i >= 0 && args[i + 1] === "HEAD" && args.includes("--binary")) { writeFileSync(join(s.root, "negado.txt"), "SEGREDO\n"); mutated = true; }
         return original(cmd, args, opts as never);
       }) as typeof childProcess.spawnSync);
       syncBuiltinESMExports();
       const snap = worktreeSnapshot(s.root, wt, { deny: ["negado.txt"], maxBytes: 1 << 20 });
       t.mock.restoreAll(); syncBuiltinESMExports();
+      assert.equal(mutated, true);
       assert.equal(snap.ok, true, JSON.stringify(snap));
       assert.equal(readFileSync(join(wt, "negado.txt"), "utf8"), "limpo\n");
       if (snap.ok && snap.snapshot) assert.ok(!git(wt, ["show", `${snap.snapshot}:negado.txt`]).stdout.includes("SEGREDO"));

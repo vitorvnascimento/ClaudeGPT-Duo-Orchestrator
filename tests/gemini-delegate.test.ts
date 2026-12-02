@@ -102,9 +102,11 @@ describe("delegação ao gemini", () => {
     assert.equal(agyRuns(s).length, 0);
   });
 
-  it("only agy 1.5.14 on macOS is verified by default", () => {
-    assert.deepEqual(GEMINI_VERIFIED, [{ version: "1.5.14", platform: "darwin" }]);
+  it("only the battery-verified agy builds on macOS are verified by default", () => {
+    assert.deepEqual(GEMINI_VERIFIED, [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }]);
     assert.equal(isVerifiedAgy("1.5.14", "darwin"), true);
+    assert.equal(isVerifiedAgy("1.5.17", "darwin"), true);
+    assert.equal(isVerifiedAgy("1.5.17", "win32"), false); // só depois do F5 no Windows
     assert.equal(isVerifiedAgy("1.5.15", "darwin"), false);
     assert.equal(isVerifiedAgy("1.5.14", "linux"), false);
     assert.equal(isVerifiedAgy("1.5.14-rc.1", "darwin"), false);

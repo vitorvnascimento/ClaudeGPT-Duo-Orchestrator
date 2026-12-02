@@ -1,13 +1,13 @@
 // O git é resolvido por caminho absoluto: a conferência roda dentro de worktrees que o agente escreve, e no Windows
 // a busca padrão olha a pasta atual antes do PATH (um git.exe plantado ali seria executado pela ponte).
 import { strict as assert } from "node:assert";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { LOCAL_GIT_ENV, findGit, git, gitEnv, isLinkedWorktree, noHooks, repoRoot, worktreeAdd, worktreePatch } from "../src/git.js";
+import { LOCAL_GIT_ENV, findGit, git, gitEnv, isLinkedWorktree, noHooks, repoRoot, worktreeAdd, worktreePatch, worktreeSnapshot } from "../src/git.js";
 import { childEnv } from "../src/permissions/auth.js";
 
 // GIT_CONFIG, GIT_DIR etc. herdados de quem roda a suíte desviariam o git da preparação para fora dos repositórios
@@ -242,6 +242,7 @@ it("F1: worktree e patch preservam ponteiros com filtros obrigatórios e diff ex
       assert.equal(r.status, 0, r.stderr);
     };
     plain("init", "-q");
+    plain("config", "core.autocrlf", "false"); // bytes exatos: sem conversão de fim de linha da máquina
     const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:" + "0".repeat(64) + "\nsize 1\n";
     writeFileSync(join(repo, "file.ptr"), pointer);
     writeFileSync(join(repo, ".gitattributes"), "*.ptr filter=x diff=x\n*.txt filter=x diff=x\n");
@@ -287,6 +288,34 @@ it("F1: worktree e patch preservam ponteiros com filtros obrigatórios e diff ex
     assert.notEqual(spawnSync("git", ["cat-file", "-e", baseBlob], { cwd: repo }).status, 0);
     rmSync(join(wt, "base.txt"));
     writeFileSync(join(wt, ".gitattributes"), "*.ptr filter=x diff=x\n*.txt filter=x diff=x\n");
+    // hard link para um arquivo de fora: nunca entra no patch nem no banco de objetos
+    writeFileSync(join(dir, "fora.md"), "credencial de fora\n");
+    linkSync(join(dir, "fora.md"), join(wt, "elo.md"));
+    const viaLink = worktreePatch(wt, "HEAD");
+    assert.equal(viaLink.ok, false);
+    assert.match(String(viaLink.error), /hard link.*elo\.md/);
+    const linkBlob = spawnSync("git", ["hash-object", "--no-filters", join(dir, "fora.md")], { cwd: repo, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", linkBlob], { cwd: repo }).status, 0);
+    rmSync(join(wt, "elo.md"));
+    // U+FEFF no começo do nome continua no nome (sem ele seria outro arquivo)
+    writeFileSync(join(wt, "\uFEFFbom.md"), "mudou\n");
+    const bom = worktreePatch(wt, "HEAD");
+    assert.ok(bom.ok, bom.error);
+    assert.ok(bom.files.includes("\uFEFFbom.md"), JSON.stringify(bom.files));
+    rmSync(join(wt, "\uFEFFbom.md"));
+    // conteúdo fora do UTF-8 e espaço no fim da linha saem byte a byte, mesmo com apply.whitespace=fix
+    const latin = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x20, 0x20, 0x0a]);
+    writeFileSync(join(wt, "latin.md"), latin);
+    const raw = worktreePatch(wt, "HEAD");
+    assert.ok(raw.ok, raw.error);
+    assert.ok(raw.patchBytes!.includes(Buffer.from([0x2b, ...latin])), "linha Latin-1 intacta no patch");
+    plain("config", "apply.whitespace", "fix");
+    const target = join(dir, "alvo"); mkdirSync(target);
+    assert.equal(spawnSync("git", ["init", "-q"], { cwd: target }).status, 0);
+    assert.equal(spawnSync("git", ["-c", "core.autocrlf=false", "-c", "apply.whitespace=fix", "apply", "--whitespace=nowarn", "-"], { cwd: target, input: raw.patchBytes }).status, 0);
+    assert.deepEqual(readFileSync(join(target, "latin.md")), latin);
+    plain("config", "--unset", "apply.whitespace");
+    rmSync(join(wt, "latin.md"));
     // U+FFFD é um caractere válido de nome: o patch sai normal
     writeFileSync(join(wt, "x\uFFFD.md"), "mudou\n");
     const valid = worktreePatch(wt, "HEAD");
@@ -307,5 +336,59 @@ it("F1: worktree e patch preservam ponteiros com filtros obrigatórios e diff ex
     plain("config", "--unset", "filter.x=y.clean");
     appendFileSync(join(repo, ".git", "config"), Buffer.concat([Buffer.from('[diff "'), Buffer.from([0xff]), Buffer.from('"]\n\ttextconv = x\n')]));
     assert.throws(() => noHooks(repo), /fora do UTF-8/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("snapshot: bytes fora do UTF-8 chegam intactos; regra de filtro tirada localmente do .gitattributes ainda vale", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-snapbytes-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    plain("init", "-q");
+    plain("config", "core.autocrlf", "false"); // bytes exatos: sem conversão de fim de linha da máquina
+    writeFileSync(join(repo, ".gitattributes"), "*.sec filter=x\n");
+    writeFileSync(join(repo, "a.md"), "base\n");
+    writeFileSync(join(repo, "s.sec"), "cifrado\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    plain("config", "apply.whitespace", "error"); // a listagem de caminhos também ignora a política de espaços
+    const latin = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x20, 0x20, 0x0a]);
+    writeFileSync(join(repo, "a.md"), latin);
+    const wt1 = join(dir, "wt1");
+    assert.ok(worktreeAdd(repo, wt1, "HEAD").ok);
+    const snap = worktreeSnapshot(repo, wt1, { deny: [], maxBytes: 1024 * 1024 });
+    assert.ok(snap.ok, "error" in snap ? snap.error : "");
+    assert.deepEqual(readFileSync(join(wt1, "a.md")), latin);
+    // o checkout tira a regra de filtro e muda o arquivo protegido: a regra do commit-base recusa o snapshot
+    writeFileSync(join(repo, ".gitattributes"), "");
+    writeFileSync(join(repo, "s.sec"), "segredo em claro\n");
+    const wt2 = join(dir, "wt2");
+    assert.ok(worktreeAdd(repo, wt2, "HEAD").ok);
+    const refused = worktreeSnapshot(repo, wt2, { deny: [], maxBytes: 1024 * 1024 });
+    assert.equal(refused.ok, false);
+    assert.match("error" in refused ? refused.error : "", /filtro do git \(filter=x\).*s\.sec/);
+    const blob = spawnSync("git", ["hash-object", "--no-filters", join(repo, "s.sec")], { cwd: repo, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", blob], { cwd: repo }).status, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("pasta rastreada que virou arquivo: os filhos removidos (ENOTDIR) não travam o patch", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-enotdir-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(join(repo, "d"), { recursive: true });
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    plain("init", "-q");
+    writeFileSync(join(repo, "d", "x.md"), "x\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    rmSync(join(wt, "d"), { recursive: true });
+    writeFileSync(join(wt, "d"), "agora arquivo\n");
+    const p = worktreePatch(wt, "HEAD");
+    assert.ok(p.ok, p.error);
+    assert.deepEqual([...p.files].sort(), ["d", "d/x.md"]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

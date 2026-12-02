@@ -341,6 +341,21 @@ describe("gate no Windows", () => {
     assert.equal(write("c:\\wt\\a.txt"), "allow"); // letra da unidade não diferencia caixa
   });
 
+  it("macOS também nega hard link já presente na worktree; pasta (nlink > 1 no APFS) continua legível", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "gate-hl-")));
+    try {
+      mkdirSync(join(dir, "wt", "sub"), { recursive: true });
+      writeFileSync(join(dir, "fora.txt"), "segredo");
+      fs.linkSync(join(dir, "fora.txt"), join(dir, "wt", "elo.txt"));
+      writeFileSync(join(dir, "wt", "ok.txt"), "x");
+      const a: GateAllowlist = { worktreeRoot: join(dir, "wt"), write: [], deny: [], readOnly: true };
+      const posix = { platform: "darwin" as const };
+      assert.equal(decideToolCall(call("read_file", { AbsolutePath: join(dir, "wt", "elo.txt") }), a, (p) => p, posix).decision, "deny");
+      assert.equal(decideToolCall(call("read_file", { AbsolutePath: join(dir, "wt", "ok.txt") }), a, (p) => p, posix).decision, "allow");
+      assert.equal(decideToolCall(call("list_dir", { DirectoryPath: join(dir, "wt", "sub") }), a, (p) => p, posix).decision, "allow");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it("nega leitura e escrita de arquivo com hard link", () => {
     assert.equal(read("src\\x.ts", opts({ nlink: () => 2 })), "deny");
     assert.equal(write("a.txt", opts({ nlink: () => 2 })), "deny");

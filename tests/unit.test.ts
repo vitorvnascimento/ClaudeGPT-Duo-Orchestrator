@@ -439,7 +439,7 @@ describe("snapshot de worktree", () => {
       assert.match(git(wt, ["ls-files", "-s", "vendor"]).stdout, new RegExp(`^160000 ${head} `));
     } finally { s.cleanup(); }
   });
-  it("snapshot usa os atributos depois do patch: .gitattributes apagado no índice não deixa filtro antigo", () => {
+  it("snapshot recusa arquivo com filtro no commit-base mesmo com o .gitattributes apagado no checkout", () => {
     const s = makeSandbox();
     try {
       const wt = join(s.tmp, "wt");
@@ -451,8 +451,10 @@ describe("snapshot de worktree", () => {
       s.git("rm", "-q", ".gitattributes");
       s.write("a.bin", "conteudo comum\n");
       const snap = worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1024 });
-      assert.ok(snap.ok && snap.snapshot, JSON.stringify(snap));
-      assert.equal(readFileSync(join(wt, "a.bin"), "utf8"), "conteudo comum\n");
+      assert.equal(snap.ok, false, JSON.stringify(snap));
+      assert.match("error" in snap ? snap.error : "", /filtro do git \(filter=lfs\).*a\.bin/);
+      const blob = childProcess.spawnSync("git", ["hash-object", "--no-filters", join(s.root, "a.bin")], { cwd: s.root, encoding: "utf8" }).stdout.trim();
+      assert.notEqual(childProcess.spawnSync("git", ["cat-file", "-e", blob], { cwd: s.root }).status, 0);
     } finally { s.cleanup(); }
   });
   it("snapshot recusa quando o git não consegue ler um arquivo de atributos", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {

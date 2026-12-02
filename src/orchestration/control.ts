@@ -227,7 +227,9 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   if (!Buffer.isBuffer(patchBytes)) return { ok: false, message: patchBytes.error };
   // Os bytes têm de ser os que a verificação conferiu (tarefa antiga, sem digest, segue como antes).
   const digest = task.verification?.patchSha256;
-  if (digest && createHash("sha256").update(patchBytes).digest("hex") !== digest) return { ok: false, message: "o patch não é o que a verificação conferiu (digest diferente); nada foi aplicado. Rode a tarefa de novo." };
+  // Tarefa de antes do digest: sem como provar que o patch é o verificado, nada é aplicado.
+  if (!digest) return { ok: false, message: "a tarefa é de uma versão sem o digest do patch verificado; nada foi aplicado. Rode a tarefa de novo." };
+  if (createHash("sha256").update(patchBytes).digest("hex") !== digest) return { ok: false, message: "o patch não é o que a verificação conferiu (digest diferente); nada foi aplicado. Rode a tarefa de novo." };
   if (patchChangesGitlink(patchBytes)) {
     return { ok: false, message: `o patch muda um submódulo (gitlink), que o git apply sem índice ignoraria; nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
   }
@@ -246,9 +248,12 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
     .filter((rel) => inScope(rel, scope.entries) && !patchFiles.includes(rel) && hashPath(join(projectRoot, rel)) !== (hashes[rel] ?? null));
   const warning = otherDrift.length ? ` Aviso: o projeto mudou fora do patch desde o snapshot: ${otherDrift.join(", ")}.` : "";
 
-  const check = git(projectRoot, ["apply", "--check", "-"], 60_000, patchBytes);
+  // Política de espaços do usuário vale (error recusa), mas fix/strip reescreveriam bytes verificados: viram nowarn.
+  const ws = git(projectRoot, ["config", "--get", "apply.whitespace"]).stdout.trim().toLowerCase();
+  const wsArgs = ws === "fix" || ws === "strip" ? ["--whitespace=nowarn"] : [];
+  const check = git(projectRoot, ["apply", "--check", ...wsArgs, "-"], 60_000, patchBytes);
   if (!check.ok) return { ok: false, message: `git apply --check falhou: ${check.stderr.slice(0, 400)}` };
-  const applied = git(projectRoot, ["apply", "-"], 60_000, patchBytes);
+  const applied = git(projectRoot, ["apply", ...wsArgs, "-"], 60_000, patchBytes);
   if (!applied.ok) return { ok: false, message: `git apply falhou: ${applied.stderr.slice(0, 400)}` };
   task.applied = true;
   task.appliedAt = new Date().toISOString();

@@ -350,7 +350,8 @@ function unsafeLink(root: string, rel: string, allowed: (rel: string) => boolean
 /** Nomes da saída `-z` do git em UTF-8 estrito: um byte inválido viraria U+FFFD e a conferência olharia outro nome. */
 function zNames(r: { stdoutBytes?: Buffer; stdout: string }): { names: string[] } | { bad: string } {
   const bytes = r.stdoutBytes ?? Buffer.from(r.stdout, "utf8");
-  const strict = new TextDecoder("utf-8", { fatal: true });
+  // ignoreBOM: sem ele um U+FEFF inicial some e o nome vira o de outro arquivo
+  const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const names: string[] = [];
   let start = 0;
   for (let i = 0; i <= bytes.length; i++) {
@@ -415,11 +416,12 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     const paths = [...allowedTracked, ...newFiles];
     // Atributos efetivos dos dois lados: a origem decide o que mudou, a worktree (com os .gitattributes copiados)
     // decide o que o `git add` sem filtros gravaria; um .gitattributes ignorado só existe na origem.
-    const filtered = (cwd: string, list: string[], worktreeOnly = false): { ok: false; error: string } | null => {
-      const hit = gitFilterHit(cwd, list, worktreeOnly);
+    const filtered = (cwd: string, list: string[], worktreeOnly = false, baseTree?: string): { ok: false; error: string } | null => {
+      const hit = gitFilterHit(cwd, list, worktreeOnly, baseTree);
       return !hit ? null : { ok: false, error: "error" in hit ? hit.error : `arquivo com filtro do git (filter=${hit.filter}) alterado no checkout: ${hit.path}; commite ou descarte antes de delegar` };
     };
-    const sourceFiltered = filtered(root, paths);
+    // Também a regra do commit-base: uma mudança local pode ter tirado a linha de filtro do .gitattributes.
+    const sourceFiltered = filtered(root, paths) ?? filtered(root, paths, false, "HEAD");
     if (sourceFiltered) return sourceFiltered;
     for (const rel of paths) {
       try { copiedBytes += lstatSync(join(root, rel)).size; }
@@ -434,7 +436,8 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     }
     const excludes = [".duo", ...excluded, ...trackedFiles.filter((rel) => !allowed(rel))].map((rel) => `:(exclude,literal)${rel}`);
     // Diff só da lista permitida já enumerada: um arquivo negado que mude depois da enumeração nunca entra.
-    let patch = "";
+    // Bytes do começo ao fim: converter para string trocaria conteúdo que não é UTF-8 por U+FFFD.
+    const chunks: Buffer[] = [];
     const deferredLinks: string[] = [];
     const refuseLinks = (bad: string[]) => {
       // a worktree recusada nunca guarda a porta; só apaga com o pai real dentro da worktree
@@ -448,15 +451,16 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     for (let i = 0; i < allowedTracked.length; i += 200) {
       const batch = allowedTracked.slice(i, i + 200).map((rel) => `:(literal)${rel}`);
       const diff = spawnSync(gitBin(), [...noHooks(root), "diff", "HEAD", "--binary", "--no-color", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--", ...batch, ...excludes], {
-        cwd: root, env: gitEnv(), encoding: "utf8", timeout: 60_000, maxBuffer: Math.max(4 * 1024 * 1024, opts.maxBytes * 4), windowsHide: true,
+        cwd: root, env: gitEnv(), encoding: "buffer", timeout: 60_000, maxBuffer: Math.max(4 * 1024 * 1024, opts.maxBytes * 4), windowsHide: true,
       });
-      if (diff.status !== 0 || diff.error) return { ok: false, error: diff.error?.message ?? diff.stderr };
-      patch += diff.stdout;
+      if (diff.status !== 0 || diff.error) return { ok: false, error: diff.error?.message ?? diff.stderr.toString("utf8") };
+      chunks.push(diff.stdout);
     }
-    if (patch) {
+    const patch = Buffer.concat(chunks);
+    if (patch.length) {
       // Pathspec literal ainda casa descendentes (ex.: `config` virou diretório com `config/.env` negado):
       // confere cada caminho que o patch traz antes de aplicar qualquer coisa.
-      const listed = spawnSync(gitBin(), [...noHooks(wt), "apply", "--numstat", "-z", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      const listed = spawnSync(gitBin(), [...noHooks(wt), "apply", "--whitespace=nowarn", "--numstat", "-z", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
       if (listed.status !== 0 || listed.error) return { ok: false, error: listed.error?.message ?? listed.stderr };
       const emitted = listed.stdout.split("\0").filter(Boolean).map((entry) => entry.split("\t").slice(2).join("\t"));
       const forbidden = emitted.filter((rel) => !allowed(rel));
@@ -464,13 +468,13 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
       // pathspec literal casa descendentes não enumerados (arquivo que virou pasta): também passam pelos filtros
       const known = new Set(paths);
       for (const rel of emitted) if (!known.has(rel)) { known.add(rel); paths.push(rel); }
-      const emittedFiltered = filtered(root, paths);
+      const emittedFiltered = filtered(root, paths) ?? filtered(root, paths, false, "HEAD");
       if (emittedFiltered) return emittedFiltered;
       // Só a árvore de trabalho por enquanto: nada entra no banco de objetos compartilhado antes da conferência de
       // filtros da worktree; o índice (arquivos forçados, gitlinks) vem depois com `apply --cached`.
       // Sem o índice, o git compara o tipo pelo disco: link rastreado com core.symlinks=false é arquivo comum e daria
       // "wrong type". Com fileMode=false, arquivo comum assume o modo antigo do patch (o conteúdo continua conferido).
-      const applied = spawnSync(gitBin(), [...noHooks(wt), "-c", "core.fileMode=false", "apply", "--binary", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      const applied = spawnSync(gitBin(), [...noHooks(wt), "-c", "core.fileMode=false", "apply", "--whitespace=nowarn", "--binary", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
       if (applied.status !== 0 || applied.error) return { ok: false, error: applied.error?.message ?? applied.stderr };
       // Link rastreado (ex.: `git add` de um link novo) segue as regras dos não rastreados. Confere o que o patch
       // gravou na worktree (privada), não o projeto, que pode mudar entre o diff e a conferência; e antes de copiar
@@ -514,8 +518,8 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     if (lateBad.length) return refuseLinks(lateBad);
     const destFiltered = filtered(wt, paths, true);
     if (destFiltered) return destFiltered;
-    if (patch) {
-      const indexed = spawnSync(gitBin(), [...noHooks(wt), "apply", "--cached", "--binary", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
+    if (patch.length) {
+      const indexed = spawnSync(gitBin(), [...noHooks(wt), "apply", "--cached", "--whitespace=nowarn", "--binary", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
       if (indexed.status !== 0 || indexed.error) return { ok: false, error: indexed.error?.message ?? indexed.stderr };
     }
     const add = git(wt, ["add", "-A", "--", ".", ...excludes]);
@@ -551,7 +555,7 @@ export function linkIntoWorktree(root: string, wt: string, rels: string[], exclu
 }
 
 /** Patch das mudanças do worktree descartável (o índice alterado é o do worktree, não o do usuário). */
-export function worktreePatch(wt: string, base: string, exclude: string[] = []): { ok: boolean; patch: string; files: string[]; error?: string } {
+export function worktreePatch(wt: string, base: string, exclude: string[] = []): { ok: boolean; patch: string; patchBytes?: Buffer; files: string[]; error?: string } {
   const paths = ["--", ".", ...exclude.map((rel) => `:(exclude,literal)${rel}`)];
   // Antes do primeiro `git add`: arquivo alterado ou novo com filtro do git nunca entra cru no banco de objetos.
   const tracked = git(wt, ["diff", "--name-only", "--no-renames", "-z", base, ...paths]);
@@ -565,6 +569,12 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = []):
     const hit = gitFilterHit(wt, touched, worktreeOnly, baseTree);
     if (hit) return { ok: false, patch: "", files: touched, error: "error" in hit ? hit.error : `arquivo com filtro do git (filter=${hit.filter}) alterado pelo executor: ${hit.path}; o patch não é gerado` };
   }
+  // Hard link na worktree: o conteúdo é o de outro arquivo (talvez de fora); nunca entra no patch nem no banco de objetos.
+  for (const rel of touched) {
+    try { const s = lstatSync(join(wt, rel)); if (s.isFile() && s.nlink > 1) return { ok: false, patch: "", files: touched, error: `arquivo com mais de um link (hard link) na worktree: ${rel}; o patch não é gerado` }; }
+    // ENOTDIR: a pasta virou arquivo e os filhos dela são remoções
+    catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code !== "ENOENT" && code !== "ENOTDIR") throw error; }
+  }
   // Só os caminhos conferidos entram no índice: arquivo que aparecer depois da conferência fica de fora.
   const add = touched.length
     ? git(wt, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], 60_000, Buffer.from(touched.map((rel) => `:(literal)${rel}`).join("\0") + "\0", "utf8"))
@@ -573,5 +583,6 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = []):
   const names = git(wt, ["diff", "--cached", "--name-only", "--no-renames", "-z", base, ...paths]);
   const patch = git(wt, ["diff", "--cached", "--binary", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base, ...paths]);
   if (!names.ok || !patch.ok) return { ok: false, patch: "", files: [], error: names.stderr || patch.stderr };
-  return { ok: true, patch: patch.stdout, files: names.stdout.split("\0").filter(Boolean) };
+  // patchBytes é o patch fiel (gravar, conferir digest, aplicar); patch é a mesma saída em texto, só para leitura.
+  return { ok: true, patch: patch.stdout, patchBytes: patch.stdoutBytes ?? Buffer.from(patch.stdout, "utf8"), files: names.stdout.split("\0").filter(Boolean) };
 }

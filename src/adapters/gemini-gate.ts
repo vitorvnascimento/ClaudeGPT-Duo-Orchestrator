@@ -148,7 +148,8 @@ function shortNamePrefixes(abs: string): string[] {
 
 /** Contagem de links; 0 só para caminho inexistente. Qualquer outra falha propaga e o gate nega (sem prova de 1 link). */
 const defaultNlink = (abs: string): number => {
-  try { return statSync(abs).nlink; }
+  // Só arquivo comum: no macOS a contagem de links de uma pasta é sempre maior que 1.
+  try { const s = statSync(abs); return s.isFile() ? s.nlink : 1; }
   catch (e) { const code = (e as NodeJS.ErrnoException).code; if (code === "ENOENT" || code === "ENOTDIR") return 0; throw e; }
 };
 
@@ -184,8 +185,9 @@ export function decideToolCall(input: unknown, allow: GateAllowlist, canon: (p: 
     }
     const paths = pathArgs(call?.args, allow.worktreeRoot, win).map((p) => canon(p));
     const inside = (p: string) => (win ? insideExact(allow.worktreeRoot, p) : relInside(allow.worktreeRoot, p));
-    // Hard link: no Windows, sem trava do sistema, outro nome do mesmo arquivo pode estar fora do alvo ou negado.
-    const linked = (p: string) => win && nlink(p) > 1;
+    // Hard link: outro nome do mesmo arquivo pode estar fora do alvo ou negado. No macOS o sandbox impede criar link,
+    // mas não protege um que já exista na worktree (retomada, comando de aceite).
+    const linked = (p: string) => nlink(p) > 1;
     // Raiz fixada na preparação (canônica, gravada na allowlist): trocar a pasta por um link no meio da execução
     // não move a fronteira de leitura.
     const root = allow.worktreeRoot;

@@ -955,6 +955,32 @@ describe("worktree e base desatualizada", () => {
     assert.equal(s.read("src/app.ts"), "export const app = 1;\n");
   });
 
+  it("tarefa sem digest (de antes da 0.6.0) não aplica; apply.whitespace=fix não reescreve o patch verificado", async () => {
+    const s = setup();
+    s.git("config", "apply.whitespace", "fix");
+    const content = "export const app = 1;\nexport const pad = 2;   \n";
+    const out = await run(s, baseRequest("claude", { isolation: "worktree" }), { FAKE_WRITE: JSON.stringify({ "src/app.ts": content }) });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    const id = String(out.summary.taskId);
+    const store = new Store(s.root), saved = store.findTask(id)!, digest = saved.verification!.patchSha256;
+    delete saved.verification!.patchSha256;
+    store.saveTask(saved);
+    const legacy = applyTask(s.root, id);
+    assert.equal(legacy.ok, false);
+    assert.match(legacy.message, /sem o digest/);
+    assert.equal(s.read("src/app.ts"), "export const app = 1;\n");
+    const again = new Store(s.root), back = again.findTask(id)!;
+    back.verification!.patchSha256 = digest;
+    again.saveTask(back);
+    s.git("config", "apply.whitespace", "error"); // a recusa do usuário continua valendo
+    assert.equal(applyTask(s.root, id).ok, false);
+    assert.equal(s.read("src/app.ts"), "export const app = 1;\n");
+    s.git("config", "apply.whitespace", "fix");
+    const applied = applyTask(s.root, id);
+    assert.equal(applied.ok, true, applied.message);
+    assert.equal(s.read("src/app.ts"), content);
+  });
+
   it("gitlink só no cabeçalho do patch: CR dentro do conteúdo não conta", () => {
     const text = (body: string) => Buffer.from(`diff --git a/x b/x\nindex 1111111..2222222 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n${body}\n`, "latin1");
     assert.equal(patchChangesGitlink(text("+titulo\rnew file mode 160000\rrodape")), false);

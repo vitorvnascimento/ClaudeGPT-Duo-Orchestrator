@@ -1612,10 +1612,10 @@ function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntac
     const p = worktreePatch(execCwd, (task.base?.snapshot ?? task.base?.head) as string, task.worktreeLinks);
     if (!p.ok) throw new Error(`falha ao verificar patch da worktree: ${p.error}`);
     changed = p.files;
-    if (p.patch) {
+    if (p.patchBytes?.length) {
       patchPath = join(task.artifactsDir, "changes.patch");
-      writeFileSync(patchPath, p.patch);
-      patchSha256 = createHash("sha256").update(p.patch).digest("hex");
+      writeFileSync(patchPath, p.patchBytes);
+      patchSha256 = createHash("sha256").update(p.patchBytes).digest("hex");
       diffPath = patchPath;
     }
     const mainChanged = diffStates(projectRoot, baseState(task), scopeRels).changed.filter((x) => !x.startsWith(".duo/") && inScope(x, entries));

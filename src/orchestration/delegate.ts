@@ -20,7 +20,7 @@ import { buildProfile, probeSandbox, unsupportedDenyGlob } from "../adapters/san
 import { geminiAuthPreflight, geminiParentEnvProblem } from "../permissions/gemini-auth.js";
 import { agyConfigAbove, attemptTmpDir, chainStateDir, readRegularBounded, claimChainState, CODEIUM_CONFIG_NAMES, assertNoPrivateMcp, createPrivateHome, launcherFor, launcherIdentity, replaceFile, sweepStaleAttempts } from "../state/gemini-state.js";
 import { ConfigError, loadConfig, type DuoConfig, type Provider } from "../config.js";
-import { captureState, diffAgainstSnapshot, diffStates, dirtyPaths, git, hashPath, headCommit, linkIntoWorktree, worktreeSnapshot, repoRoot, snapshotFiles, isLinkedWorktree, worktreeAdd, worktreePatch, type TreeState } from "../git.js";
+import { captureState, diffAgainstSnapshot, diffStates, dirtyPaths, git, hashPath, headCommit, linkIntoWorktree, noHooks, worktreeSnapshot, repoRoot, snapshotFiles, isLinkedWorktree, worktreeAdd, worktreePatch, type TreeState } from "../git.js";
 import { duoDir } from "../paths.js";
 import { readEffectiveCodexConfig } from "../permissions/codex-effective-config.js";
 import { computerUseBlockReason } from "../permissions/computer-use.js";
@@ -380,7 +380,9 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
     return invalid("duo delegate está rodando dentro do sandbox do Codex, onde o executor não inicia (rede, login e ~/.codex ficam indisponíveis). Peça aprovação para executar este comando fora do sandbox e rode de novo; nada foi executado nem contabilizado.", [], EXIT.blocked);
   }
   let top: string | null;
-  try { top = repoRoot(opts.cwd); } catch (error) { return invalid((error as Error).message, [], EXIT.blocked); }
+  // A raiz é achada sem a consulta de hooks (status/cancel); admitir uma tarefa exige a consulta: recusada, as
+  // leituras de estado do git falhariam e base e conferência pareceriam limpas.
+  try { top = repoRoot(opts.cwd); if (top) noHooks(top); } catch (error) { return invalid((error as Error).message, [], EXIT.blocked); }
   if (!top && activeSlots(opts.cwd).length) return invalid("execução paralela requer um repositório git com ao menos um commit", [], EXIT.blocked);
   if (!top) return invalid("duo delegate requer um repositório Git (o estado base é registrado pelo Git)");
   const projectRoot = realpathSync(top);

@@ -129,7 +129,8 @@ export type DoctorGeminiOptions = { platform?: NodeJS.Platform; verified?: reado
 
 export async function doctor(cwd: string, env: NodeJS.ProcessEnv = process.env, authPathsOverride?: AuthPaths, fetchImpl?: FetchLike, gem: DoctorGeminiOptions = {}): Promise<DoctorReport> {
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
-  const root = repoRoot(cwd);
+  let root: string | null = null;
+  try { root = repoRoot(cwd); } catch { /* git ausente ou config ilegível: o diagnóstico do git abaixo relata */ }
   const projectRoot = root ?? cwd;
   let cfg: DuoConfig | null = null;
   let configError: string | null = null;

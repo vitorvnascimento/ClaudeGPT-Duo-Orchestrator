@@ -106,9 +106,9 @@ describe("resolução do git", () => {
       assert.equal(refused.ok, false);
       assert.match(refused.stderr, /'=' no nome/);
       assert.equal(existsSync(sentinel), false);
-      // a recusa nunca vira "fora de um repositório" (o CLI cairia para outra raiz)
+      // a recusa não afeta achar a raiz (rev-parse nunca roda hook): status e cancel seguem na raiz certa
       mkdirSync(join(root, "sub"));
-      assert.throws(() => repoRoot(join(root, "sub")), /'=' no nome/);
+      assert.equal(realpathSync(repoRoot(join(root, "sub"))!), root);
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
 
@@ -132,6 +132,36 @@ describe("resolução do git", () => {
       assert.equal(refused.ok, false);
       assert.match(refused.stderr, /fora do UTF-8/);
       assert.equal(existsSync(sentinel), false);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it("GIT_WORK_TREE/GIT_DIR herdados nunca desviam as chamadas internas para outro checkout", () => {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-gitenv-")));
+    const saved = { wt: process.env.GIT_WORK_TREE, dir: process.env.GIT_DIR };
+    try {
+      const a = join(d, "a"), b = join(d, "b"); mkdirSync(a); mkdirSync(b);
+      for (const r of [a, b]) assert.equal(spawnSync("git", ["init", "-q"], { cwd: r }).status, 0);
+      writeFileSync(join(b, "so-em-b"), "x");
+      process.env.GIT_WORK_TREE = b; process.env.GIT_DIR = join(b, ".git");
+      assert.equal(realpathSync(repoRoot(a)!), a); // o git imprime "/" no Windows
+      const st = git(a, ["status", "--porcelain"]);
+      assert.equal(st.ok, true, st.stderr);
+      assert.equal(st.stdout, "");
+    } finally {
+      if (saved.wt === undefined) delete process.env.GIT_WORK_TREE; else process.env.GIT_WORK_TREE = saved.wt;
+      if (saved.dir === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = saved.dir;
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it("repoRoot: só 'não é repositório' vira null; config malformada para o comando", () => {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-root-")));
+    try {
+      assert.equal(repoRoot(d), null);
+      const root = join(d, "repo"); mkdirSync(join(root, "sub"), { recursive: true });
+      assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
+      appendFileSync(join(root, ".git", "config"), "[quebrado\n");
+      assert.throws(() => repoRoot(join(root, "sub")), /rev-parse falhou/);
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
 

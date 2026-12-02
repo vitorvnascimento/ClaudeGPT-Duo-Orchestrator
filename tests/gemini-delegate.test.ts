@@ -288,6 +288,15 @@ describe("delegação ao gemini", () => {
     assert.ok(store.loadTask(String(out.summary.runId), String(out.summary.taskId))?.worktreeId); // identidade passa a ser gravada
   });
 
+  it("a hook config the bridge cannot disable blocks admission before any invocation", async () => {
+    const s = setup();
+    assert.equal(spawnSync("git", ["config", "hook.a=b.command", "true"], { cwd: s.root }).status, 0);
+    const out = await run(s, req(), {});
+    assert.notEqual(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    assert.match(String(out.summary.outcome ?? out.summary.error ?? JSON.stringify(out.summary)), /'=' no nome/);
+    assert.equal(out.summary.invocations ?? 0, 0);
+  });
+
   it("a task saved before worktreeId that started dirty resumes at its snapshot commit", async () => {
     const WIN = { verified: [{ version: "1.5.3", platform: "win32" as const }], platform: "win32" as const, gate: WIN_GATE };
     const s = setup();

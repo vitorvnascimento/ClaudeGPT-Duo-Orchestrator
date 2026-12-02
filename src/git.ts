@@ -34,16 +34,23 @@ export function gitBin(): string {
 /** Hooks e fsmonitor desligados em toda chamada interna: um hook no escopo de escrita (core.hooksPath relativo)
  * editado pelo executor rodaria fora da contenção, com as permissões da ponte (ex.: post-index-change no git add).
  * `core.fsmonitor=` vazio: o git novo lê como false e o antigo (< 2.36, onde o valor é um caminho) como sem hook. */
-export const NO_HOOKS = ["-c", `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`, "-c", "core.fsmonitor="];
+export const NO_HOOKS = ["-c", `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`, "-c", "core.fsmonitor=",
+  // checkout nunca desce em submódulo (a consulta não vê a config de hooks dele)
+  "-c", "submodule.recurse=false"];
+
+/** Variáveis locais de repositório herdadas (`git rev-parse --local-env-vars`) apontariam o git para outro
+ * diretório ou outra config: as chamadas internas nunca as herdam. No Windows o nome ignora caixa. */
+const LOCAL_GIT_ENV = new Set(["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"]);
+export function gitEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !LOCAL_GIT_ENV.has(process.platform === "win32" ? k.toUpperCase() : k)));
+}
 
 /** NO_HOOKS mais cada hook de config (`hook.<nome>.*`, Git ≥ 2.36), que ignora core.hooksPath e roda até no
  * `git status`: desliga um a um pelo nome (o vazio inclusive). Falha fechado (lança) quando a lista pode estar
  * incompleta: consulta que não termina com 0 (timeout, saída grande, config ilegível) ou nome que `-c` não
  * representa (`=` no nome, bytes fora do UTF-8). */
 export function noHooks(cwd: string): string[] {
-  // só o `git config` lê GIT_CONFIG; o comando protegido lê a pilha normal (no Windows o nome ignora caixa)
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => (process.platform === "win32" ? k.toUpperCase() : k) !== "GIT_CONFIG"));
-  const r = spawnSync(gitBin(), ["config", "--list", "--name-only", "-z"], { cwd, env, timeout: 30_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+  const r = spawnSync(gitBin(), ["config", "--list", "--name-only", "-z"], { cwd, env: gitEnv(), timeout: 30_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   if (r.error || r.status !== 0) throw new HookPreflightError(`não foi possível listar a config do git para desligar os hooks: ${r.error?.message ?? String(r.stderr ?? "")}`);
   const names = new Set<string>();
   let from = 0;
@@ -66,14 +73,22 @@ export class HookPreflightError extends Error {}
 export function git(cwd: string, args: string[], timeoutMs = 60_000) {
   let off: string[];
   try { off = noHooks(cwd); }
-  catch (error) { const message = (error as Error).message; return { ok: false, code: null, stdout: "", stderr: message, error: message, preflight: error instanceof HookPreflightError }; }
-  return { ...runQuick(gitBin(), [...off, ...args], { cwd, timeoutMs }), preflight: false };
+  catch (error) {
+    if (!(error instanceof HookPreflightError)) throw error; // git ausente etc. continua erro de configuração
+    return { ok: false, code: null, stdout: "", stderr: error.message, error: error.message };
+  }
+  return runQuick(gitBin(), [...off, ...args], { cwd, env: gitEnv(), timeoutMs });
 }
 
 export function repoRoot(cwd: string): string | null {
-  const r = git(cwd, ["rev-parse", "--show-toplevel"]);
-  if (r.preflight) throw new Error(r.stderr); // nunca cai para outra raiz por causa da recusa
-  return r.ok ? r.stdout.trim() : null;
+  // rev-parse não escreve índice nem refs: nunca roda hook, então não depende da consulta (cancel/status seguem
+  // achando a raiz certa mesmo quando a config tem um hook que a ponte recusa). Só "não é repositório" vira null:
+  // outra falha (config malformada) para o comando em vez de cair para a subpasta como raiz.
+  const r = runQuick(gitBin(), [...NO_HOOKS, "rev-parse", "--show-toplevel"], { cwd, env: { ...gitEnv(), LC_ALL: "C" } });
+  if (r.ok) return r.stdout.trim();
+  if (r.error) throw new Error(`git rev-parse não executou: ${r.error}`);
+  if (/not a git repository/i.test(r.stderr)) return null;
+  throw new Error(`git rev-parse falhou: ${r.stderr.trim()}`);
 }
 
 export function headCommit(cwd: string): string | null {
@@ -271,9 +286,7 @@ export function isLinkedWorktree(root: string, path: string): boolean {
 }
 
 export function worktreeAdd(root: string, path: string, commit: string) {
-  // Só registra; o checkout roda dentro do destino, com a config dele (includeIf gitdir pode trazer outros hooks).
-  const added = git(root, ["worktree", "add", "--detach", "--no-checkout", path, commit], 120_000);
-  return added.ok ? git(path, ["reset", "-q", "--hard", commit], 120_000) : added;
+  return git(root, ["worktree", "add", "--detach", path, commit], 120_000);
 }
 
 /** Inclui o estado não commitado sem tocar no índice do projeto e sem levar caminhos privados. */
@@ -335,7 +348,7 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     for (let i = 0; i < allowedTracked.length; i += 200) {
       const batch = allowedTracked.slice(i, i + 200).map((rel) => `:(literal)${rel}`);
       const diff = spawnSync(gitBin(), [...noHooks(root), "diff", "HEAD", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--", ...batch, ...excludes], {
-        cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: Math.max(4 * 1024 * 1024, opts.maxBytes * 4), windowsHide: true,
+        cwd: root, env: gitEnv(), encoding: "utf8", timeout: 60_000, maxBuffer: Math.max(4 * 1024 * 1024, opts.maxBytes * 4), windowsHide: true,
       });
       if (diff.status !== 0 || diff.error) return { ok: false, error: diff.error?.message ?? diff.stderr };
       patch += diff.stdout;
@@ -343,12 +356,12 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     if (patch) {
       // Pathspec literal ainda casa descendentes (ex.: `config` virou diretório com `config/.env` negado):
       // confere cada caminho que o patch traz antes de aplicar qualquer coisa.
-      const listed = spawnSync(gitBin(), [...noHooks(wt), "apply", "--numstat", "-z", "-"], { cwd: wt, input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      const listed = spawnSync(gitBin(), [...noHooks(wt), "apply", "--numstat", "-z", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
       if (listed.status !== 0 || listed.error) return { ok: false, error: listed.error?.message ?? listed.stderr };
       const emitted = listed.stdout.split("\0").filter(Boolean).map((entry) => entry.split("\t").slice(2).join("\t"));
       const forbidden = emitted.filter((rel) => !allowed(rel));
       if (forbidden.length) return { ok: false, error: `snapshot recusado: o diff traria caminhos negados ou de .duo/ (${forbidden.length})` };
-      const applied = spawnSync(gitBin(), [...noHooks(wt), "apply", "--index", "--binary", "-"], { cwd: wt, input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      const applied = spawnSync(gitBin(), [...noHooks(wt), "apply", "--index", "--binary", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
       if (applied.status !== 0 || applied.error) return { ok: false, error: applied.error?.message ?? applied.stderr };
       // Link rastreado (ex.: `git add` de um link novo) segue as regras dos não rastreados. Confere o que o patch
       // gravou na worktree (privada), não o projeto, que pode mudar entre o diff e a conferência; e antes de copiar

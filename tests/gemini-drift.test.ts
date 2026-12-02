@@ -272,6 +272,22 @@ describe("drift snapshot", () => {
     assert.ok(s.errors.some((e) => e.includes(join("hk", "pre-commit")) && /mais de 2000 entradas/.test(e)), JSON.stringify(s.errors));
   });
 
+  it("config hooks never run in the observer, and a hook name it cannot disable fails the snapshot closed", () => {
+    const r = repo();
+    const sentinel = join(tmp("duo-drift-sentinel-"), "rodou");
+    g(r, "config", "hook.spy.event", "post-index-change");
+    g(r, "config", "hook.spy.command", `echo x >> '${sentinel}'`);
+    writeFileSync(join(r, "novo.txt"), "x\n");
+    const s = snap([r]);
+    assert.deepEqual(s.errors, []);
+    assert.equal(existsSync(sentinel), false);
+    g(r, "config", "hook.c=d.event", "post-index-change");
+    g(r, "config", "hook.c=d.command", `echo x >> '${sentinel}'`);
+    const refused = snap([r]);
+    assert.ok(refused.errors.some((e) => /'=' no nome/.test(e)), JSON.stringify(refused.errors));
+    assert.equal(existsSync(sentinel), false);
+  });
+
   it("the hook directory set by core.hooksPath is observed", () => {
     const r = repo();
     mkdirSync(join(r, ".git", "custom-hooks"));

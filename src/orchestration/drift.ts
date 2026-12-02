@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, opendirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
-import { gitBin, gitEnv, hashPathStrict } from "../git.js";
+import { gitBin, gitEnv, hashPathStrict, HookPreflightError, noHooks } from "../git.js";
 
 type Dict = Record<string, string>;
 /** indexGaps: caminhos sujos cujo lote do `ls-files -s` falhou (índice não observado, não comparado) */
@@ -31,8 +31,17 @@ const SMALL_FILE = 256 * 1024;
 const HOOK_NAMES = ["applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge", "pre-push", "pre-receive", "update", "proc-receive", "post-receive", "post-update", "reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite", "sendemail-validate", "fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist", "p4-post-changelist", "p4-pre-submit", "post-index-change"];
 // O observador nunca pega o index.lock de um stage, commit ou `duo apply` concorrente, nunca roda o fsmonitor
 // do repositório (comando arbitrário que também poderia esconder mudanças) e não confia no cache de não rastreados.
-function observe(cwd: string, args: string[]) {
-  const r = spawnSync(gitBin(), ["--no-optional-locks", "-c", "core.fsmonitor=", "-c", "core.untrackedCache=false", ...args], {
+// Hooks de config (hook.<nome>.*) desligados como em toda chamada interna; sem conseguir listá-los, a observação falha
+// (retrato incompleto). keepHooksPath: só a descoberta das pastas do .git, que precisa do core.hooksPath real e não
+// roda hook.
+function observe(cwd: string, args: string[], keepHooksPath = false) {
+  let off: string[];
+  try { off = noHooks(cwd); } catch (error) {
+    if (!(error instanceof HookPreflightError)) throw error;
+    return { ok: false, code: null, stdout: "", stderr: error.message, error: error.message };
+  }
+  if (keepHooksPath) off = off.filter((a, i) => !a.startsWith("core.hooksPath=") && !off[i + 1]?.startsWith("core.hooksPath="));
+  const r = spawnSync(gitBin(), ["--no-optional-locks", "-c", "core.untrackedCache=false", ...off, ...args], {
     cwd, env: gitEnv(), encoding: "utf8", shell: false, windowsHide: true, timeout: 120_000, maxBuffer: 512 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
   });
   return { ok: r.status === 0 && !r.error, code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: r.error?.message };
@@ -123,7 +132,7 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
   out.checkouts[co] = { head: head.ok ? head.stdout.trim() : null, files, index, indexGaps, hidden, ...(target ? { target } : {}), ...(targetId ? { targetId } : {}) };
   // .git fica fora do status: config, config.worktree (também do checkout principal), info/exclude e o diretório
   // de hooks que o git usa de fato (core.hooksPath) entram como raízes
-  const dirs = observe(co, ["rev-parse", "--git-dir", "--git-common-dir", "--git-path", "hooks", "--git-path", "info/sparse-checkout"]);
+  const dirs = observe(co, ["rev-parse", "--git-dir", "--git-common-dir", "--git-path", "hooks", "--git-path", "info/sparse-checkout"], true);
   if (!dirs.ok) { err("rev-parse --git-dir", dirs); out.blind = true; return; }
   // resolve também normaliza o absoluto: no Windows o git devolve C:/... numa worktree irmã e ".git/hooks" no checkout
   // principal; sem normalizar, a mesma pasta vira duas raízes e a segunda aparece como criada.

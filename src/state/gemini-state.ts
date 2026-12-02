@@ -99,7 +99,8 @@ function linkKeychains(home: string, env: NodeJS.ProcessEnv): void {
 export function assertNoPrivateMcp(home: string): void {
   // Perfil conferido sem criar nada: .gemini e .gemini/config ainda pastas reais da cadeia, config.json presente e
   // comum. ENOENT só vale como "sem MCP" para o próprio mcp_config.json.
-  const cfgDir = safeDirChain(home, [".gemini", "config"], false);
+  // Ancorado na pasta da cadeia (validada desde a raiz do estado): um home trocado por link também é recusado.
+  const cfgDir = safeDirChain(dirname(home), [basename(home), ".gemini", "config"], false);
   const cfg = lstatSync(join(cfgDir, "config.json"));
   if (cfg.isSymbolicLink() || !cfg.isFile() || cfg.nlink > 1) throw new Error("pasta de estado do gemini redirecionada (config.json não é arquivo comum)");
   const file = join(cfgDir, "mcp_config.json");
@@ -109,11 +110,16 @@ export function assertNoPrivateMcp(home: string): void {
   const LIMIT = 64 * 1024;
   let fd: number | null = null;
   try {
+    // A entrada primeiro, sem seguir link (no Windows O_NOFOLLOW é 0): link, até pendente, é recusado.
+    const entry = lstatSync(file, { bigint: true });
+    if (!entry.isFile() || entry.nlink > 1n || entry.size > BigInt(LIMIT)) throw new Error("mcp_config.json do perfil privado não é arquivo comum pequeno");
     fd = openSync(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.nlink > 1 || st.size > LIMIT) throw new Error("mcp_config.json do perfil privado não é arquivo comum pequeno");
+    const st = fstatSync(fd, { bigint: true });
+    // O arquivo aberto tem de ser a entrada conferida (troca entre o lstat e o open = outro arquivo).
+    if (!st.isFile() || st.dev !== entry.dev || st.ino !== entry.ino) throw new Error("mcp_config.json do perfil privado trocado durante a leitura");
     const buf = Buffer.alloc(LIMIT + 1);
-    const n = readSync(fd, buf, 0, LIMIT + 1, 0);
+    let n = 0;
+    for (let r = -1; r !== 0 && n <= LIMIT;) { r = readSync(fd, buf, n, LIMIT + 1 - n, n); n += r; } // leitura curta: lê até o fim
     if (n > LIMIT) throw new Error("mcp_config.json do perfil privado não é arquivo comum pequeno");
     raw = buf.subarray(0, n).toString("utf8").trim();
   } catch (e) {

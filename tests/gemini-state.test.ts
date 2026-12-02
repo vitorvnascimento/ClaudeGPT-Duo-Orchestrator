@@ -123,6 +123,26 @@ describe("estado retomado com link: nada é apagado nem gravado fora da cadeia",
     assert.throws(() => assertNoPrivateMcp(home), /redirecionada/);
   });
 
+  it("a checagem do spawn recusa o próprio home trocado por link para um perfil que pareceria válido", () => {
+    const env = fakeEnv();
+    const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
+    const { home } = createPrivateHome(dir, env, "win32");
+    const fake = tmp("duo-gs-home-falso-");
+    mkdirSync(join(fake, ".gemini", "config"), { recursive: true });
+    writeFileSync(join(fake, ".gemini", "config", "config.json"), "{}");
+    rmSync(home, { recursive: true, force: true });
+    symlinkSync(fake, home, dirLinkType);
+    assert.throws(() => assertNoPrivateMcp(home), /redirecionada/);
+  });
+
+  it("mcp_config.json como link (inclusive pendente) é recusado, não lido como ausente", requiresSymlink, () => {
+    const env = fakeEnv();
+    const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
+    const { home } = createPrivateHome(dir, env, "win32");
+    symlinkSync(join(tmp("duo-gs-fora-"), "nao-existe.json"), join(home, ".gemini", "config", "mcp_config.json"));
+    assert.throws(() => assertNoPrivateMcp(home), /não é arquivo comum/);
+  });
+
   it("config.json do perfil retomado com hard link para fora é recusado", () => {
     const env = fakeEnv();
     const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);

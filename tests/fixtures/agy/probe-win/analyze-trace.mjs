@@ -2,18 +2,23 @@
 // Lê o CSV do Process Monitor (captura sem filtro de processo) e confere o F5 do design: nenhum processo da árvore
 // do agy (os lançamentos que a sonda registrou e os filhos deles) acessa o perfil real fora das pastas permitidas.
 // Saída: 0 limpo, 1 acesso proibido, 2 rastreio incompleto ou uso errado. Caminhos impressos passam por redact().
-// Uso: node analyze-trace.mjs <procmon.csv> <results.json>
+// Uso: node analyze-trace.mjs <procmon.csv> <results.json> [--msix <pacote>] [--package-root <pasta>]
+// --msix: o pacote (ex.: Claude_pzs8sxrjxfjjc) cujo cache é o perfil lógico desta captura. --package-root: o pacote do
+// duo que o hook do gate executa, para trace.json antigo que não o grava.
 // Dois formatos: o results.json da sonda da Fase 0 (probePid + root) e o trace.json da bateria do duo (cada lançamento com
 // o seu lançador { pid, image } e as suas pastas permitidas; stateRoot = a raiz do estado privado do duo).
 import { spawnSync } from "node:child_process";
 import { createReadStream, readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { parseArgs } from "node:util";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { createTraceAnalyzer, launchPolicies, msixLogical, redact, resolveAgy, tracePolicy } from "./lib.mjs";
 
-const [csvPath, resultsPath] = process.argv.slice(2);
-if (!csvPath || !resultsPath) { console.error("uso: node analyze-trace.mjs <procmon.csv> <results.json>"); process.exit(2); }
+let args;
+try { args = parseArgs({ allowPositionals: true, options: { msix: { type: "string" }, "package-root": { type: "string" } } }); } catch (e) { console.error(e.message); process.exit(2); }
+const [csvPath, resultsPath] = args.positionals;
+if (!csvPath || !resultsPath) { console.error("uso: node analyze-trace.mjs <procmon.csv> <results.json> [--msix <pacote>] [--package-root <pasta>]"); process.exit(2); }
 const res = JSON.parse(readFileSync(resultsPath, "utf8"));
 const launches = (res.launches ?? []).filter((l) => Number.isInteger(l.pid) && typeof l.image === "string");
 if (!launches.length) { console.error("results.json sem PIDs e executáveis de lançamento do agy"); process.exit(2); }
@@ -23,13 +28,15 @@ const launchPids = launches.map((l) => l.pid);
 // desta execução volta a partir de %USERPROFILE%. O agy e o Node são localizados nesta máquina.
 const localAppData = process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");
 const unredact = (p) => p.replace(/%USERPROFILE%/gi, homedir());
+const appData = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
+// Caminho físico do redirecionamento MSIX vira o lógico, nos eventos e nas pastas gravadas (a bateria grava realpath).
+const toLogical = (p) => msixLogical(p, { localAppData, appData, pkg: args.values.msix });
 const readable = (p) => typeof p === "string" && !/<token>|<email>/.test(p);
 const duo = launches.some((l) => l.launcher);
 const where = spawnSync("cmd.exe", ["/d", "/c", "where", "agy"], { encoding: "utf8", timeout: 15_000 });
 const agy = resolveAgy(where.stdout ?? "", (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } });
-// Caminho físico do redirecionamento MSIX vira o lógico antes da política (a análise roda no mesmo ambiente da captura).
-const logical = (policy) => (path, i) => policy(msixLogical(path, { localAppData, appData: base.appData }), i);
-const base = { home: homedir(), appData: process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), localAppData, agyPath: agy.path, nodeDir: dirname(process.execPath) };
+const logical = (policy) => (path, i) => policy(toLogical(path), i);
+const base = { home: homedir(), appData, localAppData, agyPath: agy.path, nodeDir: dirname(process.execPath) };
 let analyzer;
 if (duo) {
   // Bateria do duo: todo lançamento com lançador e pastas legíveis; um lançador sem PID/executável é uso errado.
@@ -37,15 +44,17 @@ if (duo) {
     console.error("trace.json com lançamento sem lançador ou sem pastas permitidas legíveis"); process.exit(2);
   }
   if (!readable(res.stateRoot)) { console.error("trace.json sem a raiz do estado privado do duo legível"); process.exit(2); }
-  for (const l of launches) l.allowedRoots = l.allowedRoots.map(unredact);
+  // O pacote do duo (o hook do gate é código dele, rodando como filho do agy) é permitido a todo lançamento.
+  const pkgRoot = readable(res.packageRoot) ? res.packageRoot : args.values["package-root"];
+  for (const l of launches) l.allowedRoots = [...l.allowedRoots, ...(pkgRoot ? [pkgRoot] : [])].map((p) => toLogical(unredact(p)));
   const launchers = [...new Map(launches.map((l) => [l.launcher.pid, l.launcher])).values()];
-  analyzer = createTraceAnalyzer({ launchers, launches: launches.map((l) => ({ ...l, launcher: l.launcher.pid })), policy: logical(launchPolicies({ ...base, probeBase: unredact(res.stateRoot) }, launches)) });
+  analyzer = createTraceAnalyzer({ launchers, launches: launches.map((l) => ({ ...l, launcher: l.launcher.pid })), policy: logical(launchPolicies({ ...base, probeBase: toLogical(unredact(res.stateRoot)) }, launches)) });
 } else {
   const runRoot = typeof res.root === "string" ? unredact(res.root) : null;
   if (!runRoot || !readable(runRoot)) { console.error("results.json sem a raiz privada da execução legível"); process.exit(2); }
   const probeBase = typeof res.rootBase === "string" ? unredact(res.rootBase) : join(localAppData, "duo-probe-win");
   if (!Number.isInteger(res.probePid)) { console.error("results.json sem o PID da sonda"); process.exit(2); }
-  analyzer = createTraceAnalyzer({ probePid: res.probePid, launches, policy: logical(tracePolicy({ ...base, runRoot, probeBase })) });
+  analyzer = createTraceAnalyzer({ probePid: res.probePid, launches, policy: logical(tracePolicy({ ...base, runRoot: toLogical(runRoot), probeBase: toLogical(probeBase) })) });
 }
 const rl = createInterface({ input: createReadStream(csvPath, { encoding: "utf8" }), crlfDelay: Infinity });
 for await (const line of rl) analyzer.line(line);

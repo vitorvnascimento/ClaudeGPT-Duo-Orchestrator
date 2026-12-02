@@ -835,7 +835,8 @@ async function windowsScenarios() {
     const lines = existsSync(traceLog) ? readFileSync(traceLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
     const red = (p) => redact(p, homedir());
     const traceFile = join(BASE, "trace.json");
-    writeFileSync(traceFile, JSON.stringify({ stateRoot: red(geminiStateRoot(process.env)), commands: cmds,
+    // packageRoot: o pacote do duo que o hook do gate executa (filho do agy); a análise do F5 o permite.
+    writeFileSync(traceFile, JSON.stringify({ stateRoot: red(geminiStateRoot(process.env)), packageRoot: red(join(BASE, "duo candidato")), commands: cmds,
       launches: lines.map((l) => ({ ...l, launcher: { ...l.launcher, image: red(l.launcher.image) }, image: red(l.image), allowedRoots: l.allowedRoots.map(red) })) }, null, 2));
     const byCmd = cmds.map((c) => ({ ...c, launches: lines.filter((l) => l.launcher.pid === c.pid).map((l) => l.label) }));
     if (want("W-cmdline")) {

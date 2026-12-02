@@ -137,7 +137,7 @@ export function tracePolicy({ home, appData, localAppData, runRoot, runRoots = r
     if (h && HOME_CONFIG.test(h)) return "forbidden";
     // Em AppData, qualquer nível conta: o estado do Codeium/Gemini pode morar dentro de outro app
     // (por exemplo Code\User\globalStorage\Codeium.codeium).
-    for (const base of [appData, localAppData]) if (partsUnder(path, base).some((c) => CONFIG_DIR.test(c))) return "forbidden";
+    for (const base of [appData, localAppData, localAppData && win32.join(win32.dirname(localAppData), "LocalLow")]) if (partsUnder(path, base).some((c) => CONFIG_DIR.test(c))) return "forbidden";
     return "other";
   };
 }
@@ -152,12 +152,13 @@ export function tracePolicy({ home, appData, localAppData, runRoot, runRoots = r
  * (e dos filhos, como o agy lançado pelo duo) para Packages\<pacote>\LocalCache\{Local,Roaming,LocalLow}, e o Process
  * Monitor mostra o caminho físico. Traduz para o lógico, que é o que o duo grava e o que a política confere: um acesso
  * redirecionado a uma pasta proibida continua proibido. */
-export function msixLogical(path, { localAppData, appData }) {
-  const m = /^(.*?)\\Packages\\[^\\]+\\LocalCache\\(Local|Roaming|LocalLow)(\\.*)?$/i.exec(String(path));
-  if (!m || !localAppData || m[1].toLowerCase() !== String(localAppData).toLowerCase().replace(/\\+$/, "")) return path;
-  const kind = m[2].toLowerCase();
+export function msixLogical(path, { localAppData, appData, pkg }) {
+  const m = /^(.*?)\\Packages\\([^\\]+)\\LocalCache\\(Local|Roaming|LocalLow)(\\.*)?$/i.exec(String(path));
+  // Só o pacote da captura (informado por quem analisa) é alias do perfil lógico; outro pacote é outra pasta.
+  if (!m || !localAppData || !pkg || m[2].toLowerCase() !== String(pkg).toLowerCase() || m[1].toLowerCase() !== String(localAppData).toLowerCase().replace(/\\+$/, "")) return path;
+  const kind = m[3].toLowerCase();
   const base = kind === "local" ? localAppData : kind === "roaming" ? appData : win32.join(win32.dirname(localAppData), "LocalLow");
-  return String(base).replace(/\\+$/, "") + (m[3] ?? "");
+  return String(base).replace(/\\+$/, "") + (m[4] ?? "");
 }
 
 export function createTraceAnalyzer({ launchers, probePid, launches, policy }) {

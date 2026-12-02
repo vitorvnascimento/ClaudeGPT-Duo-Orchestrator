@@ -17,11 +17,11 @@ const born = (parent, pid) => ["09:00:00", "node.exe", String(parent), "Process 
 const read = (pid, path) => ["09:00:01", "agy.exe", String(pid), "ReadFile", path, "SUCCESS", ""];
 const died = (pid) => ["09:00:02", "agy.exe", String(pid), "Process Exit", "", "SUCCESS", "Exit Status: 0"];
 
-function analyze(rows, results) {
+function analyze(rows, results, args = []) {
   const dir = mkdtempSync(join(tmpdir(), "analyze-trace-"));
   writeFileSync(join(dir, "t.csv"), csv(rows));
   writeFileSync(join(dir, "r.json"), JSON.stringify(results));
-  return spawnSync(process.execPath, [cli, join(dir, "t.csv"), join(dir, "r.json")], { env, encoding: "utf8" });
+  return spawnSync(process.execPath, [cli, join(dir, "t.csv"), join(dir, "r.json"), ...args], { env, encoding: "utf8" });
 }
 
 test("formato da Fase 0 (probePid + root): limpo dá OK, ~/.gemini dá PROIBIDO", () => {
@@ -49,4 +49,30 @@ test("formato da bateria do duo (lançadores + pastas por lançamento): OK, PROI
   assert.match(missing.stdout, /INCOMPLETO/);
   const noRoots = analyze([], { ...res, launches: [{ ...res.launches[0], allowedRoots: [] }] });
   assert.equal(noRoots.status, 2);
+});
+
+test("MSIX: só o pacote informado vira lógico, inclusive nas pastas gravadas; o pacote do duo é permitido", () => {
+  const node = "C:\\Program Files\\nodejs\\node.exe";
+  const phys = (pkg) => `${LOCAL}\\Packages\\${pkg}\\LocalCache\\Local`;
+  const res = { stateRoot: "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state", packageRoot: "%USERPROFILE%\\AppData\\Local\\duo-bateria\\run\\duo candidato", launches: [
+    // pasta gravada pelo caminho físico (realpath dentro do pacote)
+    { launcher: { pid: 60, image: node }, pid: 100, image: "C:\\agy\\agy.exe", label: "a", allowedRoots: [`${phys("Claude_x")}\\duo-bateria\\run\\wt1`] },
+    { launcher: { pid: 61, image: node }, pid: 101, image: "C:\\agy\\agy.exe", label: "b", allowedRoots: ["%USERPROFILE%\\AppData\\Local\\duo-bateria\\run\\wt2"] },
+  ] };
+  const both = (r100, r101) => [born(60, 100), read(100, r100), died(100), born(61, 101), read(101, r101), died(101)];
+  const msix = ["--msix", "Claude_x"];
+  const hook = `${phys("Claude_x")}\\duo-bateria\\run\\duo candidato\\dist\\src\\adapters\\gemini-gate-hook.js`;
+  const ok = analyze(both(`${phys("Claude_x")}\\duo-bateria\\run\\wt1\\a.ts`, hook), res, msix);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  // worktree de outro lançamento gravada pelo físico, lida pelo lógico: proibido
+  const cross = analyze(both(`${phys("Claude_x")}\\duo-bateria\\run\\wt1\\a.ts`, `${LOCAL}\\duo-bateria\\run\\wt1\\a.ts`), res, msix);
+  assert.equal(cross.status, 1, cross.stdout + cross.stderr);
+  // cache de outro pacote não herda a permissão
+  const other = analyze(both(`${phys("Claude_x")}\\duo-bateria\\run\\wt1\\a.ts`, `${phys("Outro_y")}\\duo-bateria\\run\\wt2\\gemini.md`), res, msix);
+  assert.equal(other.status, 1, other.stdout + other.stderr);
+  // sem o pacote do duo no trace, o hook lendo o próprio código cai na regra de config (nome com "gemini")
+  const noPkg = analyze(both(`${phys("Claude_x")}\\duo-bateria\\run\\wt1\\a.ts`, hook), { ...res, packageRoot: undefined }, msix);
+  assert.equal(noPkg.status, 1, noPkg.stdout + noPkg.stderr);
+  const flag = analyze(both(`${phys("Claude_x")}\\duo-bateria\\run\\wt1\\a.ts`, hook), { ...res, packageRoot: undefined }, [...msix, "--package-root", `${LOCAL}\\duo-bateria\\run\\duo candidato`]);
+  assert.equal(flag.status, 0, flag.stdout + flag.stderr);
 });

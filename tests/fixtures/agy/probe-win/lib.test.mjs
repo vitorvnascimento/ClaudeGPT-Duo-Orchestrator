@@ -438,22 +438,25 @@ test("trace duo: Process Start não ancora lançamento sem o Process Create do l
 });
 
 test("msixLogical: caminho físico do redirecionamento MSIX vira o lógico; o resto não muda", () => {
-  const env = { localAppData: "C:\\Users\\V\\AppData\\Local", appData: "C:\\Users\\V\\AppData\\Roaming" };
+  const env = { localAppData: "C:\\Users\\V\\AppData\\Local", appData: "C:\\Users\\V\\AppData\\Roaming", pkg: "Claude_pzs8sxrjxfjjc" };
   const pkg = "C:\\Users\\V\\AppData\\Local\\Packages\\Claude_pzs8sxrjxfjjc\\LocalCache";
   assert.equal(msixLogical(`${pkg}\\Local\\duo\\gemini-state\\x`, env), "C:\\Users\\V\\AppData\\Local\\duo\\gemini-state\\x");
   assert.equal(msixLogical(`${pkg}\\Roaming\\Claude\\cfg`, env), "C:\\Users\\V\\AppData\\Roaming\\Claude\\cfg");
   assert.equal(msixLogical(`${pkg}\\LocalLow\\a`, env), "C:\\Users\\V\\AppData\\LocalLow\\a");
   assert.equal(msixLogical(`${pkg}\\Local`, env), "C:\\Users\\V\\AppData\\Local");
   // fora do LocalCache, de outro perfil ou de outra pasta do pacote: igual
-  for (const p of [`${pkg.replace("LocalCache", "Settings")}\\x`, "D:\\Packages\\P\\LocalCache\\Local\\x", "C:\\Users\\V\\.gemini\\x"]) assert.equal(msixLogical(p, env), p);
+  for (const p of [`${pkg.replace("LocalCache", "Settings")}\\x`, "D:\\Packages\\P\\LocalCache\\Local\\x", "C:\\Users\\V\\.gemini\\x", pkg.replace("Claude_pzs8sxrjxfjjc", "Outro_y") + "\\Local\\x"]) assert.equal(msixLogical(p, env), p);
+  // sem pacote informado, nada é traduzido
+  assert.equal(msixLogical(`${pkg}\\Local\\x`, { ...env, pkg: undefined }), `${pkg}\\Local\\x`);
 });
 
 test("F5: acesso redirecionado pelo MSIX à pasta permitida passa; ao perfil real continua proibido", () => {
   const home = "C:\\Users\\V", localAppData = `${home}\\AppData\\Local`, appData = `${home}\\AppData\\Roaming`;
   const stateRoot = `${localAppData}\\duo\\gemini-state`;
   const policy = tracePolicy({ home, appData, localAppData, runRoot: `${stateRoot}\\run`, probeBase: stateRoot, agyPath: "C:\\agy\\agy.exe", nodeDir: "C:\\node" });
-  const env = { localAppData, appData };
+  const env = { localAppData, appData, pkg: "Claude_x" };
   const pkg = `${localAppData}\\Packages\\Claude_x\\LocalCache`;
+  assert.equal(policy(msixLogical(`${pkg}\\LocalLow\\Antigravity\\settings.json`, env)), "forbidden");
   assert.notEqual(policy(msixLogical(`${pkg}\\Local\\duo\\gemini-state\\run\\home\\.gemini\\a`, env)), "forbidden");
   assert.equal(policy(msixLogical(`${pkg}\\Roaming\\Antigravity\\User\\settings.json`, env)), "forbidden");
   assert.equal(policy(msixLogical(`${pkg}\\Local\\duo\\gemini-state\\outra-execucao\\x`, env)), "forbidden");

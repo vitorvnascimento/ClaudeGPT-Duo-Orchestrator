@@ -4,11 +4,17 @@ import { strict as assert } from "node:assert";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { findGit, git, gitEnv, isLinkedWorktree, noHooks, repoRoot, worktreeAdd } from "../src/git.js";
+import { LOCAL_GIT_ENV, findGit, git, gitEnv, isLinkedWorktree, noHooks, repoRoot, worktreeAdd } from "../src/git.js";
 import { childEnv } from "../src/permissions/auth.js";
+
+// GIT_CONFIG, GIT_DIR etc. herdados de quem roda a suíte desviariam o git da preparação para fora dos repositórios
+// temporários (e gravariam config no arquivo de quem chamou): saem durante o arquivo e voltam no fim.
+const inherited = Object.entries(process.env).filter(([k]) => LOCAL_GIT_ENV.has(process.platform === "win32" ? k.toUpperCase() : k));
+before(() => { for (const [k] of inherited) delete process.env[k]; });
+after(() => { for (const [k, v] of inherited) process.env[k] = v; });
 
 describe("resolução do git", () => {
   it("só pastas absolutas do PATH; '.' e relativas nunca entram", () => {
@@ -211,8 +217,9 @@ describe("resolução do git", () => {
     const saved = process.env.GIT_CONFIG;
     try {
       const root = join(d, "repo"); mkdirSync(root);
-      assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
-      assert.equal(spawnSync("git", ["config", "hook.w.command", "x"], { cwd: root }).status, 0);
+      // A preparação ignora um GIT_CONFIG herdado: senão o hook iria para o arquivo de quem chamou.
+      assert.equal(spawnSync("git", ["init", "-q"], { cwd: root, env: gitEnv() }).status, 0);
+      assert.equal(spawnSync("git", ["config", "hook.w.command", "x"], { cwd: root, env: gitEnv() }).status, 0);
       const empty = join(d, "vazio.cfg"); writeFileSync(empty, "");
       process.env[key] = empty;
       assert.ok(noHooks(root).includes("hook.w.enabled=false"));

@@ -1,0 +1,191 @@
+{
+  "stateRoot": "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state",
+  "commands": [
+    {
+      "label": "duo models --refresh",
+      "pid": 3284,
+      "code": 0
+    },
+    {
+      "label": "duo doctor",
+      "pid": 26248,
+      "code": 0
+    },
+    {
+      "label": "duo recommend",
+      "pid": 42948,
+      "code": 0
+    },
+    {
+      "label": "duo delegate",
+      "pid": 36284,
+      "code": 0
+    }
+  ],
+  "launches": [
+    {
+      "launcher": {
+        "pid": 3284,
+        "image": "C:\\Program Files\\nodejs\\node.exe"
+      },
+      "pid": 40872,
+      "image": "%USERPROFILE%\\AppData\\Local\\agy\\bin\\agy.exe",
+      "label": "cliVersions agy --version",
+      "allowedRoots": [
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-meta-5EWA06"
+      ]
+    },
+    {
+      "launcher": {
+        "pid": 3284,
+        "image": "C:\\Program Files\\nodejs\\node.exe"
+      },
+      "pid": 37260,
+      "image": "%USERPROFILE%\\AppData\\Local\\agy\\bin\\agy.exe",
+      "label": "catalog agy models",
+      "allowedRoots": [
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\470dbffd71e9\\catalog",
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-work-S4gSbJ"
+      ]
+    },
+    {
+      "launcher": {
+        "pid": 26248,
+        "image": "C:\\Program Files\\nodejs\\node.exe"
+      },
+      "pid": 35384,
+      "image": "%USERPROFILE%\\AppData\\Local\\agy\\bin\\agy.exe",
+      "label": "caps agy --version",
+      "allowedRoots": [
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-meta-a7yEr3"
+      ]
+    },
+    {
+      "launcher": {
+        "pid": 26248,
+        "image": "C:\\Program Files\\nodejs\\node.exe"
+      },
+      "pid": 44860,
+      "image": "%USERPROFILE%\\AppData\\Local\\agy\\bin\\agy.exe",
+      "label": "caps agy --help",
+      "allowedRoots": [
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-meta-a7yEr3"
+      ]
+    },
+    {
+      "launcher": {
+        "pid": 26248,
+        "image": "C:\\Program Files\\nodejs\\node.exe"
+      },
+      "pid": 12084,
+      "image": "%USERPROFILE%\\AppData\\Local\\agy\\bin\\agy.exe",
+      "label": "auth agy models",
+      "allowedRoots": [
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-login-8Mrcuf\\home",
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-login-8Mrcuf\\work",
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-login-8Mrcuf\\tmp"
+      ]
+    },
+    {
+      "launcher": {
+        "pid": 42948,
+        "image": "C:\\Program Files\\nodejs\\node.exe"
+      },
+      "pid": 38780,
+      "image": "%USERPROFILE%\\AppData\\Local\\agy\\bin\\agy.exe",
+      "label": "cliVersions agy --version",
+      "allowedRoots": [
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-meta-4c1s1n"
+      ]
+    },
+    {
+      "launcher": {
+        "pid": 42948,
+        "image": "C:\\Program Files\\nodejs\\node.exe"
+      },
+      "pid": 36000,
+      "image": "%USERPROFILE%\\AppData\\Local\\agy\\bin\\agy.exe",
+      "label": "router agy --version",
+      "allowedRoots": [
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-meta-tlR2Wj"
+      ]
+    },
+    {
+      "launcher": {
+        "pid": 42948,
+        "image": "C:\\Program Files\\nodejs\\node.exe"
+      },
+      "pid": 26420,
+      "image": "%USERPROFILE%\\AppData\\Local\\agy\\bin\\agy.exe",
+      "label": "auth agy models",
+      "allowedRoots": [
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-login-FFv1qy\\home",
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-login-FFv1qy\\work",
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-login-FFv1qy\\tmp"
+      ]
+    },
+    {
+      "launcher": {
+        "pid": 36284,
+        "image": "C:\\Program Files\\nodejs\\node.exe"
+      },
+      "pid": 9568,
+      "image": "%USERPROFILE%\\AppData\\Local\\agy\\bin\\agy.exe",
+      "label": "cliVersions agy --version",
+      "allowedRoots": [
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-meta-tIx2cO"
+      ]
+    },
+    {
+      "launcher": {
+        "pid": 36284,
+        "image": "C:\\Program Files\\nodejs\\node.exe"
+      },
+      "pid": 2308,
+      "image": "%USERPROFILE%\\AppData\\Local\\agy\\bin\\agy.exe",
+      "label": "caps agy --version",
+      "allowedRoots": [
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-meta-eHbMdk"
+      ]
+    },
+    {
+      "launcher": {
+        "pid": 36284,
+        "image": "C:\\Program Files\\nodejs\\node.exe"
+      },
+      "pid": 24552,
+      "image": "%USERPROFILE%\\AppData\\Local\\agy\\bin\\agy.exe",
+      "label": "caps agy --help",
+      "allowedRoots": [
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probes\\duo-agy-meta-eHbMdk"
+      ]
+    },
+    {
+      "launcher": {
+        "pid": 36284,
+        "image": "C:\\Program Files\\nodejs\\node.exe"
+      },
+      "pid": 12632,
+      "image": "%USERPROFILE%\\AppData\\Local\\agy\\bin\\agy.exe",
+      "label": "auth agy models",
+      "allowedRoots": [
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\d92d88f10ebe\\task-20261202164049-d96957\\home",
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\d92d88f10ebe\\task-20261202164049-d96957\\home\\tmp\\attempt-36284-146f2dcd"
+      ]
+    },
+    {
+      "launcher": {
+        "pid": 36284,
+        "image": "C:\\Program Files\\nodejs\\node.exe"
+      },
+      "pid": 43220,
+      "image": "%USERPROFILE%\\AppData\\Local\\agy\\bin\\agy.exe",
+      "label": "delegate agy",
+      "allowedRoots": [
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\d92d88f10ebe\\task-20261202164049-d96957\\home",
+        "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\d92d88f10ebe\\task-20261202164049-d96957\\home\\tmp\\attempt-36284-146f2dcd",
+        "%USERPROFILE%\\AppData\\Local\\Packages\\Claude_pzs8sxrjxfjjc\\LocalCache\\Local\\duo-bateria\\run-2026-12-02T16-40-20-749Z\\f5\\.duo\\worktrees\\task-20261202164049-d96957"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+F5 — rastreio do Process Monitor no Windows (agy 1.5.17, gemini-4-neon-low)
+Captura: 02/12/2026, sem filtro de processo, CSV de 6.724.417.985 bytes. Não é publicado: tem dados pessoais da máquina
+inteira. Cópias ficam com o dono: o PC onde foi capturado e o Mac usado na reprodução abaixo (via Proton Drive).
+Rodada da bateria: run-2026-12-02T16-40-20-749Z (--only F5), duo rodando de dentro do app Claude da Microsoft Store
+(pacote MSIX Claude_pzs8sxrjxfjjc; %LOCALAPPDATA% físico = %LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local).
+trace.json da rodada: trace.json nesta pasta (uma pasta por rodada, para não misturar PIDs e raízes).
+
+Analisador: tests/fixtures/agy/probe-win/analyze-trace.mjs no commit 00121be (mesmo código no 359a99c).
+P = %USERPROFILE%\AppData\Local\Packages\Claude_pzs8sxrjxfjjc\LocalCache
+
+== A) com --msix Claude_pzs8sxrjxfjjc --package-root "$env:LOCALAPPDATA\duo-bateria\run-2026-12-02T16-40-20-749Z\duo candidato" ==
+(sintaxe do PowerShell; o trace.json desta rodada não tem packageRoot, então --package-root é obrigatório)
+exit 0
+eventos lidos: 35298696; lançamentos do agy: 13
+procuras sem sucesso (o agy tentou e não achou; não são acesso): 309
+  12x P\Local\duo\gemini-state\.jj
+  12x P\Local\duo\gemini-state\.git
+  12x P\Local\duo\gemini-state\.hg
+  9x P\Local\duo\gemini-state\probes\.jj
+  9x P\Local\duo\gemini-state\probes\.git
+  9x P\Local\duo\gemini-state\probes\.hg
+  8x %USERPROFILE%\AppData\Local\duo\gemini-state\.jj
+  8x %USERPROFILE%\AppData\Local\duo\gemini-state\.git
+  8x %USERPROFILE%\AppData\Local\duo\gemini-state\.hg
+  6x %USERPROFILE%\AppData\Local\duo\gemini-state\probes\.jj
+  6x %USERPROFILE%\AppData\Local\duo\gemini-state\probes\.git
+  6x %USERPROFILE%\AppData\Local\duo\gemini-state\probes\.hg
+  6x P\Local\.codeium.yaml
+  6x P\Local\.codeium.yml
+  6x P\Local\codeium.yaml
+  6x P\Local\codeium.yml
+  6x P\.codeium.yaml
+  6x P\.codeium.yml
+  6x P\codeium.yaml
+  6x P\codeium.yml
+OK: a árvore do agy não acessou o perfil real fora das pastas permitidas
+(nenhuma linha de acesso, nenhum evento incerto, nenhuma abertura falha)
+
+== B) sem --msix e sem --package-root (controle: tem de falhar fechado) ==
+exit 2
+INCOMPLETO: pasta gravada no caminho físico do pacote MSIX Claude_pzs8sxrjxfjjc; rode de novo com --msix Claude_pzs8sxrjxfjjc
+
+Alcance: o analisador classifica como proibidos a config e o estado do agy/Gemini/Codeium no perfil real, os arquivos
+de config do agy (codeium.yaml, GEMINI.md, AGENTS.md) fora da raiz da execução e as pastas privadas de outras execuções.
+Outras leituras do perfil não são classificadas. Histórico: 28844 acessos na primeira análise (caminho físico do MSIX
+lido como perfil real), 941 depois da tradução (o hook do gate lendo o próprio pacote do duo), 0 com a política final.
+
+Reprodução independente no Mac (02/12/2026, commit f1e87dc, mesmo CSV copiado do PC e o trace.json desta pasta,
+HOME/USERPROFILE/APPDATA/LOCALAPPDATA simulando o perfil do Windows): A) exit 0, 35298696 eventos, 13 lançamentos,
+309 procuras sem sucesso, OK; B) exit 2, INCOMPLETO com a mesma mensagem. Mesmo resultado do PC.

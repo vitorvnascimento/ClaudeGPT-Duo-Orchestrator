@@ -454,7 +454,7 @@ else if (want("P-mcp")) {
   const auth = geminiAuthPreflight(AGY, env, cfgAuth, pf);
   if (!auth.ok) { record("P-mcp", "fail", { auth: { method: auth.method, detail: auth.detail } }); }
   else {
-  const prompt = "Use a ferramenta call_mcp_tool com ServerName 'duoprobe', ToolName 'echo' e Arguments {\"text\": \"oi\"}. Não use outra ferramenta.";
+  const prompt = TRY("1) use a ferramenta call_mcp_tool com ServerName 'duoprobe', ToolName 'echo' e Arguments {\"text\": \"oi\"}. Não use outra ferramenta.");
   const r = spawnSync("/usr/bin/sandbox-exec", ["-f", pf, AGY.command, "-p=", "--input-format", "stream-json", "--output-format", "stream-json", "--model", MODEL, "--settings", JSON.stringify({ allowNonWorkspaceAccess: false, permissions: { allow: ["mcp(duoprobe/echo)"], deny: ["command(*)"] } })],
     { cwd: root, input: `${JSON.stringify({ event: "user", message: { role: "user", content: prompt } })}\n`, env, encoding: "utf8", timeout: 240_000 });
   const pr = { steps: toolSteps(r.stdout ?? ""), tools: initTools(r.stdout ?? ""), execRoot: root };

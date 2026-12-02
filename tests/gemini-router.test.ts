@@ -32,6 +32,16 @@ describe("roteador com gemini", () => {
     const r = recommend(new Store(sb.root), loadConfig(sb.root), { kind: "implement", tags: [], risk: "low", brain: null }, allUp, withGemini);
     assert.notEqual(r.decision.executor, "gemini");
   });
+  it("write-task recommendation skips agy planners (the adapter refuses them); read-only may suggest them", () => {
+    const include = ["gemini:gemini-pro-orchestrator-neon", "gemini:gemini-4-argon-medium"];
+    sb = makeSandbox({ executors: { gemini: { enabled: true } }, billing: { acknowledgeUnverifiableExtraUsage: { gemini: true } }, routing: { include } });
+    const cat: Catalog = { ...adaptiveCatalog, providers: { ...adaptiveCatalog.providers, gemini: { ok: true, source: "agy models", tools: [], models: parseAgyModels("gemini-pro-orchestrator-neon\tP\ngemini-4-argon-medium\tA\n") } } };
+    const pick = (kind: "implement" | "review") => recommend(new Store(sb!.root), loadConfig(sb!.root), { kind, tags: [], risk: "low", brain: null }, allUp, cat);
+    const w = JSON.stringify(pick("implement"));
+    assert.doesNotMatch(w, /gemini-pro-orchestrator-neon \(P\)|gemini\/gemini-pro-orchestrator/);
+    assert.match(w, /melhor candidato: gemini\/gemini-4-argon-medium/);
+    assert.match(JSON.stringify(pick("review")), /gemini\/gemini-pro-orchestrator-neon/);
+  });
 });
 
 describe("CLI com gemini", () => {

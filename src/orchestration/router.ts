@@ -6,7 +6,7 @@
 // Não há ranking fixo de fornecedores: sem evidência suficiente, a recomendação diz isso.
 import { dirname, extname, join } from "node:path";
 import { readdirSync, existsSync } from "node:fs";
-import { describeSource, type Capability, type Catalog, type ModelInfo } from "../adapters/catalog.js";
+import { describeSource, isAgyPlanner, type Capability, type Catalog, type ModelInfo } from "../adapters/catalog.js";
 import { compareModelVersions, selectEffort, tierOf, type Tier } from "../adapters/tiers.js";
 import { assessComplexity, sensitiveScope, tierRank } from "./complexity.js";
 import { quotaBlock, quotaStates } from "./quota.js";
@@ -24,7 +24,7 @@ import { listFiles } from "../git.js";
 import { authBlockReason, checkAuth, childEnv, defaultAuthPaths, type AuthPaths } from "../permissions/auth.js";
 import type { ScopeEntry } from "../permissions/scope.js";
 import type { Store } from "../state/store.js";
-import type { DelegationRequest, Selection, Task, TaskKind } from "../state/types.js";
+import { isWriteKind, type DelegationRequest, type Selection, type Task, type TaskKind } from "../state/types.js";
 
 export type Risk = "low" | "medium" | "high";
 export type RouteQuery = { kind: TaskKind; tags: string[]; risk: Risk; brain: Provider | null; brainModel?: string | null; needs?: Capability[]; objective?: string; paths?: Pick<ScopeEntry, "rel" | "isDir">[]; acceptance?: DelegationRequest["acceptance"]; complexity?: Tier };
@@ -282,6 +282,7 @@ function candidatesFrom(cfg: DuoConfig, catalog: Catalog | null, needs: Capabili
     const names = c.names.map((n) => `${c.executor}:${n}`);
     if (cfg.routing.exclude.some((x) => names.includes(x.toLowerCase()) || x === k)) return false;
     if (cfg.routing.include && !cfg.routing.include.some((x) => names.includes(x.toLowerCase()) || x === k)) return false;
+    if (c.executor === "gemini" && c.model && isWriteKind(kind) && isAgyPlanner(c.model)) { filteredOut.push(`${k} (planejador: só leitura)`); return false; }
     return true;
   });
   const capable = included.filter((c) => {
@@ -400,7 +401,7 @@ function recommendResult(
   const assessment = assessComplexity(q, q.paths ?? [], q.tags, cfg.routing.adaptive.lightMaxFiles);
   const adaptive = cfg.routing.adaptive.enabled;
   const selections = routable(cfg, q.kind).flatMap((provider) => {
-    const selected = selectModel(catalog, cfg, provider, assessment.tier, { candidates: evals, floor: assessment.floor, needs, allowDowngrade: !Object.values(quotaStates(store)).some((q) => q.status === "exhausted") });
+    const selected = selectModel(catalog, cfg, provider, assessment.tier, { candidates: evals, floor: assessment.floor, needs, writes: isWriteKind(q.kind), allowDowngrade: !Object.values(quotaStates(store)).some((q) => q.status === "exhausted") });
     return selected ? [{ executor: provider, ...selected }] : [];
   });
   const hasTarget = selections.some((m) => tierRank(m.tier) <= tierRank(assessment.tier) && evals.some((e) => e.available && e.executor === m.executor && e.model === m.model));

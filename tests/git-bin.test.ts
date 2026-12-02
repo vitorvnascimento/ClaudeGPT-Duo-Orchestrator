@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { findGit, isLinkedWorktree } from "../src/git.js";
+import { existsSync, realpathSync } from "node:fs";
+import { findGit, git, isLinkedWorktree } from "../src/git.js";
 
 describe("resolução do git", () => {
   it("só pastas absolutas do PATH; '.' e relativas nunca entram", () => {
@@ -59,6 +59,23 @@ describe("resolução do git", () => {
       assert.equal(isLinkedWorktree(root, wt), false);
       g(wt, "init", "-q"); // outro checkout no mesmo caminho
       assert.equal(isLinkedWorktree(root, wt), false);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it("hooks do repositório nunca rodam nas chamadas internas do git", { skip: process.platform === "win32" }, () => {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-githook-")));
+    try {
+      const root = join(d, "repo"); mkdirSync(join(root, ".githooks"), { recursive: true });
+      assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
+      assert.equal(spawnSync("git", ["config", "core.hooksPath", ".githooks"], { cwd: root }).status, 0);
+      const sentinel = join(d, "rodou");
+      writeFileSync(join(root, ".githooks", "post-index-change"), `#!/bin/sh\necho x >> '${sentinel}'\n`, { mode: 0o755 });
+      writeFileSync(join(root, "a"), "a");
+      assert.equal(git(root, ["add", "-A"]).ok, true);
+      assert.equal(existsSync(sentinel), false);
+      writeFileSync(join(root, "b"), "b");
+      spawnSync("git", ["add", "-A"], { cwd: root }); // controle: o git comum roda o hook
+      assert.equal(existsSync(sentinel), true);
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
 });

@@ -31,8 +31,12 @@ export function gitBin(): string {
   return gitPath;
 }
 
+/** Hooks e fsmonitor desligados em toda chamada interna: um hook no escopo de escrita (core.hooksPath relativo)
+ * editado pelo executor rodaria fora da contenção, com as permissões da ponte (ex.: post-index-change no git add). */
+export const NO_HOOKS = ["-c", `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`, "-c", "core.fsmonitor=false"];
+
 export function git(cwd: string, args: string[], timeoutMs = 60_000) {
-  return runQuick(gitBin(), args, { cwd, timeoutMs });
+  return runQuick(gitBin(), [...NO_HOOKS, ...args], { cwd, timeoutMs });
 }
 
 export function repoRoot(cwd: string): string | null {
@@ -296,7 +300,7 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     };
     for (let i = 0; i < allowedTracked.length; i += 200) {
       const batch = allowedTracked.slice(i, i + 200).map((rel) => `:(literal)${rel}`);
-      const diff = spawnSync(gitBin(), ["diff", "HEAD", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--", ...batch, ...excludes], {
+      const diff = spawnSync(gitBin(), [...NO_HOOKS, "diff", "HEAD", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--", ...batch, ...excludes], {
         cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: Math.max(4 * 1024 * 1024, opts.maxBytes * 4), windowsHide: true,
       });
       if (diff.status !== 0 || diff.error) return { ok: false, error: diff.error?.message ?? diff.stderr };
@@ -305,12 +309,12 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     if (patch) {
       // Pathspec literal ainda casa descendentes (ex.: `config` virou diretório com `config/.env` negado):
       // confere cada caminho que o patch traz antes de aplicar qualquer coisa.
-      const listed = spawnSync(gitBin(), ["apply", "--numstat", "-z", "-"], { cwd: wt, input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      const listed = spawnSync(gitBin(), [...NO_HOOKS, "apply", "--numstat", "-z", "-"], { cwd: wt, input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
       if (listed.status !== 0 || listed.error) return { ok: false, error: listed.error?.message ?? listed.stderr };
       const emitted = listed.stdout.split("\0").filter(Boolean).map((entry) => entry.split("\t").slice(2).join("\t"));
       const forbidden = emitted.filter((rel) => !allowed(rel));
       if (forbidden.length) return { ok: false, error: `snapshot recusado: o diff traria caminhos negados ou de .duo/ (${forbidden.length})` };
-      const applied = spawnSync(gitBin(), ["apply", "--index", "--binary", "-"], { cwd: wt, input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      const applied = spawnSync(gitBin(), [...NO_HOOKS, "apply", "--index", "--binary", "-"], { cwd: wt, input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
       if (applied.status !== 0 || applied.error) return { ok: false, error: applied.error?.message ?? applied.stderr };
       // Link rastreado (ex.: `git add` de um link novo) segue as regras dos não rastreados. Confere o que o patch
       // gravou na worktree (privada), não o projeto, que pode mudar entre o diff e a conferência; e antes de copiar

@@ -168,12 +168,15 @@ export function finishDrift(store: Store, task: Task, env: NodeJS.ProcessEnv, op
         if (fresh.drift?.status === "complete") { task.drift = fresh.drift; task.limitations = fresh.limitations; task.driftHistory = fresh.driftHistory; return; }
         target = fresh;
       }
-      const before = JSON.stringify([target.drift, target.limitations]);
+      const before = JSON.stringify([target.drift, target.limitations, target.pids.child]);
       target.drift = drift;
       setLimitations(target);
+      // Conferência fechada com o fim do executor confirmado: o PID morto deixa de ser evidência e sai (no Windows o
+      // número volta para outro processo, e um novo `duo cancel` mataria a árvore dele).
+      if (drift.status === "complete" && !opts.executorAlive && target.pids.child && !isPidAlive(target.pids.child)) target.pids.child = null;
       // nada mudou (ex.: pendente a cada duo status): não regrava, a task não parece mais nova do que é
-      if (JSON.stringify([target.drift, target.limitations]) !== before) store.saveTask(target);
-      if (target !== task) { task.drift = target.drift; task.limitations = target.limitations; task.driftHistory = target.driftHistory; }
+      if (JSON.stringify([target.drift, target.limitations, target.pids.child]) !== before) store.saveTask(target);
+      if (target !== task) { task.drift = target.drift; task.limitations = target.limitations; task.driftHistory = target.driftHistory; task.pids.child = target.pids.child; }
       // falha ao apagar (arquivo preso no Windows) não desfaz o resultado salvo: a recuperação apaga depois
       if (removeMarker) {
         // marcador corrompido não tem attemptId legível: sai só aqui, dentro do lock e depois de confirmar a tentativa

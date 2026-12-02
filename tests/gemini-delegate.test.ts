@@ -267,6 +267,27 @@ describe("delegação ao gemini", () => {
     assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
   });
 
+  it("a task saved before worktreeId resumes only while its worktree HEAD is still the task base", async () => {
+    const WIN = { verified: [{ version: "1.5.3", platform: "win32" as const }], platform: "win32" as const, gate: WIN_GATE };
+    const s = setup();
+    const first = await run(s, req(), { FAKE_AGY_AUTH: "apikey" }, WIN);
+    assert.equal(first.summary.state, "blocked", JSON.stringify(first.summary));
+    const store = new Store(s.root);
+    const legacy = () => { const t = store.loadTask(String(first.summary.runId), String(first.summary.taskId))!; delete t.worktreeId; store.saveTask(t); return t; };
+    const t = legacy();
+    const wt = String(t.worktree);
+    // outro checkout no mesmo caminho, em outro commit: sem identidade gravada, o HEAD fora da base recusa
+    assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "outro"], { cwd: wt }).status, 0);
+    const refused = await resume(s, String(t.taskId), {}, WIN);
+    assert.equal(refused.summary.state, "blocked", JSON.stringify(refused.summary));
+    assert.match(String(refused.summary.outcome), /não é mais uma worktree registrada/);
+    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", String(t.base!.head)], { cwd: wt }).status, 0);
+    legacy();
+    const out = await resume(s, String(t.taskId), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 7;\n" }) }, WIN);
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    assert.ok(store.loadTask(String(out.summary.runId), String(out.summary.taskId))?.worktreeId); // identidade passa a ser gravada
+  });
+
   it("a resume whose saved worktree path now holds another linked checkout blocks", async () => {
     const s = setup();
     const first = await run(s, req(), { FAKE_AGY_AUTH: "apikey" });
@@ -605,6 +626,20 @@ describe("conferência pós-tarefa: falha fechado (revisão)", () => {
     assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
     return task(s, out.summary.taskId);
   }
+
+  it("a recovery that closes the check with the executor confirmed dead clears its PID (a later cancel never kills a reused number)", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    startDrift(t, s.root, s.env, "attempt-pid");
+    t.state = "running";
+    t.pids = { bridge: deadPid(), child: deadPid() };
+    store.saveTask(t);
+    refreshInterrupted(store, t.taskId, s.env);
+    const fresh = task(s, t.taskId);
+    assert.equal(fresh.drift?.status, "complete", JSON.stringify(fresh.drift));
+    assert.equal(fresh.pids.child, null);
+  });
 
   it("recovery with no recorded child PID keeps the check pending (executor may still be writing)", async () => {
     const s = setup();

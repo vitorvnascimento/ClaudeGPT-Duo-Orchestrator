@@ -42,7 +42,7 @@ test("formato da bateria do duo (lançadores + pastas por lançamento): OK, PROI
   const both = (r100, r101) => [born(60, 100), read(100, r100), died(100), born(61, 101), read(101, r101), died(101)];
   const ok = analyze(both(`${state}\\probe\\m1\\x`, "C:\\proj\\wt\\a.ts"), res);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
-  const cross = analyze(both("C:\\proj\\wt\\a.ts", "C:\\proj\\wt\\a.ts"), res);
+  const cross = analyze(both("C:\\proj\\wt\\a.ts", `${state}\\c\\home\\a`), res);
   assert.equal(cross.status, 1, cross.stdout + cross.stderr);
   const missing = analyze([born(60, 100), read(100, `${state}\\probe\\m1\\x`), died(100)], res);
   assert.equal(missing.status, 2, missing.stdout + missing.stderr);
@@ -89,9 +89,10 @@ test("MSIX sem --msix: pasta redirecionada que seria proibida continua proibida 
   const other = `${LOCAL}\\Packages\\Claude_x\\LocalCache\\Local\\duo-probe-win\\outra\\settings.json`;
   const bad = analyze([born(50, 100), read(100, other), died(100)], res);
   assert.equal(bad.status, 1, bad.stdout + bad.stderr);
-  // outro pacote, mesmo com --msix de um pacote diferente: também proibido
+  // O pacote informado precisa de evidência na captura.
   const bad2 = analyze([born(50, 100), read(100, other), died(100)], res, ["--msix", "Outro_y"]);
-  assert.equal(bad2.status, 1, bad2.stdout + bad2.stderr);
+  assert.equal(bad2.status, 2, bad2.stdout + bad2.stderr);
+  assert.match(bad2.stdout, /INCOMPLETO.*pacote/);
 });
 
 test("pacote do duo: o hook carrega o próprio código, mas arquivo de config dentro dele continua proibido", () => {
@@ -105,4 +106,17 @@ test("pacote do duo: o hook carrega o próprio código, mas arquivo de config de
     const bad = analyze([born(60, 100), read(100, `${pkg}\\${f}`), died(100)], res);
     assert.equal(bad.status, 1, f + bad.stdout + bad.stderr);
   }
+});
+
+test("F4: perfil de outra conta ou pacote sem evento do agy fica incompleto", () => {
+  const res = { probePid: 50, root: "%USERPROFILE%\\probe", launches: [{ pid: 100, image: "agy.exe" }] };
+  const rows = [born(50, 100), read(999, `${HOME}\\ok`), read(100, `${HOME}2\\.gemini\\settings.json`), died(100), read(100, `${HOME}\\depois`)];
+  const other = analyze(rows, res);
+  assert.equal(other.status, 2, other.stdout);
+  assert.match(other.stdout, /INCOMPLETO.*perfil/i);
+  const mixed = analyze([born(50, 100), read(100, HOME.toUpperCase().replaceAll("\\", "/") + "/.gemini/settings.json"), died(100)], res);
+  assert.equal(mixed.status, 1, mixed.stdout);
+  const wrongPkg = analyze([born(50, 100), read(100, `${LOCAL}\\Packages\\Claude_xy\\x`), died(100)], res, ["--msix", "Claude_x"]);
+  assert.equal(wrongPkg.status, 2, wrongPkg.stdout);
+  assert.match(wrongPkg.stdout, /INCOMPLETO.*pacote/i);
 });

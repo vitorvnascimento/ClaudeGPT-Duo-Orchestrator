@@ -36,35 +36,48 @@ export function gitBin(): string {
  * `core.fsmonitor=` vazio: o git novo lê como false e o antigo (< 2.36, onde o valor é um caminho) como sem hook. */
 export const NO_HOOKS = ["-c", `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`, "-c", "core.fsmonitor=",
   // checkout nunca desce em submódulo (a consulta não vê a config de hooks dele)
-  "-c", "submodule.recurse=false"];
+  "-c", "submodule.recurse=false", "-c", "diff.submodule=short",
+  "-c", "diff.ignoreSubmodules=dirty", "-c", "status.submoduleSummary=false",
+  // O commit de snapshot não inicia manutenção (que pode chamar ferramentas configuradas).
+  "-c", "maintenance.auto=false", "-c", "gc.auto=0"];
 
 /** Variáveis locais de repositório herdadas (`git rev-parse --local-env-vars`) apontariam o git para outro
  * diretório ou outra config: as chamadas internas nunca as herdam. No Windows o nome ignora caixa. */
 export const LOCAL_GIT_ENV = new Set(["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"]);
 export function gitEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !LOCAL_GIT_ENV.has(platform === "win32" ? k.toUpperCase() : k)));
+  const clean = Object.fromEntries(Object.entries(env).filter(([k]) => {
+    const key = platform === "win32" ? k.toUpperCase() : k;
+    return !LOCAL_GIT_ENV.has(key) && key !== "GIT_NO_LAZY_FETCH" && key !== "GIT_ALLOW_PROTOCOL";
+  }));
+  // Clone parcial: objeto ausente não autoriza baixar nem iniciar auxiliar de transporte.
+  return { ...clean, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
 }
 
-/** NO_HOOKS mais cada hook de config (`hook.<nome>.*`, Git ≥ 2.36), que ignora core.hooksPath e roda até no
+/** NO_HOOKS mais filtros, drivers de diff e hooks de config. Um hook ignora core.hooksPath e roda até no
  * `git status`: desliga um a um pelo nome (o vazio inclusive). Falha fechado (lança) quando a lista pode estar
  * incompleta: consulta que não termina com 0 (timeout, saída grande, config ilegível) ou nome que `-c` não
  * representa (`=` no nome, bytes fora do UTF-8). */
 export function noHooks(cwd: string): string[] {
   const r = spawnSync(gitBin(), ["config", "--list", "--name-only", "-z"], { cwd, env: gitEnv(), timeout: 30_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   if (r.error || r.status !== 0) throw new HookPreflightError(`não foi possível listar a config do git para desligar os hooks: ${r.error?.message ?? String(r.stderr ?? "")}`);
-  const names = new Set<string>();
+  const overrides = new Set<string>();
   let from = 0;
   while (from < r.stdout.length) {
     let end = r.stdout.indexOf(0, from); if (end < 0) end = r.stdout.length;
     const raw = r.stdout.subarray(from, end), key = raw.toString("utf8");
     from = end + 1;
-    if (!key.startsWith("hook.") || key.lastIndexOf(".") < 5) continue;
-    if (!Buffer.from(key, "utf8").equals(raw)) throw new HookPreflightError("hook de config com nome fora do UTF-8 não pode ser desligado");
-    const name = key.slice(5, key.lastIndexOf("."));
-    if (name.includes("=")) throw new HookPreflightError(`hook de config com '=' no nome não pode ser desligado: ${name}`);
-    names.add(name);
+    const dot = key.indexOf("."), last = key.lastIndexOf(".");
+    const section = key.slice(0, dot);
+    if (last <= dot || !["hook", "filter", "diff"].includes(section)) continue;
+    if (!Buffer.from(key, "utf8").equals(raw)) throw new HookPreflightError("driver ou hook de config com nome fora do UTF-8 não pode ser desligado");
+    const driver = key.slice(0, last);
+    if (driver.includes("=")) throw new HookPreflightError(`driver ou hook de config com '=' no nome não pode ser desligado: ${driver}`);
+    // Sem clean e smudge, arquivos LFS continuam ponteiros na worktree e não geram diferença por conversão.
+    const settings = section === "hook" ? ["enabled=false"] : section === "filter"
+      ? ["clean=", "smudge=", "process=", "required=false"] : ["textconv=", "command="];
+    for (const setting of settings) overrides.add(`${driver}.${setting}`);
   }
-  return [...NO_HOOKS, ...[...names].flatMap((name) => ["-c", `hook.${name}.enabled=false`])];
+  return [...NO_HOOKS, ...[...overrides].flatMap(setting => ["-c", setting])];
 }
 
 /** Recusa da conferência de hooks: não é "fora de um repositório" e nunca deve virar fallback de caminho. */
@@ -77,6 +90,10 @@ export function git(cwd: string, args: string[], timeoutMs = 60_000) {
     if (!(error instanceof HookPreflightError)) throw error; // git ausente etc. continua erro de configuração
     return { ok: false, code: null, stdout: "", stderr: error.message, error: error.message };
   }
+  // A opção vence submodule.<nome>.ignore=none. Status e patch ainda enxergam a troca do gitlink.
+  // Valor vazio de diff.command/textconv não basta: a geração de diff deve ignorar ambos.
+  if (args[0] === "diff") args = ["diff", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv", ...args.slice(1)];
+  if (args[0] === "status") args = ["status", "--ignore-submodules=dirty", ...args.slice(1)];
   return runQuick(gitBin(), [...off, ...args], { cwd, env: gitEnv(), timeoutMs });
 }
 
@@ -358,7 +375,7 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     };
     for (let i = 0; i < allowedTracked.length; i += 200) {
       const batch = allowedTracked.slice(i, i + 200).map((rel) => `:(literal)${rel}`);
-      const diff = spawnSync(gitBin(), [...noHooks(root), "diff", "HEAD", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--", ...batch, ...excludes], {
+      const diff = spawnSync(gitBin(), [...noHooks(root), "diff", "HEAD", "--binary", "--no-color", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--", ...batch, ...excludes], {
         cwd: root, env: gitEnv(), encoding: "utf8", timeout: 60_000, maxBuffer: Math.max(4 * 1024 * 1024, opts.maxBytes * 4), windowsHide: true,
       });
       if (diff.status !== 0 || diff.error) return { ok: false, error: diff.error?.message ?? diff.stderr };
@@ -452,7 +469,7 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = []):
   const add = git(wt, ["add", "-A", ...paths]);
   if (!add.ok) return { ok: false, patch: "", files: [], error: add.stderr };
   const names = git(wt, ["diff", "--cached", "--name-only", "--no-renames", "-z", base, ...paths]);
-  const patch = git(wt, ["diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base, ...paths]);
+  const patch = git(wt, ["diff", "--cached", "--binary", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base, ...paths]);
   if (!names.ok || !patch.ok) return { ok: false, patch: "", files: [], error: names.stderr || patch.stderr };
   return { ok: true, patch: patch.stdout, files: names.stdout.split("\0").filter(Boolean) };
 }

@@ -106,17 +106,20 @@ function exitFor(state: TaskState): number {
 }
 
 /** Config do agy acima de `worktree`: só o nome e a distância na mensagem, não o caminho. */
-function agyConfigProblem(worktree: string): string | null {
-  const above = agyConfigAbove(worktree);
+function agyConfigProblem(worktree: string, env: NodeJS.ProcessEnv): string | null {
+  const above = agyConfigAbove(worktree, { env, platform: "win32" });
   if (!above) return null;
-  const levels = relative(dirname(above), worktree).split(/[\\/]/).filter(Boolean).length;
+  if (typeof above !== "string") return above.reason;
+  const rel = relative(dirname(above), worktree);
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return `config do agy acima da worktree (${basename(above)}, caminho físico): remova ou mova o arquivo`;
+  const levels = rel.split(/[\\/]/).filter(Boolean).length;
   return `config do agy acima da worktree (${basename(above)}, ${levels} níveis acima): remova ou mova o arquivo`;
 }
 
 /** Config do agy na própria worktree ou acima dela (o agy lê as duas). */
-function agyWorktreeConfigProblem(worktree: string): string | null {
+function agyWorktreeConfigProblem(worktree: string, env: NodeJS.ProcessEnv): string | null {
   const own = CODEIUM_CONFIG_NAMES.find((n) => existsSync(join(worktree, n)));
-  return own ? `config do agy na worktree (${own}): remova ou mova o arquivo` : agyConfigProblem(worktree);
+  return own ? `config do agy na worktree (${own}): remova ou mova o arquivo` : agyConfigProblem(worktree, env);
 }
 
 function blockTask(task: Task, reason: string): void {
@@ -277,7 +280,7 @@ function runGates(
     // Windows: config do agy na raiz do projeto (que vira a raiz da worktree) ou em qualquer pasta acima de onde a
     // worktree nasce. Recusa antes do snapshot: depois de remover o arquivo, o --resume tira um snapshot limpo.
     if (platform === "win32") {
-      const problem = agyConfigProblem(join(duoDir(projectRoot), "worktrees", "_"));
+      const problem = agyConfigProblem(join(duoDir(projectRoot), "worktrees", "_"), env);
       if (problem) return { ok: false, reason: problem };
     }
     // Configuração que a trava do SO não aplica: recusa antes de criar worktree, HOME privado e arquivos do gate.
@@ -994,7 +997,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     // (fatos da Fase 0). Recusa antes do HOME privado e do gate; a mensagem traz só o nome e a distância, não o caminho.
     // Segunda barreira (os portões já olharam antes do snapshot): pega um arquivo gravado na worktree numa tentativa anterior.
     if ((ctx.gemini?.platform ?? process.platform) === "win32") {
-      const problem = agyWorktreeConfigProblem(execCwd);
+      const problem = agyWorktreeConfigProblem(execCwd, env);
       if (problem) return block(problem);
     }
     // Raiz do estado pela plataforma real (a mesma que o apply usa para remover); a injetada só muda o perfil.
@@ -1099,7 +1102,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   const sourceIndex = plan.args.indexOf("--setting-sources");
   // O agy da checagem de login (agy models, com o HOME privado da cadeia) também tem de ser o binário verificado.
   if (gemPrep && ctx.agyId && launcherIdentity(ctx.resolved) !== ctx.agyId) return block("o executável do agy mudou desde a verificação da versão (atualização externa?); rode de novo para verificar a versão nova");
-  const auth = gemPrep ? geminiAuthPreflight(ctx.resolved, plan.env, cfg, gemPrep.profilePath, { cwd: gemPrep.attempt.path, platform: ctx.gemini?.platform ?? process.platform, privateRoots: [gemPrep.home, gemPrep.attempt.path], ...(ctx.agyId ? { launcherId: ctx.agyId } : {}) }) : await checkAuth(task.executor, ctx.resolved, cfg, { ...ctx.authPaths, projectRoot: plan.cwd }, plan.env, {
+  const auth = gemPrep ? geminiAuthPreflight(ctx.resolved, plan.env, cfg, gemPrep.profilePath, { cwd: gemPrep.attempt.path, parentEnv: env, platform: ctx.gemini?.platform ?? process.platform, privateRoots: [gemPrep.home, gemPrep.attempt.path], ...(ctx.agyId ? { launcherId: ctx.agyId } : {}) }) : await checkAuth(task.executor, ctx.resolved, cfg, { ...ctx.authPaths, projectRoot: plan.cwd }, plan.env, {
     settingSources: sourceIndex < 0 ? "" : plan.args[sourceIndex + 1] ?? "",
     ignoreUserConfig: plan.args.includes("--ignore-user-config"),
     effectiveCodexConfig,
@@ -1155,7 +1158,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   // Última olhada antes do spawn, depois de toda espera (login de até 30 s, vaga de até 5 s): uma config nova na
   // worktree seria carregada pelo agy, e um agy atualizado por fora não é a versão verificada.
   if (gemPrep) {
-    const problem = (ctx.gemini?.platform ?? process.platform) === "win32" ? agyWorktreeConfigProblem(plan.cwd) : null;
+    const problem = (ctx.gemini?.platform ?? process.platform) === "win32" ? agyWorktreeConfigProblem(plan.cwd, env) : null;
     if (problem) return blockBeforeSpawn(problem);
     const prep = chainMoved(gemPrep) ?? gateChanged(gemPrep); // antes da cobrança: bloqueio sem gastar invocação
     if (prep) return blockBeforeSpawn(prep);
@@ -1237,7 +1240,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   // fica cobrada (os contadores do store só sobem): o caso exige trocar o binário numa janela de milissegundos e
   // gastar uma invocação é o lado seguro.
   const privateMcp = (home: string): string | null => { try { assertNoPrivateMcp(home); return null; } catch (e) { return (e as Error).message; } };
-  const lastLook = gemPrep ? (((ctx.gemini?.platform ?? process.platform) === "win32" ? agyWorktreeConfigProblem(plan.cwd) : null)
+  const lastLook = gemPrep ? (((ctx.gemini?.platform ?? process.platform) === "win32" ? agyWorktreeConfigProblem(plan.cwd, env) : null)
     ?? chainMoved(gemPrep)
     ?? gateChanged(gemPrep)
     ?? privateMcp(gemPrep.home)
@@ -1324,8 +1327,8 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   const lastMessage = plan.lastMessagePath && existsSync(plan.lastMessagePath) ? readFileSync(plan.lastMessagePath, "utf8") : null;
   const outcome = parser.finish(lastMessage, result.stderrTail);
   gemPrep?.attempt.cleanup();
+  settleDrift(); // a remoção da marca pela ponte não é deriva da tentativa
   releaseClaim?.();
-  settleDrift();
   const reportedApps = outcome.report?.appsUsed;
   if (computerUse) {
     outcome.reportErrors = [];

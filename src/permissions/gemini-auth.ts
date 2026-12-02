@@ -44,7 +44,7 @@ function classifyAgyLog(text: string): { method: AuthMethod; detail: string; con
 /** opts.cwd: pasta privada onde o `agy models` roda (nunca a pasta do projeto: o agy procura config nas pastas acima). */
 /** opts.privateRoots: pastas do perfil privado que quem chama criou (HOME, trabalho, temporário); só para o rastreio da
  * bateria (DUO_TRACE_LOG). Nunca derivadas do ambiente do filho, que é justamente o que o rastreio confere. */
-export function geminiAuthPreflight(resolved: Resolved, env: NodeJS.ProcessEnv, cfg: DuoConfig, profilePath: string | null, opts: { cwd?: string; platform?: NodeJS.Platform; projectRoot?: string; privateRoots?: string[]; launcherId?: string } = {}): AuthCheck {
+export function geminiAuthPreflight(resolved: Resolved, env: NodeJS.ProcessEnv, cfg: DuoConfig, profilePath: string | null, opts: { parentEnv?: NodeJS.ProcessEnv; cwd?: string; platform?: NodeJS.Platform; projectRoot?: string; privateRoots?: string[]; launcherId?: string } = {}): AuthCheck {
   const { env: clean, removed } = agyChildEnv(env);
   const base = {
     provider: "gemini" as const,
@@ -59,7 +59,8 @@ export function geminiAuthPreflight(resolved: Resolved, env: NodeJS.ProcessEnv, 
   if ((opts.platform ?? process.platform) === "win32") {
     // No Windows a checagem só roda numa pasta privada conferida: sem ela o agy herdaria a pasta do chamador.
     if (!opts.cwd) return { ...base, ok: false, method: "unknown", detail: "checagem de login sem pasta de trabalho privada" };
-    const found = agyConfigAbove(opts.cwd);
+    const found = agyConfigAbove(opts.cwd, { env: opts.parentEnv, platform: "win32" });
+    if (found && typeof found !== "string") return { ...base, ok: false, method: "unknown", detail: found.reason };
     if (found) return { ...base, ok: false, method: "unknown", detail: `config do agy acima da pasta da checagem de login (${basename(found)})` };
   }
   // Pai dos logs conferido componente a componente antes de apagar: um link ali levaria o rm para fora do HOME privado.
@@ -125,7 +126,7 @@ export function geminiLoginProbe(resolved: Resolved, env: NodeJS.ProcessEnv, cfg
       const tmp = join(tmpHome, "tmp");
       mkdirSync(work, { recursive: true });
       mkdirSync(tmp, { recursive: true });
-      a = geminiAuthPreflight(resolved, privateProfileEnv(env, { home, tmpDir: tmp }, platform).env, cfg, null, { cwd: work, platform, privateRoots: [home, work, tmp], ...(projectRoot ? { projectRoot } : {}) });
+      a = geminiAuthPreflight(resolved, privateProfileEnv(env, { home, tmpDir: tmp }, platform).env, cfg, null, { cwd: work, parentEnv: env, platform, privateRoots: [home, work, tmp], ...(projectRoot ? { projectRoot } : {}) });
     } else a = geminiAuthPreflight(resolved, { ...env, HOME: home, ...AGY_NO_AUTO_UPDATE }, cfg, null, projectRoot ? { projectRoot } : {});
     return { ok: a.method === "subscription", method: a.method, detail: a.detail, conflict: (a as { conflict?: boolean }).conflict === true };
   } catch (e) {

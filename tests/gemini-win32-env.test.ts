@@ -144,7 +144,7 @@ describe("perfil privado no Windows", () => {
       assert.equal(agyConfigAbove(start), join(top, name), name);
     }
     const clean = tempDir("duo-w32-cfg-");
-    assert.equal(agyConfigAbove(clean, (p) => p.startsWith(clean)), null);
+    assert.equal(agyConfigAbove(clean, { exists: p => p.startsWith(clean) }), null);
   });
 });
 
@@ -420,4 +420,41 @@ describe("limpeza de perfil de sonda redirecionado e base na raiz da unidade", (
   it("LOCALAPPDATA na raiz da unidade mantém o separador", () => {
     assert.equal(geminiStateRoot({ LOCALAPPDATA: "D:\\" }, "win32"), "D:\\duo\\gemini-state");
   });
+});
+
+describe("F3: ancestrais físicos das sondas", () => {
+  for (const kind of ["Local", "Roaming"]) it(`acha config em LocalCache pelo gêmeo ${kind}`, () => {
+    const base = tempDir("duo-msix-"), local = join(base, "Local"), roaming = join(base, "Roaming");
+    const env = { LOCALAPPDATA: local, APPDATA: roaming };
+    const work = join(kind === "Local" ? local : roaming, "duo", "probe-123");
+    mkdirSync(work, { recursive: true });
+    const check = () => agyConfigAbove(work, { platform: "win32", env });
+    assert.equal(check(), null);
+    const cache = join(local, "Packages", "one", "LocalCache");
+    mkdirSync(join(cache, kind, "duo", "probe-123"), { recursive: true });
+    const config = join(cache, "codeium.yaml");
+    writeFileSync(config, "");
+    assert.equal(check(), config);
+    mkdirSync(join(local, "Packages", "two", "LocalCache", kind, "duo", "probe-123"), { recursive: true });
+    assert.match(JSON.stringify(check()), /inconclusiv.*pacote/i);
+  });
+});
+
+it("F3: investiga também o caminho canônico e recusa Packages ilegível", () => {
+  const local = tempDir("duo-msix-real-"), work = join(local, "probe");
+  mkdirSync(work);
+  const config = join(local, "fisico", "codeium.yml");
+  const opts = { platform: "win32" as const, env: { LOCALAPPDATA: local },
+    realpath: () => join(local, "fisico", "probe"), exists: (p: string) => p === config };
+  assert.equal(agyConfigAbove(work, opts), config);
+  assert.match(JSON.stringify(agyConfigAbove(work, { ...opts, list: () => { throw Object.assign(new Error(), { code: "EACCES" }); } })), /inconclusiva.*Packages.*EACCES/);
+});
+
+it("F3: gêmeo MSIX com unidade, separadores e caixa do Windows", () => {
+  const local = "C:\\Users\\V\\AppData\\Local", cache = local + "\\Packages\\Claude\\LocalCache";
+  const work = "c:/users/v/appdata/local/duo/probe";
+  const result = agyConfigAbove(work, { platform: "win32", env: { LOCALAPPDATA: local },
+    realpath: p => p, list: () => ["Claude"], stat: p => ({ isDirectory: () => p === cache + "\\Local\\duo\\probe" }),
+    exists: p => p === cache + "\\codeium.yml" });
+  assert.equal(result, cache + "\\codeium.yml");
 });

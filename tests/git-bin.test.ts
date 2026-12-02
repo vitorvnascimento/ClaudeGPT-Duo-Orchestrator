@@ -7,7 +7,7 @@ import { isAbsolute, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { LOCAL_GIT_ENV, findGit, git, gitEnv, isLinkedWorktree, noHooks, repoRoot, worktreeAdd } from "../src/git.js";
+import { LOCAL_GIT_ENV, findGit, git, gitEnv, isLinkedWorktree, noHooks, repoRoot, worktreeAdd, worktreePatch } from "../src/git.js";
 import { childEnv } from "../src/permissions/auth.js";
 
 // GIT_CONFIG, GIT_DIR etc. herdados de quem roda a suíte desviariam o git da preparação para fora dos repositórios
@@ -209,8 +209,9 @@ describe("resolução do git", () => {
   it("Windows: GIT_CONFIG herdado com outra caixa também sai da consulta", () => {
     // O ambiente do Windows não diferencia caixa: Git_Config chega ao git como GIT_CONFIG.
     const env = { Git_Config: "vazio.cfg", git_dir: "x", PATH: "p" };
-    assert.deepEqual(gitEnv(env, "win32"), { PATH: "p" });
-    assert.deepEqual(gitEnv(env, "darwin"), env);
+    const offline = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
+    assert.deepEqual(gitEnv({ ...env, Git_Allow_Protocol: "ssh" }, "win32"), { PATH: "p", ...offline });
+    assert.deepEqual(gitEnv(env, "darwin"), { ...env, ...offline });
     // Integração: o GIT_CONFIG herdado (com a caixa que a plataforma aceita) não esconde o hook do repositório.
     const key = process.platform === "win32" ? "Git_Config" : "GIT_CONFIG";
     const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-cfgcase-")));
@@ -229,4 +230,47 @@ describe("resolução do git", () => {
       rmSync(d, { recursive: true, force: true });
     }
   });
+});
+
+it("F1: worktree e patch preservam ponteiros com filtros obrigatórios e diff externo", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-drivers-")));
+  try {
+    const repo = join(dir, "repo"), wt = join(dir, "wt");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => {
+      const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    plain("init", "-q");
+    const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:" + "0".repeat(64) + "\nsize 1\n";
+    writeFileSync(join(repo, "file.ptr"), pointer);
+    writeFileSync(join(repo, ".gitattributes"), "*.ptr filter=x diff=x\n*.txt filter=x diff=x\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const marker = join(dir, "invocado");
+    const script = join(dir, "driver.cjs");
+    writeFileSync(script, "require('node:fs').writeFileSync(process.argv[2], 'invocado')");
+    const command = [process.execPath, script, marker].map(p => "'" + p.replaceAll("\\", "/").replaceAll("'", "'\\''") + "'").join(" ");
+    for (const key of ["filter.x.clean", "filter.x.process", "filter.x.smudge", "diff.x.textconv", "diff.x.command"]) plain("config", key, command);
+    plain("config", "filter.x.required", "true");
+    const off = noHooks(repo);
+    for (const setting of ["filter.x.clean=", "filter.x.smudge=", "filter.x.process=", "filter.x.required=false", "diff.x.command=", "diff.x.textconv="]) {
+      assert.ok(off.includes(setting), setting);
+    }
+    const add = worktreeAdd(repo, wt, "HEAD");
+    assert.ok(add.ok, add.stderr);
+    assert.equal(readFileSync(join(wt, "file.ptr"), "utf8"), pointer);
+    writeFileSync(join(wt, "new.txt"), "mudou\n");
+    const patch = worktreePatch(wt, "HEAD");
+    assert.ok(patch.ok, patch.error);
+    assert.deepEqual(patch.files, ["new.txt"]);
+    assert.match(patch.patch, /\+mudou/);
+    assert.ok(git(wt, ["diff", "--cached", "HEAD"]).stdout.includes("+mudou"));
+    assert.equal(existsSync(marker), false);
+    plain("config", "filter.x=y.clean", command);
+    assert.throws(() => noHooks(repo), /'=' no nome/);
+    plain("config", "--unset", "filter.x=y.clean");
+    appendFileSync(join(repo, ".git", "config"), Buffer.concat([Buffer.from('[diff "'), Buffer.from([0xff]), Buffer.from('"]\n\ttextconv = x\n')]));
+    assert.throws(() => noHooks(repo), /fora do UTF-8/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

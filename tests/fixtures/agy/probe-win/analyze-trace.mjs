@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { createReadStream, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { parseArgs } from "node:util";
-import { dirname, join } from "node:path";
+import { dirname, win32 } from "node:path";
 import { createInterface } from "node:readline";
 import { createTraceAnalyzer, launchPolicies, msixLogical, msixPackage, msixPolicy, redact, resolveAgy, tracePolicy } from "./lib.mjs";
 
@@ -26,9 +26,16 @@ const launchPids = launches.map((l) => l.pid);
 
 // Política do F5 decidida só pelos caminhos do CSV (lib.tracePolicy). O results.json foi limpo por redact: a raiz
 // desta execução volta a partir de %USERPROFILE%. O agy e o Node são localizados nesta máquina.
-const localAppData = process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");
-const unredact = (p) => p.replace(/%USERPROFILE%/gi, homedir());
-const appData = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
+const home = win32.normalize(process.env.USERPROFILE || homedir());
+const localAppData = win32.normalize(process.env.LOCALAPPDATA || win32.join(home, "AppData", "Local"));
+const unredact = (p) => p.replace(/%USERPROFILE%/gi, () => home);
+const appData = win32.normalize(process.env.APPDATA || win32.join(home, "AppData", "Roaming"));
+const evidenceRoots = [home];
+if (args.values.msix !== undefined) {
+  const pkg = args.values.msix;
+  if (!pkg || pkg === "." || pkg === ".." || /[\\/:]/.test(pkg)) { console.log("INCOMPLETO: nome de pacote MSIX inválido"); process.exit(2); }
+  evidenceRoots.push(win32.join(localAppData, "Packages", pkg));
+}
 // Caminho físico do redirecionamento MSIX vira o lógico, nos eventos e nas pastas gravadas (a bateria grava realpath).
 // Pasta gravada no cache de um pacote que não é o desta captura não pode ser comparada com eventos lógicos: incompleto.
 const toLogical = (p) => {
@@ -43,7 +50,7 @@ const duo = launches.some((l) => l.launcher);
 const where = spawnSync("cmd.exe", ["/d", "/c", "where", "agy"], { encoding: "utf8", timeout: 15_000 });
 const agy = resolveAgy(where.stdout ?? "", (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } });
 const logical = (policy) => msixPolicy(policy, { localAppData, appData, pkg: args.values.msix });
-const base = { home: homedir(), appData, localAppData, agyPath: agy.path, nodeDir: dirname(process.execPath) };
+const base = { home, appData, localAppData, agyPath: agy.path, nodeDir: dirname(process.execPath) };
 let analyzer;
 if (duo) {
   // Bateria do duo: todo lançamento com lançador e pastas legíveis; um lançador sem PID/executável é uso errado.
@@ -56,28 +63,32 @@ if (duo) {
   if (pkgRoot) base.duoRoot = toLogical(unredact(pkgRoot));
   for (const l of launches) l.allowedRoots = l.allowedRoots.map((p) => toLogical(unredact(p)));
   const launchers = [...new Map(launches.map((l) => [l.launcher.pid, l.launcher])).values()];
-  analyzer = createTraceAnalyzer({ launchers, launches: launches.map((l) => ({ ...l, launcher: l.launcher.pid })), policy: logical(launchPolicies({ ...base, probeBase: toLogical(unredact(res.stateRoot)) }, launches)) });
+  analyzer = createTraceAnalyzer({ evidenceRoots, launchers, launches: launches.map((l) => ({ ...l, launcher: l.launcher.pid })), policy: logical(launchPolicies({ ...base, probeBase: toLogical(unredact(res.stateRoot)) }, launches)) });
 } else {
   const runRoot = typeof res.root === "string" ? unredact(res.root) : null;
   if (!runRoot || !readable(runRoot)) { console.error("results.json sem a raiz privada da execução legível"); process.exit(2); }
-  const probeBase = typeof res.rootBase === "string" ? unredact(res.rootBase) : join(localAppData, "duo-probe-win");
+  const probeBase = typeof res.rootBase === "string" ? unredact(res.rootBase) : win32.join(localAppData, "duo-probe-win");
   if (!Number.isInteger(res.probePid)) { console.error("results.json sem o PID da sonda"); process.exit(2); }
-  analyzer = createTraceAnalyzer({ probePid: res.probePid, launches, policy: logical(tracePolicy({ ...base, runRoot: toLogical(runRoot), probeBase: toLogical(probeBase) })) });
+  analyzer = createTraceAnalyzer({ evidenceRoots, probePid: res.probePid, launches, policy: logical(tracePolicy({ ...base, runRoot: toLogical(runRoot), probeBase: toLogical(probeBase) })) });
 }
 const rl = createInterface({ input: createReadStream(csvPath, { encoding: "utf8" }), crlfDelay: Infinity });
 for await (const line of rl) analyzer.line(line);
 const r = analyzer.result();
+if (r.unseenRoots.length) {
+  console.log("INCOMPLETO: eventos dos lançamentos do agy não confirmam o perfil ou o pacote MSIX informado");
+  process.exit(2);
+}
 
 const groups = new Map();
-for (const h of r.hits) { const k = redact(`${h.process} ${h.op} ${h.path}`, homedir()); groups.set(k, (groups.get(k) ?? 0) + 1); }
+for (const h of r.hits) { const k = redact(`${h.process} ${h.op} ${h.path}`, home); groups.set(k, (groups.get(k) ?? 0) + 1); }
 for (const [k, n] of groups) console.log(`${n}x ${k}`);
 console.log(`eventos lidos: ${r.rows}; lançamentos do agy: ${launchPids.length}`);
 if (r.noResultColumn) console.log("o CSV não tem a coluna Result: sem ela não dá para saber se um acesso aconteceu");
 if (r.unknown.length) console.log(`eventos em pasta proibida com resultado incerto (vazio, REPARSE ou desconhecido): ${r.unknown.length}`);
-for (const u of r.unknown.slice(0, 20)) console.log(`  ${redact(`${u.process} ${u.op} ${u.path} [${u.result || "sem resultado"}]`, homedir())}`);
+for (const u of r.unknown.slice(0, 20)) console.log(`  ${redact(`${u.process} ${u.op} ${u.path} [${u.result || "sem resultado"}]`, home)}`);
 if (r.failed.length) console.log(`aberturas que falharam em pasta proibida (acesso negado etc.; não são acesso): ${r.failed.length}`);
 const lookupNames = new Map();
-for (const l of r.lookups) { const k = redact(l.path, homedir()); lookupNames.set(k, (lookupNames.get(k) ?? 0) + 1); }
+for (const l of r.lookups) { const k = redact(l.path, home); lookupNames.set(k, (lookupNames.get(k) ?? 0) + 1); }
 if (lookupNames.size) {
   console.log(`procuras sem sucesso (o agy tentou e não achou; não são acesso): ${r.lookups.length}`);
   for (const [k, n] of [...lookupNames].sort((a, b) => b[1] - a[1]).slice(0, 20)) console.log(`  ${n}x ${k}`);

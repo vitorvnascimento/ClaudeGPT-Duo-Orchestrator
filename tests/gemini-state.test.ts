@@ -2,13 +2,14 @@
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
 import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { requiresSymlink } from "./helpers.js";
-import { assertNoPrivateMcp, attemptTmpDir, chainStateDir, createPrivateHome, geminiStateRoot, hardLinkRefused, launcherIdentity, listGeminiStates, pruneGeminiStates, readRegularBounded, sweepStaleAttempts, type ChainClass } from "../src/state/gemini-state.js";
+import { assertNoPrivateMcp, attemptTmpDir, claimChainState, chainStateDir, createPrivateHome, geminiStateRoot, hardLinkRefused, launcherIdentity, listGeminiStates, pruneGeminiStates, readRegularBounded, sweepStaleAttempts, type ChainClass } from "../src/state/gemini-state.js";
 
 const dirLinkType = process.platform === "win32" ? "junction" : "dir";
 let dirs: string[] = [];
@@ -530,3 +531,27 @@ describe("trava e caminhos da cadeia", () => {
     release();
   });
 });
+
+for (const kind of ["hard", "symlink"] as const) {
+  it(`F2: claim substitui last-used e inuse como ${kind} link`, kind === "symlink" ? requiresSymlink : {}, (t) => {
+    const dir = chainStateDir(tmp("duo-claim-project-"), "c", fakeEnv());
+    const sentinel = join(tmp("duo-claim-"), "original");
+    writeFileSync(sentinel, "original");
+    const crypto: typeof import("node:crypto") = createRequire(import.meta.url)("node:crypto");
+    const bytes = crypto.randomBytes;
+    const mock = t.mock.method(crypto, "randomBytes", (n: number) => n === 4 ? Buffer.alloc(4) : bytes(n));
+    syncBuiltinESMExports();
+    try {
+      const claim = join(dir, `inuse-${process.pid}-00000000.json`), used = join(dir, "last-used");
+      for (const marker of [claim, used]) {
+        if (kind === "hard") linkSync(sentinel, marker); else symlinkSync(sentinel, marker, "file");
+      }
+      const release = claimChainState(dir);
+      assert.equal(readFileSync(sentinel, "utf8"), "original");
+      assert.equal(JSON.parse(readFileSync(claim, "utf8")).pid, process.pid);
+      assert.ok(Number.isFinite(Date.parse(readFileSync(used, "utf8").trim())));
+      release();
+      assert.equal(existsSync(claim), false);
+    } finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  });
+}

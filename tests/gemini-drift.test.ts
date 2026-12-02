@@ -4,9 +4,10 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { hashPathStrict } from "../src/git.js";
+import { git, hashPathStrict } from "../src/git.js";
+import { geminiConfigRoots } from "../src/orchestration/drift-check.js";
 import { batchByLength, compareDrift, takeDriftSnapshot } from "../src/orchestration/drift.js";
 
 let dirs: string[] = [];
@@ -57,6 +58,48 @@ describe("drift snapshot", () => {
     writeFileSync(join(r, "a.txt"), "dirty\n");
     const out = compareDrift(snap([r]), snap([r]), []);
     assert.deepEqual(out, { changed: [], appliedNotes: [], hiddenUnchecked: [], unverified: [], incomplete: false });
+  });
+
+  it("F1: submódulo fica fora dos dois retratos e torna a conferência incompleta", () => {
+    const root = repo(), source = repo(), child = join(root, "vendor");
+    writeFileSync(join(source, ".gitattributes"), "a.txt filter=probe\n");
+    g(source, "add", ".gitattributes");
+    g(source, "commit", "-qm", "attributes");
+    g(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "vendor");
+    g(root, "commit", "-qm", "submodule");
+    g(root, "config", "submodule.vendor.ignore", "none");
+
+    // O filtro escreve apenas um blob no banco de objetos do repositório temporário.
+    writeFileSync(join(child, "a.txt"), "x\n");
+    utimesSync(join(child, "a.txt"), 1, 1);
+    g(child, "config", "filter.probe.clean", "git hash-object -w --stdin");
+    const oid = g(child, "hash-object", "--no-filters", "a.txt").trim();
+    const sentinel = g(child, "rev-parse", "--git-path", `objects/${oid.slice(0, 2)}/${oid.slice(2)}`).trim();
+    const objectPath = resolve(child, sentinel);
+    assert.equal(existsSync(objectPath), false);
+    const before = snap([root]);
+    assert.equal(existsSync(objectPath), false);
+    assert.ok(before.errors.some(e => e.includes("submódulo") && e.includes("vendor")), JSON.stringify(before.errors));
+    writeFileSync(join(root, "b.txt"), "mudança no pai\n");
+    const after = snap([root]);
+    assert.equal(existsSync(objectPath), false);
+    assert.ok(after.errors.some(e => e.includes("submódulo") && e.includes("vendor")));
+    const result = compareDrift(before, after, []);
+    assert.equal(result.incomplete, true);
+    assert.deepEqual(result.unverified, [child]);
+    assert.deepEqual(result.changed, [join(root, "b.txt")]);
+
+    // O status e o diff usados pelo snapshot/patch ainda mostram a troca de ponteiro no pai.
+    const previous = g(source, "rev-parse", "HEAD^").trim();
+    g(root, "update-index", "--cacheinfo", `160000,${previous},vendor`);
+    for (const args of [["status", "--porcelain"], ["diff", "--cached", "--name-only", "HEAD"]]) {
+      const run = git(root, args);
+      assert.ok(run.ok, run.stderr);
+      assert.match(run.stdout, /vendor/);
+    }
+    assert.equal(existsSync(objectPath), false);
+    g(child, "hash-object", "--path=a.txt", "a.txt");
+    assert.equal(existsSync(objectPath), true, "controle positivo do filtro no próprio submódulo");
   });
 
   it("a sibling worktree moving between clean commits is a change through its HEAD", () => {
@@ -557,3 +600,44 @@ describe("drift snapshot", () => {
   });
 });
 
+
+for (const rel of ["LocalLow/Windsurf", "Roaming/Code/User/globalStorage/Codeium.codeium"]) {
+  it(`F5: alteração isolada em ${rel} aparece no drift`, () => {
+    const profile = tmp("duo-config-drift-"), app = join(profile, "AppData");
+    const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+    const root = join(app, rel), file = join(root, "settings");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(file, "antes");
+    const snapshot = () => {
+      const { roots, errors } = geminiConfigRoots(env);
+      assert.deepEqual(errors, []);
+      assert.ok(roots.includes(root), JSON.stringify(roots));
+      return snap([], roots);
+    };
+    const before = snapshot();
+    writeFileSync(file, "depois");
+    assert.deepEqual(compareDrift(before, snapshot(), []).changed, [file]);
+  });
+}
+
+it("F5: a cadeia atual permite seu home e confere as raízes irmãs", () => {
+  const profile = tmp("duo-own-drift-"), app = join(profile, "AppData");
+  const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+  const state = join(env.LOCALAPPDATA, "duo", "gemini-state", "proj");
+  const home = join(state, "atual", "home"), sibling = join(state, "outra");
+  mkdirSync(home, { recursive: true }); mkdirSync(sibling);
+  const owner = join(state, "atual", "owner.json"); writeFileSync(owner, "{}");
+  const { roots, errors } = geminiConfigRoots(env, [home]);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(roots, [join(profile, ".gemini"), owner, sibling].sort());
+});
+
+it("F5: limite de profundidade ou pasta que não lista deixam a busca incompleta", () => {
+  const profile = tmp("duo-depth-");
+  const env = { USERPROFILE: profile, APPDATA: join(profile, "Roaming"), LOCALAPPDATA: join(profile, "Local") };
+  mkdirSync(join(env.APPDATA, ...Array<string>(15).fill("dir"), "Gemini"), { recursive: true });
+  writeFileSync(env.LOCALAPPDATA, "");
+  const { errors } = geminiConfigRoots(env);
+  assert.ok(errors.some(e => e.includes("profundidade")));
+  assert.ok(errors.some(e => e.includes(env.LOCALAPPDATA) && /ENOTDIR|UNKNOWN/.test(e)));
+});

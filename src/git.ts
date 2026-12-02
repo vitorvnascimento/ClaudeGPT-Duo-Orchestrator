@@ -40,7 +40,7 @@ export const NO_HOOKS = ["-c", `core.hooksPath=${process.platform === "win32" ? 
 
 /** Variáveis locais de repositório herdadas (`git rev-parse --local-env-vars`) apontariam o git para outro
  * diretório ou outra config: as chamadas internas nunca as herdam. No Windows o nome ignora caixa. */
-const LOCAL_GIT_ENV = new Set(["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"]);
+export const LOCAL_GIT_ENV = new Set(["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"]);
 export function gitEnv(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([k]) => !LOCAL_GIT_ENV.has(process.platform === "win32" ? k.toUpperCase() : k)));
 }
@@ -87,7 +87,8 @@ export function repoRoot(cwd: string): string | null {
   const r = runQuick(gitBin(), [...NO_HOOKS, "rev-parse", "--show-toplevel"], { cwd, env: { ...gitEnv(), LC_ALL: "C" } });
   if (r.ok) return r.stdout.trim();
   if (r.error) throw new Error(`git rev-parse não executou: ${r.error}`);
-  if (/not a git repository/i.test(r.stderr)) return null;
+  // só a busca comum sem repositório; "not a git repository: <caminho>" (link de worktree quebrado) lança
+  if (/not a git repository \(or any/i.test(r.stderr)) return null;
   throw new Error(`git rev-parse falhou: ${r.stderr.trim()}`);
 }
 
@@ -286,7 +287,21 @@ export function isLinkedWorktree(root: string, path: string): boolean {
 }
 
 export function worktreeAdd(root: string, path: string, commit: string) {
-  return git(root, ["worktree", "add", "--detach", path, commit], 120_000);
+  // Só registra; o preenchimento roda no destino, com a config dele (includeIf gitdir pode trazer outros hooks).
+  const added = git(root, ["worktree", "add", "--detach", "--no-checkout", path, commit], 120_000);
+  if (!added.ok) return added;
+  // Preenche só a worktree que acabou de registrar (registro, gitdir e back-pointer conferidos), e com read-tree,
+  // que recusa sobrescrever arquivo já presente: nunca apaga trabalho de um checkout que tenha tomado o lugar.
+  if (!isLinkedWorktree(root, path)) return { ...added, ok: false, stderr: `a worktree nova não confere com o registro; remova à mão se for do duo: ${path}` };
+  // índice vazio = a worktree que este add acabou de criar sem checkout; outro checkout no lugar nunca é preenchido
+  const index = git(path, ["ls-files", "-z"]);
+  const filled = !index.ok ? index : index.stdout ? { ...index, ok: false, stderr: `a worktree nova já tem índice: ${path}` } : git(path, ["read-tree", "-m", "-u", commit], 120_000);
+  if (!filled.ok) {
+    // sem --force: o git recusa remover se houver arquivo que não é do duo, e o caminho fica para inspeção
+    const undo = git(root, ["worktree", "remove", path]);
+    if (!undo.ok) return { ...filled, stderr: `${filled.stderr}\nworktree incompleta mantida para inspeção: ${path}` };
+  }
+  return filled;
 }
 
 /** Inclui o estado não commitado sem tocar no índice do projeto e sem levar caminhos privados. */

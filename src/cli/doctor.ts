@@ -130,7 +130,10 @@ export type DoctorGeminiOptions = { platform?: NodeJS.Platform; verified?: reado
 export async function doctor(cwd: string, env: NodeJS.ProcessEnv = process.env, authPathsOverride?: AuthPaths, fetchImpl?: FetchLike, gem: DoctorGeminiOptions = {}): Promise<DoctorReport> {
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
   let root: string | null = null;
-  try { root = repoRoot(cwd); } catch { /* git ausente ou config ilegível: o diagnóstico do git abaixo relata */ }
+  // git ausente: o diagnóstico do git abaixo relata; outra falha (config malformada, link de worktree quebrado)
+  // entra no relatório em vez de abortar o diagnóstico inteiro
+  let rootError: string | null = null;
+  try { root = repoRoot(cwd); } catch (error) { if (findGit()) rootError = (error as Error).message; }
   const projectRoot = root ?? cwd;
   let cfg: DuoConfig | null = null;
   let configError: string | null = null;
@@ -263,7 +266,7 @@ export async function doctor(cwd: string, env: NodeJS.ProcessEnv = process.env, 
     generatedAt: new Date().toISOString(),
     catalog: catalogSummary ? { discoveredAt: cat?.discoveredAt, ...catalogSummary } : "sem cache: rode duo models",
     system: { platform: process.platform, arch: process.arch, node: process.version, git: gitVersion.stdout.trim() || "não encontrado" },
-    project: { root: root ?? null, isGitRepo: root !== null, config: configError ?? (existsSync(configPath(projectRoot)) ? "ok" : "padrão (sem .duo/config.json)"), duoIgnored: ignored },
+    project: { root: root ?? null, isGitRepo: root !== null, ...(rootError ? { rootError } : {}), config: configError ?? (existsSync(configPath(projectRoot)) ? "ok" : "padrão (sem .duo/config.json)"), duoIgnored: ignored },
     providers,
     computerUse: computerUseDiagnostics(effectiveCfg.computerUse, env),
     executorSlots: inspectSlots(projectRoot),
@@ -288,7 +291,7 @@ export function formatDoctor(r: DoctorReport): string {
   const sys = r.system as Record<string, string>;
   lines.push(`duo doctor — ${sys.platform}/${sys.arch} node ${sys.node} | ${sys.git}`);
   const proj = r.project as Record<string, unknown>;
-  lines.push(`projeto: ${String(proj.root ?? "(fora de repositório Git)")} | config: ${String(proj.config)}`);
+  lines.push(`projeto: ${String(proj.root ?? (proj.rootError ? `(raiz do repositório ilegível: ${String(proj.rootError)})` : "(fora de repositório Git)"))} | config: ${String(proj.config)}`);
   for (const slot of r.executorSlots ?? []) {
     lines.push(`slot ${slot.slot}: ${slot.taskId}, ponte pid ${slot.pid}, exclusive=${slot.exclusive === true}, nonce=${slot.nonce}`);
     if (slot.exclusive || (slot as { phase?: string }).phase === "spawning") lines.push("  Reserva órfã: verifique que ponte, executor e descendentes terminaram; então duo doctor --release-slot <nonce> --confirm-executor-stopped. Recuperação compara nascimento da ponte com o slot e recusa filho auditado vivo; nunca mata PID não verificado.");

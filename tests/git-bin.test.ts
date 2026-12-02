@@ -7,7 +7,8 @@ import { isAbsolute, join } from "node:path";
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { findGit, git, isLinkedWorktree, noHooks, repoRoot } from "../src/git.js";
+import { findGit, git, isLinkedWorktree, noHooks, repoRoot, worktreeAdd } from "../src/git.js";
+import { childEnv } from "../src/permissions/auth.js";
 
 describe("resolução do git", () => {
   it("só pastas absolutas do PATH; '.' e relativas nunca entram", () => {
@@ -163,6 +164,26 @@ describe("resolução do git", () => {
       appendFileSync(join(root, ".git", "config"), "[quebrado\n");
       assert.throws(() => repoRoot(join(root, "sub")), /rev-parse falhou/);
     } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it("repoRoot: link de worktree quebrado lança em vez de virar 'não é repositório'", () => {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-brokenwt-")));
+    try {
+      const root = join(d, "repo"); mkdirSync(root);
+      for (const args of [["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "i"]]) assert.equal(spawnSync("git", args, { cwd: root }).status, 0);
+      const wt = join(d, "wt");
+      assert.equal(worktreeAdd(root, wt, "HEAD").ok, true);
+      assert.equal(realpathSync(repoRoot(wt)!), wt);
+      rmSync(join(root, ".git", "worktrees"), { recursive: true, force: true });
+      assert.throws(() => repoRoot(wt), /rev-parse falhou/);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it("childEnv não repassa variáveis locais de repositório ao executor", () => {
+    const { env } = childEnv({ PATH: "/bin", GIT_DIR: "/b/.git", GIT_WORK_TREE: "/b", GIT_AUTHOR_NAME: "x" });
+    assert.equal(env.GIT_DIR, undefined);
+    assert.equal(env.GIT_WORK_TREE, undefined);
+    assert.equal(env.GIT_AUTHOR_NAME, "x");
   });
 
   it("Windows: GIT_CONFIG herdado com outra caixa também sai da consulta", { skip: process.platform !== "win32" }, () => {

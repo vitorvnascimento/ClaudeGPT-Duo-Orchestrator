@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DuoConfig, Provider } from "../config.js";
 import { runQuick } from "../adapters/process.js";
+import { LOCAL_GIT_ENV } from "../git.js";
 import type { Resolved } from "../adapters/resolve.js";
 import { readEffectiveCodexConfig, type EffectiveCodexConfig } from "./codex-effective-config.js";
 
@@ -68,6 +69,7 @@ export function childEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> 
       continue;
     }
     if (win && overridden.has(n)) continue;
+    if (LOCAL_GIT_ENV.has(n)) continue; // executor e aceite usam o mesmo repositório que a ponte confere
     env[k] = v;
   }
   return { env: { ...env, ...extra }, removed: removed.sort() };

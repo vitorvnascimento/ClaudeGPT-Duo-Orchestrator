@@ -11,6 +11,7 @@ import { runQuick } from "../adapters/process.js";
 import { resolveExecutable } from "../adapters/resolve.js";
 import { ConfigError, configPath, DEFAULT_CONFIG, loadConfig, type DuoConfig, type Provider } from "../config.js";
 import { findGit, git, repoRoot } from "../git.js";
+import { redact } from "../redact.js";
 import { cachedCatalog, checkCodexCatalogContract, describeSource } from "../adapters/catalog.js";
 import { cliUpdateWarnings, loadCliLatest, type FetchLike } from "../adapters/cli-latest.js";
 import { Store } from "../state/store.js";
@@ -133,7 +134,7 @@ export async function doctor(cwd: string, env: NodeJS.ProcessEnv = process.env, 
   // git ausente: o diagnóstico do git abaixo relata; outra falha (config malformada, link de worktree quebrado)
   // entra no relatório em vez de abortar o diagnóstico inteiro
   let rootError: string | null = null;
-  try { root = repoRoot(cwd); } catch (error) { if (findGit()) rootError = (error as Error).message; }
+  try { root = repoRoot(cwd); } catch (error) { if (findGit()) rootError = redact((error as Error).message); }
   const projectRoot = root ?? cwd;
   let cfg: DuoConfig | null = null;
   let configError: string | null = null;

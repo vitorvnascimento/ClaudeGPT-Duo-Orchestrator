@@ -296,12 +296,8 @@ export function worktreeAdd(root: string, path: string, commit: string) {
   // índice vazio = a worktree que este add acabou de criar sem checkout; outro checkout no lugar nunca é preenchido
   const index = git(path, ["ls-files", "-z"]);
   const filled = !index.ok ? index : index.stdout ? { ...index, ok: false, stderr: `a worktree nova já tem índice: ${path}` } : git(path, ["read-tree", "-m", "-u", commit], 120_000);
-  if (!filled.ok) {
-    // sem --force: o git recusa remover se houver arquivo que não é do duo, e o caminho fica para inspeção
-    const undo = git(root, ["worktree", "remove", path]);
-    if (!undo.ok) return { ...filled, stderr: `${filled.stderr}\nworktree incompleta mantida para inspeção: ${path}` };
-  }
-  return filled;
+  // Falhou: nunca remove (o conteúdo pode não ser do duo, e o remove roda status no destino): fica para inspeção.
+  return filled.ok ? filled : { ...filled, stderr: `${filled.stderr}\nworktree incompleta mantida para inspeção: ${path}` };
 }
 
 /** Inclui o estado não commitado sem tocar no índice do projeto e sem levar caminhos privados. */

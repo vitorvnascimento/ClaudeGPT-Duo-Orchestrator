@@ -41,8 +41,8 @@ export const NO_HOOKS = ["-c", `core.hooksPath=${process.platform === "win32" ? 
 /** Variáveis locais de repositório herdadas (`git rev-parse --local-env-vars`) apontariam o git para outro
  * diretório ou outra config: as chamadas internas nunca as herdam. No Windows o nome ignora caixa. */
 export const LOCAL_GIT_ENV = new Set(["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"]);
-export function gitEnv(): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !LOCAL_GIT_ENV.has(process.platform === "win32" ? k.toUpperCase() : k)));
+export function gitEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !LOCAL_GIT_ENV.has(platform === "win32" ? k.toUpperCase() : k)));
 }
 
 /** NO_HOOKS mais cada hook de config (`hook.<nome>.*`, Git ≥ 2.36), que ignora core.hooksPath e roda até no

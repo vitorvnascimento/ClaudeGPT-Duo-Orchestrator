@@ -7,7 +7,7 @@ import { isAbsolute, join } from "node:path";
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { findGit, git, isLinkedWorktree, noHooks, repoRoot, worktreeAdd } from "../src/git.js";
+import { findGit, git, gitEnv, isLinkedWorktree, noHooks, repoRoot, worktreeAdd } from "../src/git.js";
 import { childEnv } from "../src/permissions/auth.js";
 
 describe("resolução do git", () => {
@@ -200,20 +200,10 @@ describe("resolução do git", () => {
     assert.equal(env.GIT_AUTHOR_NAME, "x");
   });
 
-  it("Windows: GIT_CONFIG herdado com outra caixa também sai da consulta", { skip: process.platform !== "win32" }, () => {
-    const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-cfgcase-")));
-    const saved = process.env.GIT_CONFIG;
-    try {
-      const root = join(d, "repo"); mkdirSync(root);
-      assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
-      assert.equal(spawnSync("git", ["config", "hook.w.command", "x"], { cwd: root }).status, 0);
-      const empty = join(d, "vazio.cfg"); writeFileSync(empty, "");
-      process.env.Git_Config = empty;
-      assert.ok(noHooks(root).includes("hook.w.enabled=false"));
-    } finally {
-      delete process.env.Git_Config;
-      if (saved !== undefined) process.env.GIT_CONFIG = saved;
-      rmSync(d, { recursive: true, force: true });
-    }
+  it("Windows: GIT_CONFIG herdado com outra caixa também sai da consulta", () => {
+    // O ambiente do Windows não diferencia caixa: Git_Config chega ao git como GIT_CONFIG.
+    const env = { Git_Config: "vazio.cfg", git_dir: "x", PATH: "p" };
+    assert.deepEqual(gitEnv(env, "win32"), { PATH: "p" });
+    assert.deepEqual(gitEnv(env, "darwin"), env);
   });
 });

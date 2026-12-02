@@ -118,6 +118,11 @@ describe("estado retomado com link: nada é apagado nem gravado fora da cadeia",
     writeFileSync(join(ag, "log", "cli-1.log"), "");
     if (process.platform !== "win32") symlinkSync(join("log", "cli-1.log"), join(ag, "cli.log"));
     assert.doesNotThrow(() => createPrivateHome(dir, env, "win32"));
+    if (process.platform !== "win32") {
+      symlinkSync("C:fora", join(ag, "drive-rel")); // relativo à unidade, não à pasta do link
+      assert.throws(() => createPrivateHome(dir, env, "win32"), /link em drive-rel/);
+      rmSync(join(ag, "drive-rel"));
+    }
     symlinkSync(tmp("duo-gs-fora-"), join(ag, "conversations"), dirLinkType);
     assert.throws(() => createPrivateHome(dir, env, "win32"), /link em conversations/);
   });

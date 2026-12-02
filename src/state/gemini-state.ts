@@ -98,7 +98,8 @@ function assertPrivateTree(home: string, platform: NodeJS.Platform): void {
       if (st.isSymbolicLink()) {
         if (p === keychains) continue;
         const to = readlinkSync(p);
-        if (!isAbsolute(to) && !win32.isAbsolute(to) && !to.split(/[\\/]/).includes("..")) continue;
+        // "C:x" (relativo à pasta atual da unidade) não é absoluto para o win32.isAbsolute: qualquer unidade recusa.
+        if (!isAbsolute(to) && !win32.isAbsolute(to) && !/^[A-Za-z]:|^[\\/]/.test(to) && !to.split(/[\\/]/).includes("..")) continue;
         throw new Error(`pasta de estado do gemini redirecionada (link em ${n})`);
       }
       if (st.isDirectory()) walk(p);

@@ -175,6 +175,9 @@ export function parseCodexAppServerModels(data: Record<string, unknown>[], tools
 
 const AGY_EFFORT = /-(low|medium|high|xhigh)$/;
 
+/** Planejadores do agy: só gravam via exit_plan_mode, que passa a execução a outro modelo que o duo não autoriza. */
+export const isAgyPlanner = (id: string): boolean => /^gemini-pro-orchestrator/.test(id);
+
 /** Saída de `agy models` (id<TAB>nome). Só ids gemini-*; um ModelInfo por id completo (o esforço faz parte do id). */
 export function parseAgyModels(text: string): ModelInfo[] {
   const out: ModelInfo[] = [];

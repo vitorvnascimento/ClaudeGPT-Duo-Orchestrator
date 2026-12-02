@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { loadSchema, validate } from "../schema.js";
 import { isWriteKind, type ExecutorReport } from "../state/types.js";
 import { privateProfileEnv } from "../state/gemini-state.js";
+import { isAgyPlanner } from "./catalog.js";
 import { validateGeminiArgv } from "./gemini-argv.js";
 import { writeExecutorSchema } from "./report-schema.js";
 import { SANDBOX_EXEC } from "./sandbox-profile.js";
@@ -70,8 +71,7 @@ export class GeminiAdapter implements ExecutorAdapter {
     if (!input.gemini) throw new Error("executor gemini sem HOME privado preparado pela ponte");
     if (!input.model) throw new Error("executor gemini exige modelo explícito (id gemini-*)");
     if (!/^gemini-/.test(input.model)) throw new Error(`modelo fora do catálogo gemini-*: ${input.model}`);
-    // Planejadores do agy só gravam via exit_plan_mode, que passa a execução a outro modelo que o duo não autoriza.
-    if (isWriteKind(input.kind) && /^gemini-pro-orchestrator/.test(input.model)) {
+    if (isWriteKind(input.kind) && isAgyPlanner(input.model)) {
       throw new Error(`${input.model} é planejador (grava só passando a execução a outro modelo, que o duo não autoriza); use um gemini-4-* para tarefas de escrita`);
     }
     const args = ["-p=", "--input-format", "stream-json", "--output-format", "stream-json", "--model", input.model, "--settings", JSON.stringify(SESSION_GUARD)];
@@ -174,7 +174,7 @@ export class GeminiAdapter implements ExecutorAdapter {
           return { ...base, errorKind: kind === "unknown" ? "error_envelope" : kind, errorMessage: (typeof r.error === "string" && r.error ? r.error : detail || "status de erro sem detalhe").slice(0, 500) };
         }
         // --json-schema: o agy entrega o relatório já extraído; vale mais que o texto (que pode repetir o JSON).
-        const structured = r.structured_output ?? undefined; // presente e inválido vai ao schema, nunca cai no texto
+        const structured = r.structured_output; // presente (até null) e inválido vai ao schema, nunca cai no texto
         const text = lastMessage ?? (typeof r.response === "string" ? r.response : "");
         if (structured === undefined && !text.trim()) {
           if (deniedTools.length) return { ...base, errorKind: "permission_denied", errorMessage: `o agy parou após ação negada pela contenção: ${[...new Set(deniedTools)].join(", ")}` };

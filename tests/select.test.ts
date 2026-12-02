@@ -75,3 +75,18 @@ describe("seleção adaptativa I5/I8", () => {
     assert.equal(selectModel(catalog, DEFAULT_CONFIG, "codex", "deep", ctx), null);
   });
 });
+
+describe("planejadores do agy fora de tarefas de escrita", () => {
+  const gemini = (id: string) => ({ provider: "gemini" as const, id, aliases: [], displayName: id, description: "", efforts: ["medium"], contextWindow: null, vendorRecommended: false, legacy: false, capabilities: ["code" as const] });
+  const catalog = { discoveredAt: "x", cliVersions: { claude: null, codex: null, gemini: null }, providers: {
+    gemini: { ok: true, stale: false, source: "cli", models: [gemini("gemini-pro-orchestrator-neon"), gemini("gemini-4-argon-medium")] },
+  } } as never;
+  const cfg = structuredClone(DEFAULT_CONFIG);
+  cfg.routing.include = ["gemini:gemini-pro-orchestrator-neon", "gemini:gemini-4-argon-medium"];
+  cfg.billing.acknowledgeUnverifiableExtraUsage.gemini = true;
+  it("escrita pula o planejador empatado; leitura ainda pode escolhê-lo", () => {
+    const pick = (writes: boolean) => selectModel(catalog, cfg, "gemini", "standard", { candidates: [], floor: "standard", writes })?.model;
+    assert.equal(pick(false), "gemini-pro-orchestrator-neon");
+    assert.equal(pick(true), "gemini-4-argon-medium");
+  });
+});

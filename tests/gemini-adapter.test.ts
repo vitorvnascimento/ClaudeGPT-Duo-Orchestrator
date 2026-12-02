@@ -188,9 +188,11 @@ describe("GeminiAdapter.parser", () => {
 
   it("malformed structured_output never falls back to a valid text report", () => {
     const report = { status: "completed", summary: "ok", filesChanged: [], testsRun: [], limitations: [], blockedReason: "" };
-    const p = new GeminiAdapter({ verified: VERIFIED }).parser();
-    p.onLine(JSON.stringify({ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: JSON.stringify(report), structured_output: false } }));
-    assert.equal(p.finish(null, "").errorKind, "invalid_report");
+    for (const bad of [false, null]) {
+      const p = new GeminiAdapter({ verified: VERIFIED }).parser();
+      p.onLine(JSON.stringify({ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: JSON.stringify(report), structured_output: bad } }));
+      assert.equal(p.finish(null, "").errorKind, "invalid_report", String(bad));
+    }
   });
 
   it("structured_output outside the schema → invalid_report", () => {

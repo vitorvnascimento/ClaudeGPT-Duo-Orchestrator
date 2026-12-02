@@ -1,4 +1,4 @@
-import { findModel, type Capability, type Catalog, type ModelInfo } from "../adapters/catalog.js";
+import { findModel, isAgyPlanner, type Capability, type Catalog, type ModelInfo } from "../adapters/catalog.js";
 import { EFFORTS, compareModelVersions, extraUsage, selectEffort, tierOf, type Effort, type Tier } from "../adapters/tiers.js";
 import type { DuoConfig, Provider } from "../config.js";
 import { TIERS, tierRank } from "./complexity.js";
@@ -8,7 +8,7 @@ export function supportsNeed(executor: Provider, capabilities: readonly Capabili
   return need === "computer_use" ? executor === "codex" && process.platform === "darwin" : capabilities.includes(need as Capability);
 }
 
-export type SelectionContext = { candidates: CandidateEval[]; floor: Tier; needs?: Capability[]; allowDowngrade?: boolean; minimumEffort?: Effort };
+export type SelectionContext = { candidates: CandidateEval[]; floor: Tier; needs?: Capability[]; allowDowngrade?: boolean; minimumEffort?: Effort; writes?: boolean };
 export type ModelSelection = { model: string; effort: Effort | null; tier: Tier; reason: string[] };
 
 export function automaticModelAllowed(model: ModelInfo, cfg: DuoConfig): boolean {
@@ -55,7 +55,7 @@ export function selectModel(catalog: Catalog | null, cfg: DuoConfig, executor: P
   const pc = catalog?.providers[executor];
   if (!pc?.ok || pc.stale || !pc.models.length) return null;
   const ev = (m: ModelInfo) => ctx.candidates.find((c) => c.executor === executor && c.model === m.id);
-  const eligible = pc.models.filter((m) => ev(m)?.available !== false && confirmFloor({
+  const eligible = pc.models.filter((m) => ev(m)?.available !== false && !(ctx.writes && executor === "gemini" && isAgyPlanner(m.id)) && confirmFloor({
     catalog, cfg, executor, model: m.id, floor: ctx.floor, needs: ctx.needs, automatic: true,
     effort: selectEffort(tierOf(m, cfg).tier, m, { minimum: ctx.minimumEffort }), minimumEffort: ctx.minimumEffort,
   }).ok);

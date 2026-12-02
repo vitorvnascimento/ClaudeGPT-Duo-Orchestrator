@@ -646,14 +646,14 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
       if (adaptive && !restoring) {
         if (assessment.signals.includes("risk=high")) task.risk = "high";
         const candidates = await availableCandidates(target);
-        const selectFor = (executor: Provider) => selectModel(catalog, cfg, executor, target, { candidates, floor: policy.floor, needs: req.needs, minimumEffort, allowDowngrade: !autoUnavailable && policy.attempts === 1 && !Object.values(quotaStates(store)).some((q) => q.status === "exhausted") });
+        const selectFor = (executor: Provider) => selectModel(catalog, cfg, executor, target, { candidates, floor: policy.floor, needs: req.needs, writes: isWriteKind(req.kind), minimumEffort, allowDowngrade: !autoUnavailable && policy.attempts === 1 && !Object.values(quotaStates(store)).some((q) => q.status === "exhausted") });
         let chosen = origin.model === "auto" ? selectFor(task.executor) : null;
         // Retomada de tentativa que nunca invocou, travada por cota/capacidade: se o fornecedor atual não tem modelo
         // equivalente livre, usa o outro (mesma regra do fallback de cota: nível >= minTier, esforço >= minEffort).
         if (!chosen && autoUnavailable && task.invocations === 0) {
           const eligibility = { kind: task.kind, fixedIsolation, cfg, platform: opts.gemini?.platform ?? process.platform, ...(opts.gemini?.verified ? { verified: opts.gemini.verified } : {}) };
           const picked = pickAlternate(alternateProviders(task.executor, eligibility, { sameFirst: false }), false,
-            (p) => selectModel(catalog, cfg, p, target, { candidates: markBrainUnavailable(candidates, req, catalog), floor: policy.floor, needs: req.needs, minimumEffort, allowDowngrade: false }),
+            (p) => selectModel(catalog, cfg, p, target, { candidates: markBrainUnavailable(candidates, req, catalog), floor: policy.floor, needs: req.needs, writes: isWriteKind(req.kind), minimumEffort, allowDowngrade: false }),
             (p, model) => candidates.find((e) => e.executor === p && e.model === model)?.score ?? Number.NEGATIVE_INFINITY);
           const other = picked?.executor;
           const alt = picked?.selected ?? null;
@@ -828,7 +828,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
         // Capacidade e cota de modelos específicos: primeiro outro modelo do mesmo fornecedor, depois o outro fornecedor.
         const eligibility = { kind: task.kind, fixedIsolation, cfg, platform: opts.gemini?.platform ?? process.platform, ...(opts.gemini?.verified ? { verified: opts.gemini.verified } : {}) };
         const providers = alternateProviders(task.executor, eligibility, { sameFirst: Boolean(capacity || exhausted?.affectedModels) });
-        const selectAt = (executor: Provider, list = evals) => selectModel(catalog, cfg, executor, currentTier, { candidates: list, floor: currentTier, needs: req.needs, minimumEffort, allowDowngrade: false });
+        const selectAt = (executor: Provider, list = evals) => selectModel(catalog, cfg, executor, currentTier, { candidates: list, floor: currentTier, needs: req.needs, writes: isWriteKind(req.kind), minimumEffort, allowDowngrade: false });
         // Independência do cérebro aplicada aos candidatos ANTES da seleção: o 2º modelo do mesmo cliente ainda concorre.
         const independent = markBrainUnavailable(evals, req, catalog);
         const scoreOf = (executor: Provider, model: string) => evals.find((e) => e.executor === executor && e.model === model)?.score ?? Number.NEGATIVE_INFINITY;
@@ -863,7 +863,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
           if (!task.model.requested || !nextEffort || effortRank(nextEffort) <= effortRank(task.effort?.requested)) return out;
           nextSelection = { model: task.model.requested, effort: nextEffort, tier: currentTier, reason: ["mesmo modelo, esforço máximo suportado"] };
         } else {
-          const selected = selectModel(catalog, cfg, task.executor, nextTier, { candidates: await availableCandidates(nextTier), floor: nextTier, needs: req.needs, minimumEffort, allowDowngrade: false });
+          const selected = selectModel(catalog, cfg, task.executor, nextTier, { candidates: await availableCandidates(nextTier), floor: nextTier, needs: req.needs, writes: isWriteKind(req.kind), minimumEffort, allowDowngrade: false });
           if (!selected) {
             task.limitations.push(`escalada não aplicada: nenhum modelo elegível de nível ${nextTier} ou superior`);
             store.saveTask(task);

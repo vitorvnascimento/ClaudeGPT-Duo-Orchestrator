@@ -224,11 +224,13 @@ function markBrainUnavailable<C extends { executor: Provider; model: string | nu
 }
 
 /** Identidade da pasta (dev:ino e criação, sem seguir link): o mesmo caminho ocupado por outra pasta não passa, nem
- * uma recriada que reaproveitou o inode (a data de criação muda; onde o sistema não a tem, vale dev:ino). */
+ * uma recriada que reaproveitou o inode. Data de criação só onde ela é estável (macOS, Windows); em outros sistemas o
+ * Node pode pôr o ctime no lugar, que muda ao criar um arquivo na pasta: lá vale só dev:ino. */
 function dirIdent(p: string): string {
   const st = lstatSync(p, { bigint: true });
   if (!st.isDirectory()) throw new Error("pasta de estado do gemini redirecionada");
-  return `${st.dev}:${st.ino}:${st.birthtimeNs}`;
+  const birth = process.platform === "darwin" || process.platform === "win32" ? `:${st.birthtimeNs}` : "";
+  return `${st.dev}:${st.ino}${birth}`;
 }
 
 function runGates(

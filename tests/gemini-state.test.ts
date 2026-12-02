@@ -109,6 +109,19 @@ describe("estado retomado com link: nada é apagado nem gravado fora da cadeia",
     assert.doesNotThrow(() => createPrivateHome(dir, env, "win32"));
   });
 
+  it("perfil retomado com junção nas conversas é recusado; o link relativo cli.log do agy é aceito", () => {
+    const env = fakeEnv();
+    const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
+    const { home } = createPrivateHome(dir, env, "win32");
+    const ag = join(home, ".gemini", "antigravity-cli");
+    mkdirSync(join(ag, "log"), { recursive: true });
+    writeFileSync(join(ag, "log", "cli-1.log"), "");
+    if (process.platform !== "win32") symlinkSync(join("log", "cli-1.log"), join(ag, "cli.log"));
+    assert.doesNotThrow(() => createPrivateHome(dir, env, "win32"));
+    symlinkSync(tmp("duo-gs-fora-"), join(ag, "conversations"), dirLinkType);
+    assert.throws(() => createPrivateHome(dir, env, "win32"), /link em conversations/);
+  });
+
   it("a checagem do spawn não cria nada: sem config.json ou com .gemini/config trocado por link, recusa", () => {
     const env = fakeEnv();
     const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);

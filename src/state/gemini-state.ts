@@ -2,7 +2,7 @@
 // O agy grava conversas, logs e cache ali (verificado: o ~/.gemini do usuário fica intacto). Só
 // Library/Keychains aponta para o real, que é onde está o login da assinatura.
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { renameWithRetry, withFileLock } from "./store.js";
 import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
@@ -80,7 +80,32 @@ export function createPrivateHome(chainDir: string, env: NodeJS.ProcessEnv = pro
     privateDir(home, "AppData", "Local");
   } else linkKeychains(home, env);
   seedConfig(home);
+  assertPrivateTree(home, platform);
   return { home };
+}
+
+/** Retomada: a árvore do perfil privado (conversas, cache, logs) não pode levar para fora dele. Link ou junção só
+ * se for o do Keychain no macOS ou um link relativo sem ".." (o agy cria cli.log -> log/cli-*.log); arquivo com
+ * hard link também é recusado (o lstat o vê como arquivo comum). */
+function assertPrivateTree(home: string, platform: NodeJS.Platform): void {
+  const keychains = platform === "win32" ? null : join(home, "Library", "Keychains");
+  let budget = 50_000;
+  const walk = (dir: string): void => {
+    for (const n of readdirSync(dir)) {
+      if (--budget < 0) throw new Error("perfil privado do gemini grande demais para conferir");
+      const p = join(dir, n);
+      const st = lstatSync(p);
+      if (st.isSymbolicLink()) {
+        if (p === keychains) continue;
+        const to = readlinkSync(p);
+        if (!isAbsolute(to) && !win32.isAbsolute(to) && !to.split(/[\\/]/).includes("..")) continue;
+        throw new Error(`pasta de estado do gemini redirecionada (link em ${n})`);
+      }
+      if (st.isDirectory()) walk(p);
+      else if (st.isFile() && st.nlink > 1) throw new Error(`pasta de estado do gemini redirecionada (hard link em ${n})`);
+    }
+  };
+  walk(home);
 }
 
 function linkKeychains(home: string, env: NodeJS.ProcessEnv): void {

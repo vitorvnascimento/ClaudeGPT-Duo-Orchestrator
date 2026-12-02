@@ -26,6 +26,9 @@ function setup(extra: Record<string, unknown> = {}): Sandbox {
   sb.env.PATH = withFakeAgyPath(`${join(process.execPath, "..")}${delimiter}${sb.env.PATH ?? ""}`);
   // Estado das cadeias dentro do sandbox: no Windows nativo a raiz vem do LOCALAPPDATA, qualquer que seja a plataforma injetada.
   sb.env.LOCALAPPDATA = join(sb.home, "AppData", "Local");
+  // Perfil real simulado inteiro: sem USERPROFILE/APPDATA a conferência do Windows sai incompleta (de propósito).
+  sb.env.USERPROFILE = sb.home;
+  sb.env.APPDATA = join(sb.home, "AppData", "Roaming");
   return sb;
 }
 function req(over: Record<string, unknown> = {}) {
@@ -738,6 +741,12 @@ describe("conferência pós-tarefa: falha fechado (revisão)", () => {
     const d = task(s, t.taskId).drift;
     assert.deepEqual(d?.changed, [], JSON.stringify(d));
     assert.equal(d?.incomplete, false, JSON.stringify(d));
+  });
+
+  it("without USERPROFILE or APPDATA the real config roots cannot be listed: the check is incomplete, never clean", () => {
+    const r = geminiConfigRoots({ LOCALAPPDATA: join(tmpdir(), "duo-sem-perfil") });
+    assert.ok(r.errors.some((e) => /USERPROFILE ausente/.test(e)), JSON.stringify(r));
+    assert.ok(r.errors.some((e) => /APPDATA ausente/.test(e)), JSON.stringify(r));
   });
 
   it("a sibling worktree directory moved to another name leaves the comparison incomplete", async () => {

@@ -36,8 +36,12 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv): { roots: string[]; er
     try { for (const n of readdirSync(dir)) if (re.test(n)) roots.add(join(dir, n)); }
     catch (error) { if (!missing(error)) errors.push(`${dir}: ${errCode(error)}`); }
   };
+  // Raiz obrigatória que não dá para determinar: a conferência não cobre o perfil real e não pode sair completa.
   if (env.USERPROFILE) { roots.add(join(env.USERPROFILE, ".gemini")); list(env.USERPROFILE, F5_DOT); }
-  for (const dir of [env.APPDATA, env.LOCALAPPDATA]) if (dir) list(dir, F5_APP);
+  else errors.push("USERPROFILE ausente: o perfil real do Gemini não foi conferido");
+  for (const [name, dir] of [["APPDATA", env.APPDATA], ["LOCALAPPDATA", env.LOCALAPPDATA]] as const) {
+    if (dir) list(dir, F5_APP); else errors.push(`${name} ausente: as configs de agente dali não foram conferidas`);
+  }
   return { roots: [...roots].sort(), errors };
 }
 

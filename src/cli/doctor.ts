@@ -10,7 +10,7 @@ import { probeSandbox, unsupportedDenyGlob } from "../adapters/sandbox-profile.j
 import { runQuick } from "../adapters/process.js";
 import { resolveExecutable } from "../adapters/resolve.js";
 import { ConfigError, configPath, DEFAULT_CONFIG, loadConfig, type DuoConfig, type Provider } from "../config.js";
-import { git, repoRoot } from "../git.js";
+import { findGit, git, repoRoot } from "../git.js";
 import { cachedCatalog, checkCodexCatalogContract, describeSource } from "../adapters/catalog.js";
 import { cliUpdateWarnings, loadCliLatest, type FetchLike } from "../adapters/cli-latest.js";
 import { Store } from "../state/store.js";
@@ -140,7 +140,8 @@ export async function doctor(cwd: string, env: NodeJS.ProcessEnv = process.env, 
   }
   const effectiveCfg = cfg ?? structuredClone(DEFAULT_CONFIG);
   const authPaths = authPathsOverride ?? defaultAuthPaths(projectRoot, env);
-  const gitVersion = runQuick("git", ["--version"]);
+  const gitFound = findGit();
+  const gitVersion = gitFound ? runQuick(gitFound, ["--version"]) : { ok: false, code: null, stdout: "", stderr: "git não encontrado numa pasta absoluta do PATH" };
   const ignored = root ? git(root, ["check-ignore", "-q", ".duo/x"]).ok : false;
 
   const providers: Record<string, unknown> = {};
@@ -219,7 +220,9 @@ export async function doctor(cwd: string, env: NodeJS.ProcessEnv = process.env, 
   } else providers.gemini = { enabled: false, note: "executors.gemini.enabled=false" };
   // Conferência pós-tarefa (Gemini no Windows): a última tarefa com aviso fica visível até alguém revisar, mesmo com o
   // executor desligado ou ausente hoje (o patch continua pedindo --ack-drift).
-  const geminiDrift = root ? lastGeminiDrift(new Store(projectRoot)) : null;
+  // Histórico ilegível (checkout só leitura, task antiga) não derruba o doctor: o resto do diagnóstico sai.
+  let geminiDrift: ReturnType<typeof lastGeminiDrift> | "indisponível" = null;
+  if (root) { try { geminiDrift = lastGeminiDrift(new Store(projectRoot)); } catch { geminiDrift = "indisponível"; } }
 
   const claudeUserSettings = join(env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"), "settings.json");
   const audit = {
@@ -297,8 +300,9 @@ export function formatDoctor(r: DoctorReport): string {
     lines.push(`  available=${cu.available} (prerequisites only) | appEnforcement=${cu.appEnforcement} | appsEnforcement=${cu.appsEnforcement}`);
     lines.push(`  ${cu.reason}`);
   }
-  const drift = r.geminiDrift as { taskId: string; changed: number; incomplete: boolean } | undefined;
-  if (drift) lines.push(`conferência pós-tarefa do gemini: ${drift.taskId} — ${drift.changed} caminho(s) mudaram fora da worktree${drift.incomplete ? "; conferência incompleta" : ""}; apply pede --ack-drift`);
+  const drift = r.geminiDrift as { taskId: string; changed: number; incomplete: boolean } | "indisponível" | undefined;
+  if (drift === "indisponível") lines.push("conferência pós-tarefa do gemini: histórico indisponível (leitura falhou); o resto do diagnóstico segue");
+  else if (drift) lines.push(`conferência pós-tarefa do gemini: ${drift.taskId} — ${drift.changed} caminho(s) mudaram fora da worktree${drift.incomplete ? "; conferência incompleta" : ""}; apply pede --ack-drift`);
   for (const [p, info] of Object.entries(r.providers as Record<string, Record<string, unknown>>)) {
     lines.push(`\n[${p}]`);
     if (p === "gemini") {

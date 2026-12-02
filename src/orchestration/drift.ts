@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
-import { hashPathStrict } from "../git.js";
+import { gitBin, hashPathStrict } from "../git.js";
 
 type Dict = Record<string, string>;
 /** indexGaps: caminhos sujos cujo lote do `ls-files -s` falhou (índice não observado, não comparado) */
@@ -32,7 +32,7 @@ const HOOK_NAMES = ["applypatch-msg", "pre-applypatch", "post-applypatch", "pre-
 // O observador nunca pega o index.lock de um stage, commit ou `duo apply` concorrente, nunca roda o fsmonitor
 // do repositório (comando arbitrário que também poderia esconder mudanças) e não confia no cache de não rastreados.
 function observe(cwd: string, args: string[]) {
-  const r = spawnSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", ...args], {
+  const r = spawnSync(gitBin(), ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", ...args], {
     cwd, encoding: "utf8", shell: false, windowsHide: true, timeout: 120_000, maxBuffer: 512 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
   });
   return { ok: r.status === 0 && !r.error, code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: r.error?.message };
@@ -118,7 +118,8 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
   try { target = realpathSync.native(co); } catch (e) { out.errors.push(`${co}: alvo: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
   // Identidade da pasta (dispositivo:inode): continuidade do checkout mesmo se outro ocupar o caminho antigo.
   let targetId: string | undefined;
-  try { if (target) targetId = fileId(target); } catch { /* sem identidade: a cobertura cai no caminho */ }
+  // Sem identidade a continuidade não se prova pelo nome (outro checkout pode ocupar o caminho): retrato incompleto.
+  try { if (target) targetId = fileId(target); } catch (e) { out.errors.push(`${co}: identidade do checkout ilegível (${(e as NodeJS.ErrnoException).code ?? "erro"})`); }
   out.checkouts[co] = { head: head.ok ? head.stdout.trim() : null, files, index, indexGaps, hidden, ...(target ? { target } : {}), ...(targetId ? { targetId } : {}) };
   // .git fica fora do status: config, config.worktree (também do checkout principal), info/exclude e o diretório
   // de hooks que o git usa de fato (core.hooksPath) entram como raízes

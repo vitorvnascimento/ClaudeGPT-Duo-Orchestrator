@@ -281,8 +281,10 @@ function runGates(
   const { env: probeEnv } = childEnv(env);
   // Só lançador que dá para fixar: o executável e, no máximo, arquivos absolutos existentes (o script do node). Opção
   // do node (--require=..., -r) ou caminho relativo carregaria código que a identidade não cobre.
-  const isFixedFile = (a: string) => { try { return isAbsolute(a) && statSync(a).isFile(); } catch { return false; } };
-  if (req.executor === "gemini" && resolved.prefixArgs.some((a) => !isFixedFile(a))) {
+  // No Windows real, "\\x\\agy.mjs" passa no isAbsolute mas depende da unidade da pasta atual: só letra de unidade ou UNC.
+  const qualified = (a: string) => process.platform !== "win32" || /^[A-Za-z]:[\\/]|^\\\\[^\\]/.test(a);
+  const isFixedFile = (a: string) => { try { return isAbsolute(a) && qualified(a) && statSync(a).isFile(); } catch { return false; } };
+  if (req.executor === "gemini" && (!qualified(resolved.command) || resolved.prefixArgs.some((a) => !isFixedFile(a)))) {
     return { ok: false, reason: "lançador do agy com argumentos que não são arquivos absolutos; configure o executável do agy diretamente" };
   }
   const agyBefore = req.executor === "gemini" ? launcherIdentity(resolved) : undefined;

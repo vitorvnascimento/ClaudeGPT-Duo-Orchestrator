@@ -147,13 +147,15 @@ export function hardLinkRefused(home: string, platform: NodeJS.Platform, links: 
   if (!links.length) return null;
   if (platform !== "win32") return basename(links[0]!.path);
   const dir = join(home, ".gemini", "antigravity-cli"), cli = join(dir, "cli.log");
-  // cli.log é um só: o único par aceitável tem exatamente duas observações, uma delas o cli.log.
-  const name = basename(links[0]!.path);
+  // cli.log é um só: o único par aceitável tem exatamente duas observações, uma delas o cli.log. O erro cita o
+  // primeiro nome fora do par permitido (apagar um log legítimo não resolveria a recusa).
+  const rotation = (p: string) => p === cli || (dirname(p) === join(dir, "log") && /^cli-[^\\/]*\.log$/.test(basename(p)));
+  const name = basename((links.find((l) => !rotation(l.path)) ?? links[0]!).path);
   if (links.length !== 2) return name;
   const [x, y] = links as [HardLinkSeen, HardLinkSeen];
   const other = x.path === cli ? y.path : y.path === cli ? x.path : null;
   if (!other || other === cli || x.key !== y.key || x.nlink !== 2n || y.nlink !== 2n) return name;
-  if (dirname(other) !== join(dir, "log") || !/^cli-[^\\/]*\.log$/.test(basename(other))) return name;
+  if (!rotation(other)) return name;
   for (const p of [cli, other]) {
     try {
       const st = stat(p);

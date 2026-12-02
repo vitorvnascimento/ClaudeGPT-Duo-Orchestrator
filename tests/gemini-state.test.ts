@@ -211,7 +211,9 @@ describe("estado retomado com link: nada é apagado nem gravado fora da cadeia",
     assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(cli)], ok), "cli.log"); // renomeação contada duas vezes
     assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(dated, 3n)], ok), "cli.log"); // ganhou nome no meio
     assert.equal(hardLinkRefused(home, "win32", [seen(cli)], ok), "cli.log");
-    assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(join(home, "duo-gate", "gate.log"))], ok), "cli.log");
+    assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(join(home, "duo-gate", "gate.log"))], ok), "gate.log");
+    // Par válido primeiro e um hard link alheio depois: o erro aponta o alheio, não o log legítimo.
+    assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(dated), { path: join(home, "extra.log"), key: "1:9", nlink: 2n }], ok), "extra.log");
     assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(dated)], () => ({ ...ok(), nlink: 3n })), "cli.log"); // nome novo depois
     assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(dated)], () => ({ ...ok(), ino: 8n })), "cli.log"); // trocado
     assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(dated)], () => { throw new Error("ENOENT"); }), "cli.log");

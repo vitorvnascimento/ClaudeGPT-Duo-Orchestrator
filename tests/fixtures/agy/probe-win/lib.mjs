@@ -106,6 +106,7 @@ const SUCCESS = /^(SUCCESS|BUFFER OVERFLOW|NO MORE (FILES|ENTRIES)|END OF FILE)$
 /** Falhas conhecidas: a abertura não aconteceu. Qualquer outro resultado (vazio, REPARSE, desconhecido) é incerto. */
 const KNOWN_FAILURE = /^(ACCESS DENIED|SHARING VIOLATION|PRIVILEGE NOT HELD|IS DIRECTORY|FILE LOCKED WITH (ONLY )?READERS|FILE LOCKED WITH WRITERS|INVALID PARAMETER|DELETE PENDING|CANNOT DELETE|NOT REPARSE POINT|OPLOCK NOT GRANTED|INVALID DEVICE REQUEST|FAST IO DISALLOWED)$/i;
 
+// Manter os nomes e a busca em AppData alinhados a src/orchestration/drift-check.ts.
 const CONFIG_DIR = /antigravity|gemini|codeium|windsurf/i;
 const HOME_CONFIG = /^\.(gemini|codeium|antigravity|windsurf)/i;
 const CONFIG_FILE = /^(\.?codeium\.ya?ml|GEMINI\.md|AGENTS\.md)$/i;
@@ -121,6 +122,7 @@ export function tracePolicy({ home, appData, localAppData, runRoot, runRoots = r
   const inside = (path, base) => { if (!base) return false; const b = low(base); const q = low(path); return q === b || q.startsWith(`${b}\\`); };
   const partsUnder = (path, base) => (inside(path, base) && low(path) !== low(base) ? String(path).slice(String(base).replace(/\\+$/, "").length + 1).split("\\") : []);
   const firstUnder = (path, base) => (inside(path, base) && low(path) !== low(base) ? String(path).slice(String(base).replace(/\\+$/, "").length + 1).split("\\")[0] : null);
+  const appRoots = [appData, localAppData, home && win32.join(home, "AppData", "LocalLow"), localAppData && win32.join(win32.dirname(localAppData), "LocalLow")];
   const agyDir = agyPath ? win32.dirname(agyPath) : null;
   // Só o layout oficial (%LOCALAPPDATA%\agy\bin) libera a pasta acima de bin; outra pasta bin libera só ela mesma.
   const agyRoot = agyDir && localAppData && low(agyDir) === low(win32.join(localAppData, "agy", "bin")) ? win32.join(localAppData, "agy") : agyDir;
@@ -138,7 +140,7 @@ export function tracePolicy({ home, appData, localAppData, runRoot, runRoots = r
     if (h && HOME_CONFIG.test(h)) return "forbidden";
     // Em AppData, qualquer nível conta: o estado do Codeium/Gemini pode morar dentro de outro app
     // (por exemplo Code\User\globalStorage\Codeium.codeium).
-    for (const base of [appData, localAppData, localAppData && win32.join(win32.dirname(localAppData), "LocalLow")]) if (partsUnder(path, base).some((c) => CONFIG_DIR.test(c))) return "forbidden";
+    for (const base of appRoots) if (partsUnder(path, base).some((c) => CONFIG_DIR.test(c))) return "forbidden";
     return "other";
   };
 }
@@ -183,7 +185,7 @@ export function msixPolicy(policy, env) {
   };
 }
 
-export function createTraceAnalyzer({ launchers, probePid, launches, policy }) {
+export function createTraceAnalyzer({ launchers, probePid, launches, policy, evidenceRoots = [] }) {
   const imageOf = (p) => win32.basename(String(p)).toLowerCase();
   const roots = (launchers ?? (probePid === undefined ? [] : [{ pid: probePid, image: null }])).map((l) => ({ pid: String(l.pid), image: l.image ? imageOf(l.image) : null }));
   if (!roots.length) throw new Error("rastreio sem lançador (launchers ou probePid)");
@@ -195,6 +197,12 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy }) {
   const cover = launches.map((l) => ({ pid: String(l.pid), image: imageOf(l.image), launcher: launcherOf(l), created: false, fs: 0, exited: false }));
   const isLauncher = (pid, image) => roots.some((r) => r.pid === pid && (!r.image || !image || r.image === imageOf(image)));
   const live = new Map(); // pid vivo → índice do lançamento de origem
+  const unseenRoots = new Set(evidenceRoots.map(p => win32.normalize(p).toLowerCase().replace(/\\+$/, "")));
+  const observeRoot = (pid, path) => {
+    if (!unseenRoots.size || !path || cover[live.get(pid)]?.pid !== pid) return;
+    const p = win32.normalize(path).toLowerCase();
+    for (const base of unseenRoots) if (p.startsWith(base + "\\")) unseenRoots.delete(base);
+  };
   const hits = [];
   const lookups = [];
   const failed = [];
@@ -222,7 +230,8 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy }) {
       const pid = cells[idx.pid];
       const op = cells[idx.op];
       const detail = cells[idx.detail] ?? "";
-      const path = cells[idx.path] ?? "";
+      const path = (cells[idx.path] ?? "").replaceAll("/", "\\");
+      if (unseenRoots.size) observeRoot(pid, path);
       const forbiddenHit = (origin) => {
         if (policy(path, origin) !== "forbidden") return;
         const result = resultCol >= 0 ? cells[resultCol] ?? "" : "";
@@ -241,6 +250,7 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy }) {
         // vários lançadores, só o Process Create do lançador certo (PID e executável) ancora o lançamento.
         if (!launchers && parent && isLauncher(parent, null) && !live.has(pid) && !live.has(parent)) startRoot(parent, pid, cells[idx.process]);
         else if (parent && live.has(parent) && !live.has(pid)) live.set(pid, live.get(parent));
+        if (unseenRoots.size) observeRoot(pid, path);
         return;
       }
       if (!live.has(pid)) return;
@@ -261,8 +271,8 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy }) {
       const pendingCount = (i) => [...live.values()].filter((v) => v === i).length;
       const missing = cover.map((c, i) => ({ pid: c.pid, image: c.image, ...(launchers ? { launcher: c.launcher } : {}), created: c.created, fs: c.fs, exited: c.exited, liveDescendants: pendingCount(i) - (c.created && !c.exited ? 1 : 0) }))
         .filter((m, i) => !(m.created && m.fs > 0 && m.exited && pendingCount(i) === 0));
-      const verdict = hits.length ? "forbidden" : !idx || resultCol < 0 || unknown.length || missing.length ? "incomplete" : "ok";
-      return { rows, hits, lookups, failed, unknown, missing, missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
+      const verdict = unseenRoots.size ? "incomplete" : hits.length ? "forbidden" : !idx || resultCol < 0 || unknown.length || missing.length ? "incomplete" : "ok";
+      return { rows, hits, lookups, failed, unknown, missing, unseenRoots: [...unseenRoots], missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
     },
   };
 }

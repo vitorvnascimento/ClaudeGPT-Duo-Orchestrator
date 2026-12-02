@@ -461,7 +461,8 @@ async function discoverGemini(cfg: DuoConfig, cwd: string, baseEnv: NodeJS.Proce
       // Pasta de trabalho na raiz de sondas (com dono): se a limpeza falhar, sweepProbeDirs a recolhe depois.
       const work = newProbeDir(baseEnv, "duo-agy-work-", platform);
       try {
-        const found = agyConfigAbove(work);
+        const found = agyConfigAbove(work, { env: baseEnv, platform });
+        if (found && typeof found !== "string") throw Object.assign(new Error(found.reason), { code: found.reason });
         if (found) throw Object.assign(new Error("config do agy acima"), { code: `config do agy acima: ${basename(found)}` });
         // Mesma base do resolveExecutable (a pasta atual do duo) e do cliVersions: os dois usam o mesmo executável.
         const launch = launcherFor(resolved, cwd);

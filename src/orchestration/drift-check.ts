@@ -1,8 +1,8 @@
 // Conferência pós-tarefa do Gemini no Windows ligada à delegação, ao cancelamento e à recuperação.
 // Decisão do dono (2026-11-23, "Só avisa"): reporta, não falha a tarefa, não reverte nada; o apply pede --ack-drift.
 // Falha fechado: task.drift nasce "pending" antes do spawn e só vira "complete" com o fim do executor confirmado.
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, lstatSync, opendirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { isPidAlive } from "../adapters/process.js";
 import { duoDir } from "../paths.js";
 import { withFileLock, writeJsonAtomic, type Store } from "../state/store.js";
@@ -15,6 +15,7 @@ const DRIFT_PREFIX = "checkout drift during the Gemini attempt";
 /** siblingErrors: a lista de worktrees irmãs falhou no retrato "antes"; irmãs achadas depois não são comparáveis */
 export type DriftMarker = { attemptId: string; state: "pending"; startedAt: string; checkouts: string[]; siblingErrors: boolean; configRoots: string[]; before: DriftSnapshot };
 
+// Mesmos nomes e profundidade lógica de tracePolicy no fixture probe-win/lib.mjs.
 const F5_DOT = /^\.(gemini|codeium|antigravity|windsurf)/i;
 const F5_APP = /antigravity|gemini|codeium|windsurf/i;
 const errCode = (error: unknown) => (error as NodeJS.ErrnoException).code ?? (error as Error).message;
@@ -27,21 +28,66 @@ export const executorMaybeAlive = (child: number | null) => child === null || is
 
 /**
  * Raízes de config reais do agy (F5), do ambiente original (antes do perfil privado): %USERPROFILE%\.gemini, as
- * pastas-ponto de agentes do perfil e as entradas de %APPDATA% e %LOCALAPPDATA% com nome de agente.
- * Pasta que não lista por outro motivo que ausência vira erro (o retrato fica incompleto, nunca limpo).
+ * pastas-ponto do perfil e os nomes de agente em qualquer nível de AppData, até os limites da descoberta.
  */
-export function geminiConfigRoots(env: NodeJS.ProcessEnv): { roots: string[]; errors: string[] } {
+export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = []): { roots: string[]; errors: string[] } {
   const roots = new Set<string>(), errors: string[] = [];
-  const list = (dir: string, re: RegExp) => {
-    try { for (const n of readdirSync(dir)) if (re.test(n)) roots.add(join(dir, n)); }
-    catch (error) { if (!missing(error)) errors.push(`${dir}: ${errCode(error)}`); }
-  };
-  // Raiz obrigatória que não dá para determinar: a conferência não cobre o perfil real e não pode sair completa.
-  if (env.USERPROFILE) { roots.add(join(env.USERPROFILE, ".gemini")); list(env.USERPROFILE, F5_DOT); }
-  else errors.push("USERPROFILE ausente: o perfil real do Gemini não foi conferido");
-  for (const [name, dir] of [["APPDATA", env.APPDATA], ["LOCALAPPDATA", env.LOCALAPPDATA]] as const) {
-    if (dir) list(dir, F5_APP); else errors.push(`${name} ausente: as configs de agente dali não foram conferidas`);
+  // O MSIX pode dar dois caminhos à mesma pasta. Só as pastas próprias ficam de fora, por identidade.
+  const id = (p: string) => { const st = lstatSync(p, { bigint: true }); return st.ino ? `${st.dev}:${st.ino}` : resolve(p); };
+  const allowed = new Set<string>(), parents = new Set<string>();
+  const ownNames = new Set(own.map(p => basename(p).toLowerCase()));
+  for (const path of own) {
+    try {
+      allowed.add(id(path));
+      for (let p = dirname(path);; p = dirname(p)) {
+        const parent = id(p);
+        if (parents.has(parent)) break;
+        parents.add(parent);
+      }
+    } catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); }
   }
+  let remaining = 50_000;
+  const walk = (dir: string, depth: number, protectedParent = false, profile = false): void => {
+    if (!remaining) return;
+    try {
+      const entries = opendirSync(dir);
+      try {
+        for (let entry; remaining && (entry = entries.readSync());) {
+          if (--remaining === 0) { errors.push(`${dir}: limite de entradas na busca de config`); break; }
+          const path = join(dir, entry.name);
+          const protectedPath = protectedParent || (profile ? F5_DOT : F5_APP).test(entry.name);
+          if (profile && !protectedPath) continue;
+          let containsOwn = false;
+          if (entry.isDirectory() && allowed.size && (protectedPath || ownNames.has(entry.name.toLowerCase()))) {
+            try {
+              const key = id(path);
+              if (allowed.has(key)) continue;
+              containsOwn = parents.has(key);
+            } catch (e) { errors.push(`${path}: ${errCode(e)}`); continue; }
+          }
+          if (protectedPath && !containsOwn) { roots.add(path); continue; }
+          if (entry.isSymbolicLink()) {
+            try { if (statSync(path).isDirectory()) errors.push(`${path}: pasta redirecionada na busca de config`); }
+            catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); }
+          } else if (entry.isDirectory()) {
+            if (depth >= 12) errors.push(`${path}: limite de profundidade na busca de config`);
+            else walk(path, depth + 1, protectedPath);
+          }
+        }
+      } finally { entries.closeSync(); }
+    } catch (e) { if (errCode(e) !== "ENOENT") errors.push(`${dir}: ${errCode(e)}`); }
+  };
+  if (env.USERPROFILE) {
+    roots.add(join(env.USERPROFILE, ".gemini"));
+    walk(env.USERPROFILE, 0, false, true);
+  } else errors.push("USERPROFILE ausente: o perfil real do Gemini não foi conferido");
+  for (const [name, dir] of [["APPDATA", env.APPDATA], ["LOCALAPPDATA", env.LOCALAPPDATA]] as const) {
+    if (dir) walk(dir, 0); else errors.push(`${name} ausente: as configs de agente dali não foram conferidas`);
+  }
+  const low = new Set<string>();
+  if (env.USERPROFILE) low.add(join(env.USERPROFILE, "AppData", "LocalLow"));
+  if (env.LOCALAPPDATA) low.add(join(dirname(env.LOCALAPPDATA), "LocalLow"));
+  for (const dir of low) walk(dir, 0);
   return { roots: [...roots].sort(), errors };
 }
 
@@ -67,8 +113,8 @@ export function driftCheckouts(projectRoot: string, ownWorktree: string | null):
   return { checkouts, errors };
 }
 
-function snapshot(checkouts: string[], configRoots: string[], env: NodeJS.ProcessEnv, extraErrors: string[] = [], recheck: string[] = []): { snap: DriftSnapshot; roots: string[] } {
-  const found = geminiConfigRoots(env);
+function snapshot(task: Task, checkouts: string[], configRoots: string[], env: NodeJS.ProcessEnv, extraErrors: string[] = [], recheck: string[] = []): { snap: DriftSnapshot; roots: string[] } {
+  const found = geminiConfigRoots(env, [task.geminiStateDir && join(task.geminiStateDir, "home"), task.worktree].filter((p): p is string => !!p));
   const roots = [...new Set([...configRoots, ...found.roots])].sort();
   const snap = takeDriftSnapshot({ checkouts, configRoots: roots, recheck });
   snap.errors.push(...extraErrors);
@@ -110,7 +156,7 @@ function setLimitations(task: Task): void {
 export function startDrift(task: Task, projectRoot: string, env: NodeJS.ProcessEnv, attemptId: string): DriftMarker {
   const startedAt = new Date().toISOString(); // antes do primeiro retrato: a janela de applies cobre tudo o que for visto
   const found = driftCheckouts(projectRoot, task.worktree);
-  const { snap, roots } = snapshot(found.checkouts, [], env, found.errors);
+  const { snap, roots } = snapshot(task, found.checkouts, [], env, found.errors);
   const marker: DriftMarker = { attemptId, state: "pending", startedAt, checkouts: found.checkouts, siblingErrors: found.errors.length > 0, configRoots: roots, before: snap };
   writeJsonAtomic(join(task.artifactsDir, DRIFT_MARKER), marker);
   if (task.drift && unresolved(task.drift)) task.driftHistory = [...(task.driftHistory ?? []), task.drift.status === "complete" ? task.drift : { ...task.drift, incomplete: true }];
@@ -224,7 +270,7 @@ export function finishDrift(store: Store, task: Task, env: NodeJS.ProcessEnv, op
   const known = new Set(marker.checkouts.map((c) => resolve(c)));
   const fresh = [...(sameRoot || !foundRoot ? [] : [foundRoot]), ...foundSiblings.filter((c) => !known.has(resolve(c)))];
   const checkouts = marker.siblingErrors ? marker.checkouts : [...new Set([...marker.checkouts, ...fresh])];
-  const { snap: after } = snapshot(checkouts, marker.configRoots, env, found.errors, Object.keys(marker.before.roots));
+  const { snap: after } = snapshot(task, checkouts, marker.configRoots, env, found.errors, Object.keys(marker.before.roots));
   // Cobertura pelo alvo real: um destino visto no "antes" que ainda existe no disco tem de ter sido visto de novo (por
   // qualquer entrada). Junção removida ou redirecionada com o destino de pé = edições nele sumiriam do relatório.
   // O compareDrift pareia retratos pelo caminho da entrada: o destino só está coberto se a MESMA entrada voltou a

@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { renameWithRetry, withFileLock } from "./store.js";
-import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
 import { childEnv } from "../permissions/auth.js";
 
 export type ChainClass = "active" | "resumable" | "terminal" | "orphan";
@@ -293,15 +293,55 @@ export function launcherFor(resolved: { command: string; prefixArgs: string[] },
 /** Nomes de config que o agy procura em todas as pastas acima da pasta de trabalho (fatos do Windows, Fase 0). */
 export const CODEIUM_CONFIG_NAMES = ["codeium.yaml", "codeium.yml", ".codeium.yaml", ".codeium.yml"] as const;
 
-/** Primeiro arquivo de config do agy nas pastas ACIMA de startDir (até a raiz), ou null. */
-export function agyConfigAbove(startDir: string, exists: (p: string) => boolean = existsSync): string | null {
-  let dir = dirname(resolve(startDir));
-  for (;;) {
-    for (const name of CODEIUM_CONFIG_NAMES) { const p = join(dir, name); if (exists(p)) return p; }
-    const up = dirname(dir);
-    if (up === dir) return null;
-    dir = up;
-  }
+/** Procura acima da pasta lógica, da canônica e do gêmeo que o pacote MSIX enxerga. */
+export function agyConfigAbove(startDir: string, opts: {
+  env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; exists?: (p: string) => boolean;
+  realpath?: (p: string) => string; list?: (p: string) => string[]; stat?: (p: string) => { isDirectory(): boolean };
+} = {}): string | { reason: string } | null {
+  const platform = opts.platform ?? process.platform;
+  const path = process.platform === "win32" || (platform === "win32" && /^(?:[A-Za-z]:[\\/]|\\\\)/.test(startDir)) ? win32 : posix;
+  const start = path.resolve(startDir), starts = new Set([start]);
+  const absent = (e: unknown) => ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
+  const stat = opts.stat ?? statSync;
+  try {
+    // O primeiro portão da delegação olha a futura worktree, ainda sem caminho canônico.
+    try { starts.add((opts.realpath ?? realpathSync.native)(start)); } catch (e) { if (!absent(e)) throw e; }
+    if (platform === "win32") {
+      const env = opts.env ?? process.env;
+      const local = env.LOCALAPPDATA ?? (env.USERPROFILE && path.join(env.USERPROFILE, "AppData", "Local"));
+      const twins = new Set<string>();
+      for (const [base, kind] of [[local, "Local"], [env.APPDATA, "Roaming"]] as const) {
+        if (!base || !local) continue;
+        const rel = path.relative(base, start);
+        if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
+        let packages: string[];
+        try { packages = (opts.list ?? readdirSync)(path.join(local, "Packages")); }
+        catch (e) {
+          if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+          return { reason: `config do agy inconclusiva: não foi possível listar Packages (${(e as NodeJS.ErrnoException).code ?? "erro"})` };
+        }
+        for (const pkg of packages) {
+          const twin = path.join(local, "Packages", pkg, "LocalCache", kind, rel);
+          try { if (!stat(twin).isDirectory()) continue; } catch (e) { if (absent(e)) continue; throw e; }
+          twins.add(pkg);
+          if (twins.size > 1) return { reason: "config do agy inconclusiva: gêmeo em mais de um pacote MSIX" };
+          starts.add(twin);
+        }
+      }
+    }
+    const seen = new Set<string>();
+    for (const candidate of starts) {
+      for (let dir = path.dirname(candidate); !seen.has(dir); dir = path.dirname(dir)) {
+        seen.add(dir);
+        for (const name of CODEIUM_CONFIG_NAMES) {
+          const file = path.join(dir, name);
+          try { if (opts.exists ? opts.exists(file) : lstatSync(file)) return file; }
+          catch (e) { if (!absent(e)) throw e; }
+        }
+      }
+    }
+    return null;
+  } catch (e) { return { reason: `config do agy inconclusiva: falha ao conferir ancestrais (${(e as NodeJS.ErrnoException).code ?? "erro"})` }; }
 }
 
 /** Onde nascem os perfis descartáveis das sondas. Windows: dentro da raiz de estado por usuário (%LOCALAPPDATA%), não
@@ -430,7 +470,8 @@ export function withMetadataProfile<T>(base: NodeJS.ProcessEnv, fn: (env: NodeJS
     mkdirSync(tmp, { mode: 0o700 });
     mkdirSync(work, { mode: 0o700 });
     if (platform === "win32") {
-      const found = agyConfigAbove(work);
+      const found = agyConfigAbove(work, { env: base, platform });
+      if (found && typeof found !== "string") throw new Error(found.reason);
       if (found) throw new Error(`config do agy acima da pasta de sondagem (${basename(found)}); remova ou mova o arquivo`);
     }
     return fn(privateProfileEnv(base, { home, tmpDir: tmp }, platform).env, work);
@@ -442,7 +483,7 @@ export function withMetadataProfile<T>(base: NodeJS.ProcessEnv, fn: (env: NodeJS
 /** Marca de último uso (claim e tentativa): a idade do prune conta a partir dela, não da criação. */
 const LAST_USED = "last-used";
 function touchLastUsed(chainDir: string): void {
-  try { writeFileSync(join(chainDir, LAST_USED), `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch { /* sem marca: vale a criação */ }
+  try { replaceFile(join(chainDir, LAST_USED), `${new Date().toISOString()}\n`); } catch { /* sem marca: vale a criação */ }
 }
 
 /** Último uso da cadeia: o mais recente entre a criação (owner.json) e a marca de uso. */
@@ -465,7 +506,7 @@ export function attemptTmpDir(chainDir: string): { path: string; setChildPid(pid
   mkdirSync(path, { mode: 0o700 });
   touchLastUsed(chainDir);
   const meta = join(path, "attempt.json");
-  const write = (childPid: number | null) => writeFileSync(meta, JSON.stringify({ bridgePid: process.pid, childPid }));
+  const write = (childPid: number | null) => replaceFile(meta, JSON.stringify({ bridgePid: process.pid, childPid }));
   write(null);
   return { path, setChildPid: (pid) => write(pid), cleanup: () => { removeQuietly(path); } };
 }
@@ -583,7 +624,7 @@ export function withChainLock<T>(chainDir: string, fn: () => T, waitMs = 5000): 
 /** Marca o estado da cadeia como em uso (delegação ou descoberta). A limpeza nunca apaga com marca viva. */
 export function claimChainState(chainDir: string): () => void {
   const marker = join(chainDir, `inuse-${process.pid}-${randomBytes(4).toString("hex")}.json`);
-  const ok = withChainLock(chainDir, () => { writeFileSync(marker, JSON.stringify({ pid: process.pid })); touchLastUsed(chainDir); return true; });
+  const ok = withChainLock(chainDir, () => { replaceFile(marker, JSON.stringify({ pid: process.pid })); touchLastUsed(chainDir); return true; });
   if (!ok) throw new Error(`estado do gemini ocupado pela limpeza: ${chainDir}`);
   return () => rmSync(marker, { force: true });
 }

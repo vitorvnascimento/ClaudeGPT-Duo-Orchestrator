@@ -18,8 +18,10 @@ export type DriftSnapshot = {
   /** algum checkout ou a descoberta do .git dele falhou: raízes que faltam neste retrato podem não ter sido vistas */
   blind: boolean;
   errors: string[];
+  /** Conteúdo dos gitlinks não observado. Marcadores antigos podem não ter este campo. */
+  uncheckedSubmodules?: string[];
 };
-/** unverified: caminhos cujo conteúdo falhou na leitura num dos retratos (só metadados comparados); arquivo acima do limite de hash é metadados por desenho (spec) e não entra */
+/** unverified: submódulos não consultados e caminhos cujo conteúdo falhou na leitura num dos retratos. */
 export type DriftResult = { changed: string[]; appliedNotes: { path: string; taskId: string }[]; hiddenUnchecked: string[]; unverified: string[]; incomplete: boolean };
 export type DriftApply = { taskId: string; root: string; files: string[] };
 
@@ -90,7 +92,7 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
   const head = observe(co, ["rev-parse", "--verify", "--quiet", "HEAD"]);
   // código 1 sem stderr = repositório sem commits; qualquer outra falha é erro
   if (!head.ok && !(head.code === 1 && !head.stderr.trim() && !head.error)) return fail("rev-parse", head);
-  const status = observe(co, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+  const status = observe(co, ["status", "--ignore-submodules=all", "--porcelain=v1", "-z", "--untracked-files=all"]);
   if (!status.ok) return fail("status", status);
   // status com saída 0 ainda pode pular um diretório que não conseguiu abrir
   for (const line of status.stderr.split(/\r?\n/)) if (line.trim() && !BENIGN_STDERR.test(line)) out.errors.push(`${co}: git status: ${line.trim()}`);
@@ -131,11 +133,23 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
       index[path] = index[path] ? `${index[path]},${val}` : val;
     }
   }
-  let hidden: string[] = [];
-  const tags = observe(co, ["ls-files", "-v", "-z"]);
-  if (!tags.ok) err("ls-files -v", tags);
-  // minúscula = assume-unchanged; S = skip-worktree: o status omite esses caminhos
-  else hidden = tags.stdout.split("\0").filter((e) => e.length > 2 && (e[0] === "S" || e[0] !== e[0]!.toUpperCase())).map((e) => e.slice(2));
+  const hidden: string[] = [];
+  const tags = observe(co, ["ls-files", "-v", "--stage", "-z"]);
+  if (!tags.ok) err("ls-files -v --stage", tags);
+  else {
+    const submodules = new Set<string>();
+    for (const entry of tags.stdout.split("\0")) {
+      if (!entry) continue;
+      const path = entry.slice(entry.indexOf("\t") + 1);
+      if (entry.startsWith("160000 ", 2)) submodules.add(path);
+      // minúscula = assume-unchanged; S = skip-worktree: o status omite esses caminhos
+      if (entry[0] === "S" || entry[0] !== entry[0]!.toUpperCase()) hidden.push(path);
+    }
+    for (const path of submodules) {
+      (out.uncheckedSubmodules ??= []).push(join(co, path));
+      out.errors.push(`${co}: submódulo não conferido: ${path}`);
+    }
+  }
   let target: string | undefined;
   // Sem alvo legível a identidade da junção não foi conferida: retrato incompleto (o apply pede --ack-drift).
   try { target = realpathSync.native(co); } catch (e) { out.errors.push(`${co}: alvo: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
@@ -269,7 +283,7 @@ function sameSig(x?: string, y?: string): boolean {
 export function compareDrift(before: DriftSnapshot, after: DriftSnapshot, applies: DriftApply[]): DriftResult {
   const changed = new Set<string>();
   const hidden = new Set<string>();
-  const unverified = new Set<string>();
+  const unverified = new Set([...(before.uncheckedSubmodules ?? []), ...(after.uncheckedSubmodules ?? [])]);
   const failed = new Set([...before.failed, ...after.failed]);
   for (const co of new Set([...Object.keys(before.checkouts), ...Object.keys(after.checkouts)])) {
     if (failed.has(co)) continue; // observação falhou (já em errors): sem prova de mudança

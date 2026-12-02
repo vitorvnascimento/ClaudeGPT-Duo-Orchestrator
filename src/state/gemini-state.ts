@@ -98,8 +98,10 @@ function assertPrivateTree(home: string, platform: NodeJS.Platform): void {
       if (st.isSymbolicLink()) {
         if (p === keychains) continue;
         const to = readlinkSync(p);
-        // "C:x" (relativo à pasta atual da unidade) não é absoluto para o win32.isAbsolute: qualquer unidade recusa.
-        if (!isAbsolute(to) && !win32.isAbsolute(to) && !/^[A-Za-z]:|^[\\/]/.test(to) && !to.split(/[\\/]/).includes("..")) continue;
+        // No Windows "C:x" é relativo à pasta atual da unidade (o win32.isAbsolute não o vê): qualquer unidade recusa.
+        // No macOS é um nome comum, relativo à pasta do link.
+        const driveRel = platform === "win32" && /^[A-Za-z]:|^[\\/]/.test(to);
+        if (!isAbsolute(to) && !win32.isAbsolute(to) && !driveRel && !to.split(/[\\/]/).includes("..")) continue;
         throw new Error(`pasta de estado do gemini redirecionada (link em ${n})`);
       }
       if (st.isDirectory()) walk(p);

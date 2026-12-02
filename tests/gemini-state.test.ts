@@ -119,8 +119,9 @@ describe("estado retomado com link: nada é apagado nem gravado fora da cadeia",
     if (process.platform !== "win32") symlinkSync(join("log", "cli-1.log"), join(ag, "cli.log"));
     assert.doesNotThrow(() => createPrivateHome(dir, env, "win32"));
     if (process.platform !== "win32") {
-      symlinkSync("C:fora", join(ag, "drive-rel")); // relativo à unidade, não à pasta do link
+      symlinkSync("C:fora", join(ag, "drive-rel")); // no Windows, relativo à unidade, não à pasta do link
       assert.throws(() => createPrivateHome(dir, env, "win32"), /link em drive-rel/);
+      assert.doesNotThrow(() => createPrivateHome(dir, env, "darwin")); // no macOS é só um nome relativo
       rmSync(join(ag, "drive-rel"));
     }
     symlinkSync(tmp("duo-gs-fora-"), join(ag, "conversations"), dirLinkType);

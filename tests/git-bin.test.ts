@@ -260,13 +260,48 @@ it("F1: worktree e patch preservam ponteiros com filtros obrigatórios e diff ex
     const add = worktreeAdd(repo, wt, "HEAD");
     assert.ok(add.ok, add.stderr);
     assert.equal(readFileSync(join(wt, "file.ptr"), "utf8"), pointer);
-    writeFileSync(join(wt, "new.txt"), "mudou\n");
+    // arquivo novo com filtro: recusado antes do `git add`, sem blob cru no banco de objetos compartilhado
+    writeFileSync(join(wt, "new.txt"), "segredo em claro\n");
+    const refused = worktreePatch(wt, "HEAD");
+    assert.equal(refused.ok, false);
+    assert.match(String(refused.error), /filtro do git \(filter=x\).*new\.txt/);
+    const blob = spawnSync("git", ["hash-object", "--no-filters", join(wt, "new.txt")], { cwd: repo, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", blob], { cwd: repo }).status, 0);
+    rmSync(join(wt, "new.txt"));
+    // sem filtro: o patch sai normal e nenhum driver roda
+    writeFileSync(join(wt, "new.md"), "mudou\n");
     const patch = worktreePatch(wt, "HEAD");
     assert.ok(patch.ok, patch.error);
-    assert.deepEqual(patch.files, ["new.txt"]);
+    assert.deepEqual(patch.files, ["new.md"]);
     assert.match(patch.patch, /\+mudou/);
     assert.ok(git(wt, ["diff", "--cached", "HEAD"]).stdout.includes("+mudou"));
     assert.equal(existsSync(marker), false);
+    // o executor tira a regra do .gitattributes junto com o arquivo: a regra da base ainda vale
+    writeFileSync(join(wt, ".gitattributes"), "*.ptr filter=x diff=x\n");
+    writeFileSync(join(wt, "base.txt"), "segredo da base\n");
+    const viaBase = worktreePatch(wt, "HEAD");
+    assert.equal(viaBase.ok, false);
+    assert.match(String(viaBase.error), /filtro do git \(filter=x\).*base\.txt/);
+    assert.ok(viaBase.files.includes("base.txt"), JSON.stringify(viaBase.files)); // a retomada ainda vê a edição parcial
+    const baseBlob = spawnSync("git", ["hash-object", "--no-filters", join(wt, "base.txt")], { cwd: repo, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", baseBlob], { cwd: repo }).status, 0);
+    rmSync(join(wt, "base.txt"));
+    writeFileSync(join(wt, ".gitattributes"), "*.ptr filter=x diff=x\n*.txt filter=x diff=x\n");
+    // U+FFFD é um caractere válido de nome: o patch sai normal
+    writeFileSync(join(wt, "x\uFFFD.md"), "mudou\n");
+    const valid = worktreePatch(wt, "HEAD");
+    assert.ok(valid.ok, valid.error);
+    assert.ok(valid.files.includes("x\uFFFD.md"), JSON.stringify(valid.files));
+    rmSync(join(wt, "x\uFFFD.md"));
+    // byte que não é UTF-8 (só no Linux: o APFS e o NTFS recusam o nome) é recusado, sem conferir outro nome
+    if (process.platform === "linux") {
+      const garbled = Buffer.concat([Buffer.from(join(wt, "x")), Buffer.from([0xff]), Buffer.from(".md")]);
+      writeFileSync(garbled, "mudou\n");
+      const refusedName = worktreePatch(wt, "HEAD");
+      assert.equal(refusedName.ok, false);
+      assert.match(String(refusedName.error), /não é UTF-8 válido/);
+      rmSync(garbled);
+    }
     plain("config", "filter.x=y.clean", command);
     assert.throws(() => noHooks(repo), /'=' no nome/);
     plain("config", "--unset", "filter.x=y.clean");

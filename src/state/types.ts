@@ -95,6 +95,8 @@ export type Verification = {
   partialWork: boolean;
   diffPath: string | null;
   patchPath: string | null;
+  /** SHA-256 dos bytes do patch gravado: o apply só integra esses bytes. */
+  patchSha256?: string;
   /** Arquivos de imagem válidos (assinatura binária conferida) produzidos no escopo. */
   images?: { path: string; format: string; bytes: number; width: number | null; height: number | null }[];
 };

@@ -1,5 +1,6 @@
 // Comandos de controle determinísticos: cancelamento, integração de worktree, decisões e detecção de interrupção.
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, killPidTree } from "../adapters/process.js";
@@ -164,6 +165,36 @@ export function classifyGeminiChain(projectRoot: string, chainId: string): Chain
   return "terminal";
 }
 
+const MAX_PATCH_BYTES = 256 * 1024 * 1024;
+
+/** Lê o patch uma vez, de um arquivo comum e com teto: FIFO, link ou arquivo gigante nunca seguram a trava de admissão. */
+function readPatch(path: string): Buffer | { error: string } {
+  const fail = (error: unknown) => ({ error: `patch ilegível: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}` });
+  // A entrada primeiro (no Windows O_NOFOLLOW é 0): link ou junção recusados; o descritor tem de ser ela.
+  let entry;
+  try { entry = lstatSync(path, { bigint: true }); } catch (error) { return fail(error); }
+  if (!entry.isFile()) return { error: "o patch da task não é um arquivo comum" };
+  let fd: number;
+  try { fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0)); } catch (error) { return fail(error); }
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile() || st.dev !== entry.dev || st.ino !== entry.ino) return { error: "o patch da task não é um arquivo comum" };
+    if (st.size > BigInt(MAX_PATCH_BYTES)) return { error: `patch de ${st.size} bytes acima do limite de ${MAX_PATCH_BYTES}` };
+    const size = Number(st.size), buf = Buffer.alloc(size);
+    let off = 0;
+    for (let n = 1; off < size && n > 0; off += n) n = readSync(fd, buf, off, size - off, off);
+    // leitura curta ou tamanho mudado no meio: o patch foi trocado durante a leitura
+    if (off !== size || fstatSync(fd, { bigint: true }).size !== st.size) return { error: "o patch mudou durante a leitura" };
+    return buf;
+  } catch (error) { return fail(error); }
+  finally { closeSync(fd); }
+}
+
+/** Cabeçalho de gitlink (modo 160000). Registros separados só por LF (linha de hunk começa com espaço, + ou -). */
+export function patchChangesGitlink(patch: Buffer): boolean {
+  return /(?:^|\n)(?:index [0-9a-f]+\.\.[0-9a-f]+ 160000|(?:old|new|new file|deleted file) mode 160000)\r?(?=\n|$)/.test(patch.toString("latin1"));
+}
+
 function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): { ok: boolean; message: string } {
   const store = new Store(projectRoot);
   const task = store.findTask(taskId);
@@ -192,8 +223,12 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   if (!patch || !existsSync(patch)) return { ok: false, message: "patch da task não encontrado" };
   // O apply sem índice (o índice do usuário fica intacto) ignora o commit de submódulo: recusa o patch inteiro.
   // Lido uma vez: a conferência e os dois git apply usam os mesmos bytes (o arquivo pode ser trocado no meio).
-  const patchBytes = readFileSync(patch);
-  if (/^(?:index [0-9a-f]+\.\.[0-9a-f]+ 160000|(?:old|new|new file|deleted file) mode 160000)\r?$/m.test(patchBytes.toString("latin1"))) {
+  const patchBytes = readPatch(patch);
+  if (!Buffer.isBuffer(patchBytes)) return { ok: false, message: patchBytes.error };
+  // Os bytes têm de ser os que a verificação conferiu (tarefa antiga, sem digest, segue como antes).
+  const digest = task.verification?.patchSha256;
+  if (digest && createHash("sha256").update(patchBytes).digest("hex") !== digest) return { ok: false, message: "o patch não é o que a verificação conferiu (digest diferente); nada foi aplicado. Rode a tarefa de novo." };
+  if (patchChangesGitlink(patchBytes)) {
     return { ok: false, message: `o patch muda um submódulo (gitlink), que o git apply sem índice ignoraria; nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
   }
 

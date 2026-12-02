@@ -154,3 +154,76 @@ test("lançamento sem PID não esconde acesso proibido comprovado em outro lanç
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /PROIBIDO/);
 });
+
+test("pastas de um lançamento sem PID continuam alheias aos outros lançamentos", () => {
+  const node = "C:\\Program Files\\nodejs\\node.exe";
+  const res = { stateRoot: "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state", launches: [
+    { launcher: { pid: 60, image: node }, pid: 100, image: "C:\\agy\\agy.exe", label: "a", allowedRoots: ["%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\c\\a", "C:\\proj\\wtA"] },
+    { launcher: { pid: 61, image: node }, pid: null, image: "C:\\agy\\agy.exe", label: "b", allowedRoots: ["C:\\proj\\wtB"] }] };
+  const rows = (path) => [born(60, 100), read(100, `${LOCAL}\\duo\\gemini-state\\c\\a\\h`), read(100, path), died(100)];
+  assert.equal(analyze(rows("C:\\proj\\wtA\\a.ts"), res).status, 2); // limpo, mas o lançamento sem PID rebaixa
+  const r = analyze(rows("C:\\proj\\wtB\\b.ts"), res);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+});
+
+test("agy criado por um lançador (ou comando) sem registro no manifesto deixa o F5 incompleto", () => {
+  const node = "C:\\Program Files\\nodejs\\node.exe";
+  const state = `${LOCAL}\\duo\\gemini-state`;
+  const res = { stateRoot: "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state", commands: [{ label: "duo doctor", pid: 60 }, { label: "duo recommend", pid: 70 }], launches: [
+    { launcher: { pid: 60, image: node }, pid: 100, image: "C:\\agy\\agy.exe", label: "doctor", allowedRoots: ["%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probe\\m1"] }] };
+  const base = [born(60, 100), read(100, `${state}\\probe\\m1\\x`), died(100)];
+  assert.equal(analyze(base, res).status, 0);
+  for (const [launcher, pid] of [[60, 101], [70, 102]]) {
+    const r = analyze([...base, born(launcher, pid), died(pid)], res);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stdout, new RegExp(`sem registro no manifesto: PID ${pid}`));
+  }
+});
+
+test("pasta física de outro pacote num lançamento sem PID não esconde acesso proibido", () => {
+  const node = "C:\\Program Files\\nodejs\\node.exe";
+  const res = { stateRoot: "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state", launches: [
+    { launcher: { pid: 60, image: node }, pid: 100, image: "C:\\agy\\agy.exe", label: "a", allowedRoots: ["%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\c\\a"] },
+    { launcher: { pid: 61, image: node }, pid: null, image: "C:\\agy\\agy.exe", label: "b", allowedRoots: ["%USERPROFILE%\\AppData\\Local\\Packages\\Outro_123\\LocalCache\\Local\\duo\\x"] }] };
+  const r = analyze([born(60, 100), read(100, `${LOCAL}\\duo\\gemini-state\\c\\a\\h`), read(100, `${HOME}\\.gemini\\settings.json`), died(100)], res);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+});
+
+test("pasta física de outro pacote num lançamento sem PID continua alheia: ler embaixo dela é PROIBIDO", () => {
+  const node = "C:\\Program Files\\nodejs\\node.exe";
+  const other = `${LOCAL}\\Packages\\Outro_123\\LocalCache\\Local\\duo\\x`;
+  const res = { stateRoot: "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state", launches: [
+    { launcher: { pid: 60, image: node }, pid: 100, image: "C:\\agy\\agy.exe", label: "a", allowedRoots: ["%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\c\\a"] },
+    { launcher: { pid: 61, image: node }, pid: null, image: "C:\\agy\\agy.exe", label: "b", allowedRoots: ["%USERPROFILE%\\AppData\\Local\\Packages\\Outro_123\\LocalCache\\Local\\duo\\x"] }] };
+  const r = analyze([born(60, 100), read(100, `${LOCAL}\\duo\\gemini-state\\c\\a\\h`), read(100, `${other}\\segredo.txt`), died(100)], res);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+});
+
+test("PID 0 (spawnSync que falhou) conta como lançamento sem PID", () => {
+  const res = { probePid: 50, root: "%USERPROFILE%\\AppData\\Local\\duo-probe-win\\run1", launches: [
+    { pid: 100, image: "agy.exe", label: "models" }, { pid: 0, image: "agy.exe", label: "falhou" }] };
+  const r = analyze([born(50, 100), read(100, `${LOCAL}\\duo-probe-win\\run1\\home\\a`), died(100)], res);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /INCOMPLETO: lançamento sem PID.*#2 \(falhou\)/);
+});
+
+test("duo com shim por node.exe: o alvo gravado na captura identifica um agy extra; sem alvo, incompleto", () => {
+  const node = "C:\\Program Files\\nodejs\\node.exe";
+  const script = "%USERPROFILE%\\AppData\\Roaming\\npm\\node_modules\\agy\\cli.js";
+  const state = `${LOCAL}\\duo\\gemini-state`;
+  const launch = { launcher: { pid: 60, image: node }, pid: 100, image: node, target: script, label: "doctor", allowedRoots: ["%USERPROFILE%\\AppData\\Local\\duo\\gemini-state\\probe\\m1"] };
+  const res = { stateRoot: "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state", launches: [launch] };
+  const spawnNode = (parent, pid, cmd) => ["09:00:00", "node.exe", String(parent), "Process Create", node, "SUCCESS", `PID: ${pid}, Command line: ${cmd}`];
+  const real = script.replace("%USERPROFILE%", HOME);
+  const base = [spawnNode(60, 100, `"${node}" "${real}" models`), read(100, `${state}\\probe\\m1\\x`), died(100)];
+  assert.equal(analyze(base, res).status, 0);
+  // outro node.exe do mesmo lançador que não roda o agy (o hook, por exemplo) não conta
+  assert.equal(analyze([...base, spawnNode(60, 200, `"${node}" hook.js`), died(200)], res).status, 0);
+  const extra = analyze([...base, spawnNode(60, 201, `"${node}" "${real}" x`), died(201)], res);
+  assert.equal(extra.status, 2, extra.stdout + extra.stderr);
+  assert.match(extra.stdout, /sem registro no manifesto: PID 201/);
+  const { target, ...noTarget } = launch;
+  const old = analyze(base, { ...res, launches: [noTarget] });
+  assert.equal(old.status, 2, old.stdout + old.stderr);
+  assert.match(old.stdout, /sem o alvo do shim gravado/);
+});

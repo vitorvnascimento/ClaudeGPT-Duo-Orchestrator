@@ -188,7 +188,7 @@ export function msixPolicy(policy, env) {
   };
 }
 
-export function createTraceAnalyzer({ launchers, probePid, launches, policy, evidenceRoots = [] }) {
+export function createTraceAnalyzer({ launchers, probePid, launches, policy, evidenceRoots = [], agyTargets = [] }) {
   const imageOf = (p) => win32.basename(String(p)).toLowerCase();
   const roots = (launchers ?? (probePid === undefined ? [] : [{ pid: probePid, image: null }])).map((l) => ({ pid: String(l.pid), image: l.image ? imageOf(l.image) : null }));
   if (!roots.length) throw new Error("rastreio sem lançador (launchers ou probePid)");
@@ -220,7 +220,16 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
   const startRoot = (launcher, pid, image) => {
     const i = cover.findIndex((c) => c.launcher === launcher && c.pid === pid && c.image === imageOf(image) && !c.created);
     if (i >= 0) { cover[i].created = true; live.set(pid, i); }
+    return i >= 0;
   };
+  // agy criado por um lançador sem registro no manifesto (linha perdida): os eventos dele ficariam fora da análise
+  const agyImages = new Set(cover.map((c) => c.image));
+  // Interpretador do shim (cmd.exe, node.exe) só conta como agy quando a linha de comando aponta para o alvo do shim
+  // gravado na captura: a sonda também roda `cmd.exe /c where agy`. Sem alvo gravado, a identidade fica sem prova.
+  const targets = agyTargets.filter(Boolean).map((p) => win32.normalize(String(p)).toLowerCase());
+  const interpreterUnknown = cover.some((c) => !c.image.startsWith("agy")) && !targets.length;
+  const isAgy = (image, detail) => agyImages.has(image) && (image.startsWith("agy") || targets.some((t) => detail.toLowerCase().includes(t)));
+  const unlisted = new Map(); // pid do filho → registro (Process Create e Process Start do mesmo filho contam uma vez)
   return {
     line(text) {
       const raw = text.replace(/^\uFEFF/, "");
@@ -246,7 +255,12 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
       };
       if (op === "Process Create") {
         const child = /\bPID: (\d+)/.exec(detail)?.[1];
-        if (child && isLauncher(pid, cells[idx.process]) && !live.has(pid)) startRoot(pid, child, path);
+        if (child && isLauncher(pid, cells[idx.process]) && !live.has(pid)) {
+          // Process Start pode vir antes: o filho já ancorado não é "sem registro"; o que casa agora desfaz a marca.
+          if (live.has(child)) unlisted.delete(child);
+          else if (startRoot(pid, child, path)) unlisted.delete(child);
+          else if (isAgy(imageOf(path), detail)) unlisted.set(child, { launcher: pid, pid: child });
+        }
         else if (child && live.has(pid)) { forbiddenHit(live.get(pid)); live.set(child, live.get(pid)); }
         return;
       }
@@ -254,8 +268,9 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
         const parent = /Parent PID: (\d+)/.exec(detail)?.[1];
         // Process Start não traz o executável do pai: só o formato antigo (um lançador, a sonda) o aceita como âncora; com
         // vários lançadores, só o Process Create do lançador certo (PID e executável) ancora o lançamento.
-        if (!launchers && parent && isLauncher(parent, null) && !live.has(pid) && !live.has(parent)) startRoot(parent, pid, cells[idx.process]);
-        else if (parent && live.has(parent) && !live.has(pid)) live.set(pid, live.get(parent));
+        if (parent && isLauncher(parent, null) && !live.has(pid) && !live.has(parent)) {
+          if (!(!launchers && startRoot(parent, pid, cells[idx.process])) && isAgy(imageOf(cells[idx.process]), detail)) unlisted.set(pid, { launcher: parent, pid });
+        } else if (parent && live.has(parent) && !live.has(pid)) live.set(pid, live.get(parent));
         return;
       }
       if (!live.has(pid)) return;
@@ -283,17 +298,18 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
         .filter((m, i) => !(m.created && m.fs > 0 && m.exited && pendingCount(i) === 0));
       // Perfil da captura não confirmado: as pastas permitidas vêm do perfil de quem analisa, então nenhum acesso é prova.
       const provenHits = unseenRoots.size ? 0 : hits.length;
-      const verdict = provenHits ? "forbidden" : unseenRoots.size || !idx || resultCol < 0 || unknown.length || missing.length ? "incomplete" : "ok";
-      return { rows, hits, lookups, failed, unknown, missing, provenHits, unseenRoots: [...unseenRoots.keys()], missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
+      const verdict = provenHits ? "forbidden" : unseenRoots.size || !idx || resultCol < 0 || unknown.length || missing.length || unlisted.size || interpreterUnknown ? "incomplete" : "ok";
+      return { rows, hits, lookups, failed, unknown, missing, unlisted: [...unlisted.values()], interpreterUnknown, provenHits, unseenRoots: [...unseenRoots.keys()], missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
     },
   };
 }
 
 /** Política de cada lançamento da bateria do duo: as próprias pastas permitidas, as dos outros lançamentos proibidas
  * (menos as que também são próprias). base: as opções comuns de tracePolicy. */
-export function launchPolicies(base, launches) {
+export function launchPolicies(base, launches, extraForeign = []) {
   const own = launches.map((l) => l.allowedRoots ?? []);
-  const per = own.map((mine, i) => tracePolicy({ ...base, runRoots: mine, foreignRoots: own.flatMap((r, j) => (j === i ? [] : r)).filter((r) => !mine.some((m) => m.toLowerCase() === r.toLowerCase())) }));
+  // extraForeign: pastas de lançamentos declarados sem PID (sem atribuição de eventos, mas ainda alheias aos outros)
+  const per = own.map((mine, i) => tracePolicy({ ...base, runRoots: mine, foreignRoots: [...own.flatMap((r, j) => (j === i ? [] : r)), ...extraForeign].filter((r) => !mine.some((m) => m.toLowerCase() === r.toLowerCase())) }));
   return (path, i) => per[i](path);
 }
 

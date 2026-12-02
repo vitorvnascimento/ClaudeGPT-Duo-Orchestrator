@@ -852,6 +852,12 @@ it("F5: junção dentro de uma raiz de config não é seguida e deixa a conferê
   symlinkSync(target, join(root, "novo"), process.platform === "win32" ? "junction" : "dir");
   const created = compareDrift(before, snap([], [root]), []);
   assert.ok(created.changed.includes(join(root, "novo")) && created.unverified.includes(join(root, "novo")), JSON.stringify(created));
+  // raiz que surge durante a tentativa com uma junção dentro: o link também fica como não verificado
+  const late = join(tmp("duo-cfg-tarde-"), "Gemini"), none = snap([], [late]);
+  mkdirSync(late);
+  symlinkSync(target, join(late, "j"), process.platform === "win32" ? "junction" : "dir");
+  const appeared = compareDrift(none, snap([], [late]), []);
+  assert.ok(appeared.changed.includes(late) && appeared.unverified.includes(join(late, "j")), JSON.stringify(appeared));
 });
 
 it("F5: base de config trocada por junção não é percorrida e deixa a conferência incompleta", () => {

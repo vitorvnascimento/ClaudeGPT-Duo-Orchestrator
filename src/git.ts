@@ -343,14 +343,71 @@ function unsafeLink(root: string, rel: string, allowed: (rel: string) => boolean
   return inCopy.startsWith("..") || isAbsolute(inCopy);
 }
 
+/**
+ * Caminho com atributo `filter` (o git add sem filtros gravaria o conteúdo bruto, ex.: git-crypt em claro no banco de
+ * objetos). worktreeOnly: só os .gitattributes do disco (um índice vazio inexistente; nada é gravado).
+ */
+/** Nomes da saída `-z` do git em UTF-8 estrito: um byte inválido viraria U+FFFD e a conferência olharia outro nome. */
+function zNames(r: { stdoutBytes?: Buffer; stdout: string }): { names: string[] } | { bad: string } {
+  const bytes = r.stdoutBytes ?? Buffer.from(r.stdout, "utf8");
+  const strict = new TextDecoder("utf-8", { fatal: true });
+  const names: string[] = [];
+  let start = 0;
+  for (let i = 0; i <= bytes.length; i++) {
+    if (i < bytes.length && bytes[i] !== 0) continue;
+    const part = bytes.subarray(start, i);
+    start = i + 1;
+    if (!part.length) continue;
+    try { names.push(strict.decode(part)); } catch { return { bad: part.toString("utf8") }; }
+  }
+  return { names };
+}
+
+function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTree?: string): { path: string; filter: string } | { error: string } | null {
+  if (!list.length) return null;
+  const off = noHooks(cwd);
+  // Sem rastreio: ele vai para o stderr, que aqui só pode trazer aviso de atributo ilegível. O Trace2 também
+  // liga pela config global/de sistema (trace2.*Target); a variável de ambiente vence a config.
+  const base = { ...Object.fromEntries(Object.entries(gitEnv()).filter(([key]) => !/^GIT_TRACE/i.test(key))), GIT_TRACE2: "0", GIT_TRACE2_EVENT: "0", GIT_TRACE2_PERF: "0" };
+  const index = join(tmpdir(), `duo-sem-indice-${process.pid}-${randomUUID()}`);
+  const env = worktreeOnly || baseTree ? { ...base, GIT_INDEX_FILE: index } : base;
+  let attrs;
+  try {
+    // Regras da base (índice temporário com a árvore dela): o executor pode ter mudado o .gitattributes junto.
+    if (baseTree) {
+      const read = spawnSync(gitBin(), [...off, "read-tree", baseTree], { cwd, env, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      if (read.status !== 0 || read.error) return { error: `não foi possível conferir os atributos de filtro da base: ${read.error?.message ?? read.stderr.trim()}` };
+    }
+    // --all omite o atributo não especificado (um driver chamado "unspecified" não se confunde com ausência)
+    attrs = spawnSync(gitBin(), [...off, "check-attr", ...(baseTree ? ["--cached"] : []), "-z", "--stdin", "--all"], {
+      cwd, env, input: list.join("\0") + "\0", encoding: "utf8", timeout: 60_000, windowsHide: true,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  } finally {
+    rmSync(index, { force: true });
+  }
+  // Arquivo de atributos ilegível só gera aviso com saída 0: a regra de filtro dele pode estar faltando.
+  if (attrs.status !== 0 || attrs.error || attrs.stderr.trim()) return { error: `não foi possível conferir os atributos de filtro: ${attrs.error?.message ?? attrs.stderr.trim()}` };
+  const fields = attrs.stdout.split("\0");
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    if (fields[i + 1] !== "filter") continue;
+    const filter = fields[i + 2]!;
+    // -filter sai "unset", igual a filter=unset: com driver "unset" na config, recusa (o git não distingue)
+    if (filter !== "unset" || off.includes("filter.unset.clean=")) return { path: fields[i]!, filter };
+  }
+  return null;
+}
+
 export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[]; maxBytes: number; excludePaths?: readonly string[] }): { ok: true; snapshot: string | null; copiedBytes: number } | { ok: false; error: string } {
   const tracked = git(root, ["diff", "HEAD", "--name-only", "--no-renames", "-z"]);
   const untracked = git(root, ["ls-files", "--others", "--exclude-standard", "-z"]);
   if (!tracked.ok || !untracked.ok) return { ok: false, error: tracked.stderr || untracked.stderr };
   const excluded = new Set(opts.excludePaths ?? []);
   const allowed = (rel: string) => !excluded.has(rel) && rel !== ".duo" && !rel.startsWith(".duo/") && !isDenied(rel, opts.deny);
-  const trackedFiles = tracked.stdout.split("\0").filter(Boolean);
-  const newFiles = untracked.stdout.split("\0").filter((rel) => rel && allowed(rel));
+  const trackedNames = zNames(tracked), untrackedNames = zNames(untracked);
+  if ("bad" in trackedNames || "bad" in untrackedNames) return { ok: false, error: `nome de arquivo que não é UTF-8 válido: ${"bad" in trackedNames ? trackedNames.bad : (untrackedNames as { bad: string }).bad}` };
+  const trackedFiles = trackedNames.names;
+  const newFiles = untrackedNames.names.filter((rel) => allowed(rel));
   let copiedBytes = 0;
   try {
     // Conta tudo antes de aplicar até mesmo o diff rastreado: limite excedido nunca deixa cópia parcial executável.
@@ -359,29 +416,8 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     // Atributos efetivos dos dois lados: a origem decide o que mudou, a worktree (com os .gitattributes copiados)
     // decide o que o `git add` sem filtros gravaria; um .gitattributes ignorado só existe na origem.
     const filtered = (cwd: string, list: string[], worktreeOnly = false): { ok: false; error: string } | null => {
-      if (!list.length) return null;
-      const off = noHooks(cwd);
-      // Na worktree, só os .gitattributes do disco (estado depois do patch): um índice vazio inexistente impede o
-      // git de cair na entrada antiga de um .gitattributes que o patch apagou; nada é gravado.
-      // Sem rastreio: ele vai para o stderr, que aqui só pode trazer aviso de atributo ilegível. O Trace2 também
-      // liga pela config global/de sistema (trace2.*Target); a variável de ambiente vence a config.
-      const base = { ...Object.fromEntries(Object.entries(gitEnv()).filter(([key]) => !/^GIT_TRACE/i.test(key))), GIT_TRACE2: "0", GIT_TRACE2_EVENT: "0", GIT_TRACE2_PERF: "0" };
-      const env = worktreeOnly ? { ...base, GIT_INDEX_FILE: join(tmpdir(), `duo-sem-indice-${process.pid}-${randomUUID()}`) } : base;
-      // --all omite o atributo não especificado (um driver chamado "unspecified" não se confunde com ausência)
-      const attrs = spawnSync(gitBin(), [...off, "check-attr", "-z", "--stdin", "--all"], {
-        cwd, env, input: list.join("\0") + "\0", encoding: "utf8", timeout: 60_000, windowsHide: true,
-        maxBuffer: 64 * 1024 * 1024,
-      });
-      // Arquivo de atributos ilegível só gera aviso com saída 0: a regra de filtro dele pode estar faltando.
-      if (attrs.status !== 0 || attrs.error || attrs.stderr.trim()) return { ok: false, error: `não foi possível conferir os atributos de filtro: ${attrs.error?.message ?? attrs.stderr.trim()}` };
-      const fields = attrs.stdout.split("\0");
-      for (let i = 0; i + 2 < fields.length; i += 3) {
-        if (fields[i + 1] !== "filter") continue;
-        const filter = fields[i + 2];
-        // -filter sai "unset", igual a filter=unset: com driver "unset" na config, recusa (o git não distingue)
-        if (filter !== "unset" || off.includes("filter.unset.clean=")) return { ok: false, error: `arquivo com filtro do git (filter=${filter}) alterado no checkout: ${fields[i]}; commite ou descarte antes de delegar` };
-      }
-      return null;
+      const hit = gitFilterHit(cwd, list, worktreeOnly);
+      return !hit ? null : { ok: false, error: "error" in hit ? hit.error : `arquivo com filtro do git (filter=${hit.filter}) alterado no checkout: ${hit.path}; commite ou descarte antes de delegar` };
     };
     const sourceFiltered = filtered(root, paths);
     if (sourceFiltered) return sourceFiltered;
@@ -517,7 +553,22 @@ export function linkIntoWorktree(root: string, wt: string, rels: string[], exclu
 /** Patch das mudanças do worktree descartável (o índice alterado é o do worktree, não o do usuário). */
 export function worktreePatch(wt: string, base: string, exclude: string[] = []): { ok: boolean; patch: string; files: string[]; error?: string } {
   const paths = ["--", ".", ...exclude.map((rel) => `:(exclude,literal)${rel}`)];
-  const add = git(wt, ["add", "-A", ...paths]);
+  // Antes do primeiro `git add`: arquivo alterado ou novo com filtro do git nunca entra cru no banco de objetos.
+  const tracked = git(wt, ["diff", "--name-only", "--no-renames", "-z", base, ...paths]);
+  const untracked = git(wt, ["ls-files", "--others", "--exclude-standard", "-z", ...paths]);
+  if (!tracked.ok || !untracked.ok) return { ok: false, patch: "", files: [], error: tracked.stderr || untracked.stderr };
+  const listed = [zNames(tracked), zNames(untracked)];
+  for (const l of listed) if ("bad" in l) return { ok: false, patch: "", files: [], error: `nome de arquivo que não é UTF-8 válido: ${l.bad}; o patch não é gerado` };
+  const touched = [...new Set(listed.flatMap((l) => ("names" in l ? l.names : [])))];
+  // Na recusa, files ainda lista o que mudou: a retomada mostra ao executor as edições parciais.
+  for (const [worktreeOnly, baseTree] of [[false], [true], [false, base]] as [boolean, string?][]) {
+    const hit = gitFilterHit(wt, touched, worktreeOnly, baseTree);
+    if (hit) return { ok: false, patch: "", files: touched, error: "error" in hit ? hit.error : `arquivo com filtro do git (filter=${hit.filter}) alterado pelo executor: ${hit.path}; o patch não é gerado` };
+  }
+  // Só os caminhos conferidos entram no índice: arquivo que aparecer depois da conferência fica de fora.
+  const add = touched.length
+    ? git(wt, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], 60_000, Buffer.from(touched.map((rel) => `:(literal)${rel}`).join("\0") + "\0", "utf8"))
+    : { ok: true, stderr: "" };
   if (!add.ok) return { ok: false, patch: "", files: [], error: add.stderr };
   const names = git(wt, ["diff", "--cached", "--name-only", "--no-renames", "-z", base, ...paths]);
   const patch = git(wt, ["diff", "--cached", "--binary", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base, ...paths]);

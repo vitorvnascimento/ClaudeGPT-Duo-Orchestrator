@@ -1,12 +1,13 @@
 // Integração offline: a ponte real contra CLIs simuladas (nenhum modelo é invocado).
 import { tierRank } from "../src/orchestration/complexity.js";
 import { strict as assert } from "node:assert";
-import { generateKeyPairSync } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { isPidAlive } from "../src/adapters/process.js";
-import { applyTask, refreshInterrupted } from "../src/orchestration/control.js";
+import { applyTask, patchChangesGitlink, refreshInterrupted } from "../src/orchestration/control.js";
 import { ADAPTERS, delegate } from "../src/orchestration/delegate.js";
 import { activeSlots, ExecutorSlots } from "../src/state/slots.js";
 import { Store } from "../src/state/store.js";
@@ -921,12 +922,56 @@ describe("worktree e base desatualizada", () => {
     assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
     const id = String(out.summary.taskId);
     const patch = new Store(s.root).findTask(id)!.verification!.patchPath!;
-    writeFileSync(patch, readFileSync(patch, "utf8") + `diff --git a/sub b/sub\nindex ${a}..${b} 160000\n--- a/sub\n+++ b/sub\n@@ -1 +1 @@\n-Subproject commit ${a}\n+Subproject commit ${b}\n`);
+    const mixed = readFileSync(patch, "utf8") + `diff --git a/sub b/sub\nindex ${a}..${b} 160000\n--- a/sub\n+++ b/sub\n@@ -1 +1 @@\n-Subproject commit ${a}\n+Subproject commit ${b}\n`;
+    writeFileSync(patch, mixed);
+    // como se o executor tivesse trocado o commit do submódulo: a verificação conferiu esses bytes
+    const store = new Store(s.root), saved = store.findTask(id)!;
+    saved.verification!.patchSha256 = createHash("sha256").update(mixed).digest("hex");
+    store.saveTask(saved);
     const applied = applyTask(s.root, id);
     assert.equal(applied.ok, false, applied.message);
     assert.match(applied.message, /submódulo/);
     assert.equal(s.read("src/app.ts"), "export const app = 1;\n");
     assert.notEqual(new Store(s.root).findTask(id)!.applied, true);
+  });
+
+  it("patch trocado depois da verificação (digest diferente) ou por link é recusado sem aplicar", async () => {
+    const s = setup();
+    const out = await run(s, baseRequest("claude", { isolation: "worktree" }), { FAKE_WRITE: APP_EDIT });
+    const id = String(out.summary.taskId);
+    const patch = new Store(s.root).findTask(id)!.verification!.patchPath!;
+    const original = readFileSync(patch, "utf8");
+    writeFileSync(patch, original.replace("nova = 2", "nova = 3"));
+    const swapped = applyTask(s.root, id);
+    assert.equal(swapped.ok, false);
+    assert.match(swapped.message, /digest/);
+    if (process.platform !== "win32" || CAN_SYMLINK) {
+      const copy = `${patch}.copia`;
+      writeFileSync(copy, original); rmSync(patch); symlinkSync(copy, patch);
+      const linked = applyTask(s.root, id);
+      assert.equal(linked.ok, false);
+      assert.match(linked.message, /arquivo comum/);
+    }
+    assert.equal(s.read("src/app.ts"), "export const app = 1;\n");
+  });
+
+  it("gitlink só no cabeçalho do patch: CR dentro do conteúdo não conta", () => {
+    const text = (body: string) => Buffer.from(`diff --git a/x b/x\nindex 1111111..2222222 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n${body}\n`, "latin1");
+    assert.equal(patchChangesGitlink(text("+titulo\rnew file mode 160000\rrodape")), false);
+    assert.equal(patchChangesGitlink(Buffer.from(`diff --git a/s b/s\r\nindex ${"a".repeat(40)}..${"b".repeat(40)} 160000\r\n`, "latin1")), true);
+  });
+
+  it("patch que não é arquivo comum é recusado sem travar o apply", { skip: process.platform === "win32" }, async () => {
+    const s = setup();
+    const out = await run(s, baseRequest("claude", { isolation: "worktree" }), { FAKE_WRITE: APP_EDIT });
+    const id = String(out.summary.taskId);
+    const patch = new Store(s.root).findTask(id)!.verification!.patchPath!;
+    rmSync(patch);
+    assert.equal(spawnSync("mkfifo", [patch]).status, 0);
+    const applied = applyTask(s.root, id);
+    assert.equal(applied.ok, false);
+    assert.match(applied.message, /arquivo comum/);
+    assert.equal(s.read("src/app.ts"), "export const app = 1;\n");
   });
 
   it("arquivo do escopo alterado pelo usuário após a base impede a integração", async () => {

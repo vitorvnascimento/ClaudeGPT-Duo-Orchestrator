@@ -254,6 +254,22 @@ describe("delegação ao gemini", () => {
     rmSync(wt);
   });
 
+  it("a resume whose saved worktree was moved away blocks without recreating it", async () => {
+    const s = setup();
+    const first = await run(s, req(), { FAKE_AGY_AUTH: "apikey" }); // bloqueada no login: worktree criada, retomável
+    assert.equal(first.summary.state, "blocked", JSON.stringify(first.summary));
+    const t = task(s, first.summary.taskId);
+    const wt = String(t.worktree), moved = `${wt}-movida`;
+    s.git("worktree", "move", wt, moved);
+    const snapshot = t.base?.snapshot;
+    const out = await resume(s, String(t.taskId), {});
+    assert.equal(out.summary.state, "blocked", JSON.stringify(out.summary));
+    assert.match(String(out.summary.outcome), /movida ou apagada/);
+    assert.equal(existsSync(wt), false);
+    assert.equal(task(s, t.taskId).base?.snapshot, snapshot);
+    assert.equal(agyRuns(s).length, 0);
+  });
+
   it("a worktree id saved in the old dev:ino format still resumes the same worktree", async () => {
     const WIN = { verified: [{ version: "1.5.3", platform: "win32" as const }], platform: "win32" as const, gate: WIN_GATE };
     const s = setup();
@@ -1252,6 +1268,8 @@ describe("rastreio de lançamentos (DUO_TRACE_LOG, só testes)", () => {
     for (const l of lines) {
       assert.deepEqual(l.launcher, { pid: process.pid, image: process.execPath });
       assert.ok(Number.isInteger(l.pid) && l.pid > 0 && typeof l.image === "string" && l.image.length > 0, JSON.stringify(l));
+      // lançado por um interpretador (node + script): o alvo do shim fica gravado para o analisador do F5
+      if (!/^agy/i.test(basename(l.image))) assert.equal(typeof (l as { target?: unknown }).target, "string", JSON.stringify(l));
     }
     const run1 = lines.find((l) => l.label === "delegate agy")!;
     assert.ok(run1.allowedRoots.includes(t.worktree!), JSON.stringify(run1.allowedRoots));

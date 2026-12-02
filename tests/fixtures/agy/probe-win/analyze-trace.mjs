@@ -20,7 +20,7 @@ try { args = parseArgs({ allowPositionals: true, options: { msix: { type: "strin
 const [csvPath, resultsPath] = args.positionals;
 if (!csvPath || !resultsPath) { console.error("uso: node analyze-trace.mjs <procmon.csv> <results.json> [--msix <pacote>] [--package-root <pasta>]"); process.exit(2); }
 const res = JSON.parse(readFileSync(resultsPath, "utf8"));
-const valid = (l) => Number.isInteger(l?.pid) && typeof l?.image === "string";
+const valid = (l) => Number.isInteger(l?.pid) && l.pid > 0 && typeof l?.image === "string";
 const launches = (res.launches ?? []).filter(valid);
 // Lançamento declarado sem PID ou executável (spawn que falhou) não tem cobertura: rebaixa um resultado limpo para
 // incompleto, mas nunca esconde um acesso proibido comprovado nos outros lançamentos.
@@ -67,14 +67,20 @@ if (duo) {
   const pkgRoot = readable(res.packageRoot) ? res.packageRoot : args.values["package-root"];
   if (pkgRoot) base.duoRoot = toLogical(unredact(pkgRoot));
   for (const l of launches) l.allowedRoots = l.allowedRoots.map((p) => toLogical(unredact(p)));
-  const launchers = [...new Map(launches.map((l) => [l.launcher.pid, l.launcher])).values()];
-  analyzer = createTraceAnalyzer({ evidenceRoots, launchers, launches: launches.map((l) => ({ ...l, launcher: l.launcher.pid })), policy: logical(launchPolicies({ ...base, probeBase: toLogical(unredact(res.stateRoot)) }, launches)) });
+  // Pasta de lançamento falho no cache físico de outro pacote: não vira lógica, mas o caminho físico ainda casa com o
+  // evento do Procmon; fica como está, em vez de encerrar a análise antes de ver um acesso proibido comprovado.
+  const foreign = (res.launches ?? []).filter((l) => !valid(l) && Array.isArray(l?.allowedRoots)).flatMap((l) => l.allowedRoots.filter(readable))
+    .map(unredact).map((p) => { const pkg = msixPackage(p, localAppData); return pkg && pkg.toLowerCase() !== String(args.values.msix ?? "").toLowerCase() ? p : msixLogical(p, { localAppData, appData, pkg: args.values.msix }); });
+  // Os comandos da bateria também são lançadores: um agy criado por um deles sem linha no manifesto deixa incompleto.
+  const commands = (res.commands ?? []).filter((c) => Number.isInteger(c?.pid) && c.pid > 0).map((c) => [c.pid, { pid: c.pid, image: null }]);
+  const launchers = [...new Map([...commands, ...launches.map((l) => [l.launcher.pid, l.launcher])]).values()];
+  analyzer = createTraceAnalyzer({ evidenceRoots, agyTargets: launches.map((l) => (readable(l.target) ? unredact(l.target) : null)), launchers, launches: launches.map((l) => ({ ...l, launcher: l.launcher.pid })), policy: logical(launchPolicies({ ...base, probeBase: toLogical(unredact(res.stateRoot)) }, launches, foreign)) });
 } else {
   const runRoot = typeof res.root === "string" ? unredact(res.root) : null;
   if (!runRoot || !readable(runRoot)) { console.error("results.json sem a raiz privada da execução legível"); process.exit(2); }
   const probeBase = typeof res.rootBase === "string" ? unredact(res.rootBase) : win32.join(localAppData, "duo-probe-win");
   if (!Number.isInteger(res.probePid)) { console.error("results.json sem o PID da sonda"); process.exit(2); }
-  analyzer = createTraceAnalyzer({ evidenceRoots, probePid: res.probePid, launches, policy: logical(tracePolicy({ ...base, runRoot: toLogical(runRoot), probeBase: toLogical(probeBase) })) });
+  analyzer = createTraceAnalyzer({ evidenceRoots, agyTargets: [res.f1?.script, res.f1?.path].map((p) => (readable(p) ? unredact(p) : null)), probePid: res.probePid, launches, policy: logical(tracePolicy({ ...base, runRoot: toLogical(runRoot), probeBase: toLogical(probeBase) })) });
 }
 const rl = createInterface({ input: createReadStream(csvPath, { encoding: "utf8" }), crlfDelay: Infinity });
 for await (const line of rl) analyzer.line(line);
@@ -100,9 +106,11 @@ if (lookupNames.size) {
   for (const [k, n] of [...lookupNames].sort((a, b) => b[1] - a[1]).slice(0, 20)) console.log(`  ${n}x ${k}`);
 }
 const labelOf = (pid) => (res.launches ?? []).filter((l) => String(l.pid) === pid).map((l) => l.label).join(" / ");
+for (const u of r.unlisted) console.log(`agy criado pelo lançador ${u.launcher} sem registro no manifesto: PID ${u.pid}`);
 for (const m of r.missing) console.log(`sem cobertura completa: PID ${m.pid} (${labelOf(m.pid)}) criado=${m.created} eventosDeArquivo=${m.fs} saiu=${m.exited} filhosVivos=${m.liveDescendants}`);
 if (r.verdict === "incomplete") {
-  console.log(`INCOMPLETO: ${r.missing.length} lançamento(s) do agy sem criação, eventos de arquivo ou saída no rastreio; capture de novo do início ao fim`);
+  if (r.interpreterUnknown && !r.unlisted.length && !r.missing.length) console.log("INCOMPLETO: o agy foi lançado por um interpretador (cmd.exe, node.exe) sem o alvo do shim gravado na captura; rode a bateria de novo com esta versão");
+  else console.log(r.unlisted.length && !r.missing.length ? `INCOMPLETO: ${r.unlisted.length} agy criado(s) por um lançador sem registro no manifesto; rode a bateria de novo` : `INCOMPLETO: ${r.missing.length} lançamento(s) do agy sem criação, eventos de arquivo ou saída no rastreio; capture de novo do início ao fim`);
   process.exit(2);
 }
 if (r.verdict !== "forbidden" && invalid.length) {

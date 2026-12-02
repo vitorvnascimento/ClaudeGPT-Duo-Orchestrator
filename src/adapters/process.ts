@@ -2,6 +2,7 @@
 // limites de saída, timeout e encerramento da árvore de processos.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 const IS_WINDOWS = process.platform === "win32";
@@ -15,11 +16,12 @@ const KILL_SETTLE_MS = 2000;
 export type LaunchTrace = { label: string; allowedRoots: string[] };
 
 /** Só testes: com DUO_TRACE_LOG, anota este processo (o lançador), o PID e o executável de cada lançamento rastreado. */
-function traceLaunch(trace: LaunchTrace | undefined, pid: number | undefined, image: string): void {
+function traceLaunch(trace: LaunchTrace | undefined, pid: number | undefined, image: string, args: readonly string[] = []): void {
   const log = process.env.DUO_TRACE_LOG;
-  if (!trace || !log || !pid) return;
+  if (!trace || !log) return;
   try {
-    appendFileSync(log, `${JSON.stringify({ launcher: { pid: process.pid, image: process.execPath }, pid, image, label: trace.label, allowedRoots: trace.allowedRoots })}\n`);
+    // spawn que falhou (sem PID; o spawnSync devolve 0 no ENOENT) também fica registrado: o analisador do F5 trata o lançamento como sem cobertura
+    appendFileSync(log, `${JSON.stringify({ launcher: { pid: process.pid, image: process.execPath }, pid: pid && pid > 0 ? pid : null, image, ...(/^agy/i.test(basename(image)) ? {} : { target: args[0] ?? null }), label: trace.label, allowedRoots: trace.allowedRoots })}\n`);
   } catch { /* evidência auxiliar de teste: nunca muda a execução */ }
 }
 
@@ -235,7 +237,7 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
       resolve(emptyResult(started, { spawnError: (e as Error).message }));
       return;
     }
-    traceLaunch(opts.trace, child.pid, opts.command);
+    traceLaunch(opts.trace, child.pid, opts.command, opts.args);
     // Grupo visto vazio: com o "close" já recebido, devolve; sem ele, o trabalho acabou (o timeout não vale mais),
     // mas os pipes podem estar herdados: dá um tempo para drenarem e os solta.
     live.set(child, {
@@ -464,7 +466,7 @@ export function runQuick(
   command: string,
   args: string[],
   opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; trace?: LaunchTrace; input?: Buffer } = {},
-): { ok: boolean; code: number | null; stdout: string; stderr: string; error?: string } {
+): { ok: boolean; code: number | null; stdout: string; stderr: string; error?: string; stdoutBytes?: Buffer } {
   const r = spawnSync(command, args, {
     ...(opts.input ? { input: opts.input } : {}),
     cwd: opts.cwd,
@@ -474,11 +476,11 @@ export function runQuick(
     ...(IS_WINDOWS ? {} : { detached: true }),
     timeout: opts.timeoutMs ?? 15000,
     killSignal: "SIGKILL",
-    encoding: "utf8",
+    encoding: "buffer",
     maxBuffer: 4 * 1024 * 1024,
     stdio: [opts.input ? "pipe" : "ignore", "pipe", "pipe"],
   });
-  traceLaunch(opts.trace, r.pid, command);
+  traceLaunch(opts.trace, r.pid, command, args);
   if (!IS_WINDOWS && r.error && r.pid > 0) {
     try {
       process.kill(-r.pid, "SIGKILL");
@@ -487,8 +489,9 @@ export function runQuick(
   return {
     ok: r.status === 0 && !r.error,
     code: r.status,
-    stdout: r.stdout ?? "",
-    stderr: r.stderr ?? "",
+    stdout: r.stdout?.toString("utf8") ?? "",
+    stderr: r.stderr?.toString("utf8") ?? "",
+    stdoutBytes: r.stdout ?? Buffer.alloc(0),
     ...(r.error ? { error: r.error.message } : {}),
   };
 }

@@ -962,7 +962,11 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   let execCwd = projectRoot;
   if (worktreeMode) {
     const wt = task.worktree ?? join(store.base, "worktrees", task.taskId);
-    if (!existsSync(wt)) {
+    // Worktree já registrada que sumiu (movida ou apagada): recriar trocaria a base da conversa e deixaria as edições
+    // parciais de fora do patch. Bloqueia antes de mexer no snapshot ou iniciar o executor.
+    if (task.worktree && !existsSync(wt)) return block(`a worktree da tarefa não está mais em ${wt} (movida ou apagada); devolva-a ao lugar ou comece uma tarefa nova`);
+    // Só uma worktree ainda não registrada é criada: a registrada só é conferida ou recusada (corrida com uma mudança).
+    if (!task.worktree && !existsSync(wt)) {
       const r = worktreeAdd(projectRoot, wt, task.base.head as string);
       if (!r.ok) return block(`falha ao criar worktree: ${redact(r.stderr.slice(0, 300))}`);
       const snapshot = worktreeSnapshot(projectRoot, wt, { excludePaths: ctx.excludePaths, deny: cfg.scope.deny, maxBytes: cfg.limits.maxSnapshotBytes });
@@ -1590,6 +1594,7 @@ function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntac
   let changed: string[];
   let diffPath: string | null = null;
   let patchPath: string | null = null;
+  let patchSha256: string | undefined;
   let staleBase = false;
 
   if (task.needs.includes("computer_use")) {
@@ -1610,6 +1615,7 @@ function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntac
     if (p.patch) {
       patchPath = join(task.artifactsDir, "changes.patch");
       writeFileSync(patchPath, p.patch);
+      patchSha256 = createHash("sha256").update(p.patch).digest("hex");
       diffPath = patchPath;
     }
     const mainChanged = diffStates(projectRoot, baseState(task), scopeRels).changed.filter((x) => !x.startsWith(".duo/") && inScope(x, entries));
@@ -1653,6 +1659,7 @@ function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntac
     partialWork: changed.length > 0,
     diffPath,
     patchPath,
+    ...(patchSha256 ? { patchSha256 } : {}),
     ...(images ? { images } : {}),
   };
 }

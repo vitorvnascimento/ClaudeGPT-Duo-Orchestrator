@@ -348,8 +348,11 @@ export function compareDrift(before: DriftSnapshot, after: DriftSnapshot, applie
     // raiz que falta num retrato: ausente, a menos que esse retrato não tenha conseguido descobrir todas
     if ((!(root in before.roots) && before.blind) || (!(root in after.roots) && after.blind)) continue;
     const a = before.roots[root] ?? "absent", b = after.roots[root] ?? "absent";
-    if (a === "absent" || b === "absent") { if (a !== b) changed.add(root); continue; }
     const abs = (rel: string) => (rel === "." ? root : join(root, rel));
+    // link de config não seguido: o destino nunca foi conferido, mude ou não o próprio link (criado, trocado, apagado),
+    // inclusive com a raiz inteira surgindo ou sumindo durante a tentativa
+    for (const m of [a, b]) if (m !== "absent") for (const [rel, sig] of Object.entries(m)) if (sig.startsWith("l:") && sig.endsWith(":?")) unverified.add(abs(rel));
+    if (a === "absent" || b === "absent") { if (a !== b) changed.add(root); continue; }
     // Decide o ancestral presente mais próximo: pasta listada por inteiro ("d") prova adição e remoção embaixo dela,
     // mesmo com outra parte da raiz não listada ("d?" acima). Só os ancestrais: linear mesmo com milhares de adições.
     const unlisted = (m: Dict, rel: string) => {
@@ -367,8 +370,6 @@ export function compareDrift(before: DriftSnapshot, after: DriftSnapshot, applie
       changed.add(abs(rel));
     }
     for (const rel of Object.keys(a)) if (b[rel] !== undefined && (a[rel]!.endsWith("?") || b[rel]!.endsWith("?")) && sameSig(a[rel], b[rel])) unverified.add(abs(rel));
-    // link de config não seguido: o destino nunca foi conferido, mude ou não o próprio link (criado, trocado, apagado)
-    for (const m of [a, b]) for (const [rel, sig] of Object.entries(m)) if (sig.startsWith("l:") && sig.endsWith(":?")) unverified.add(abs(rel));
   }
   const list = [...changed].sort();
   // o apply registra caminhos relativos ao checkout principal; ele não absolve o caminho (outro escritor pode ter mexido depois)

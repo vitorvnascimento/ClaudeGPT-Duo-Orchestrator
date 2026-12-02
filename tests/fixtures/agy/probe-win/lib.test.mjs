@@ -489,3 +489,40 @@ test("F5: acesso redirecionado pelo MSIX à pasta permitida passa; ao perfil rea
   assert.equal(policy(msixLogical(`${pkg}\\Roaming\\Antigravity\\User\\settings.json`, env)), "forbidden");
   assert.equal(policy(msixLogical(`${pkg}\\Local\\duo\\gemini-state\\outra-execucao\\x`, env)), "forbidden");
 });
+
+test("trace: shim por interpretador só conta como agy quando a linha de comando aponta para o alvo; Process Start sozinho também", () => {
+  const AGY = "C:\\npm\\agy.cmd";
+  const make = () => createTraceAnalyzer({ probePid: PROBE, agyTargets: [AGY], launches: [{ pid: 100, image: "cmd.exe" }], policy: POLICY });
+  const create = (pid, cmd) => rowR("10:00:00", "node.exe", String(PROBE), "Process Create", "C:\\Windows\\System32\\cmd.exe", "SUCCESS", `PID: ${pid}, Command line: ${cmd}`);
+  const start = (pid, cmd) => rowR("10:00:00", "cmd.exe", String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${PROBE}, Command line: ${cmd}`);
+  const run = (lines) => { const a = make(); for (const l of [HEADER_R, create(100, `cmd.exe /d /c "${AGY}" models`), rowR("10:00:01", "cmd.exe", "100", "ReadFile", "C:\\Windows\\a", "SUCCESS"), ...lines, died(100)]) a.line(l); return a.result(); };
+  // `cmd.exe /c where agy` da própria sonda não é agy
+  assert.equal(run([create(200, "cmd.exe /d /c where agy"), start(200, "cmd.exe /d /c where agy")]).verdict, "ok");
+  // cmd.exe apontando para o shim, sem registro: incompleto, contado uma vez (Create + Start)
+  const both = run([create(201, `cmd.exe /d /c "${AGY}" x`), start(201, `cmd.exe /d /c "${AGY}" x`)]);
+  assert.equal(both.verdict, "incomplete");
+  assert.deepEqual(both.unlisted.map((u) => u.pid), ["201"]);
+  // só o Process Start do filho, com a sonda como pai
+  const onlyStart = run([start(202, `cmd.exe /d /c "${AGY}" x`)]);
+  assert.equal(onlyStart.verdict, "incomplete");
+  assert.deepEqual(onlyStart.unlisted.map((u) => u.pid), ["202"]);
+});
+
+test("trace: Process Start antes do Process Create do mesmo lançamento não vira 'sem registro' (nos dois formatos)", () => {
+  const startOf = (parent, pid) => rowR("09:59:58", "agy.exe", String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${parent}, Command line: agy`);
+  const legacy = createTraceAnalyzer({ probePid: PROBE, launches: [{ pid: 100, image: "agy.exe" }], policy: POLICY });
+  for (const l of [HEADER_R, startOf(PROBE, 100), born(100), read(100, "C:\\Windows\\a"), died(100)]) legacy.line(l);
+  assert.deepEqual([legacy.result().verdict, legacy.result().unlisted], ["ok", []]);
+  const duo = createTraceAnalyzer({ launchers: DUO_LAUNCHERS, launches: [DUO_LAUNCHES[0]], policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [DUO_LAUNCHES[0]]) });
+  for (const l of [HEADER_R, startOf(60, 100), bornBy(60, 100), read(100, `${L}\\probe\\duo-agy-meta-a\\x`), died(100)]) duo.line(l);
+  assert.deepEqual([duo.result().verdict, duo.result().unlisted], ["ok", []]);
+});
+
+test("trace: lançamento por interpretador sem o alvo do shim gravado fica incompleto", () => {
+  const a = createTraceAnalyzer({ probePid: PROBE, launches: [{ pid: 100, image: "node.exe" }], policy: POLICY });
+  const create = rowR("09:59:59", "node.exe", String(PROBE), "Process Create", "C:\\nodejs\\node.exe", "SUCCESS", "PID: 100, Command line: node agy.js");
+  for (const l of [HEADER_R, create, read(100, "C:\\Windows\\a", "10:00:00", "node.exe"), died(100)]) a.line(l);
+  const r = a.result();
+  assert.equal(r.verdict, "incomplete");
+  assert.equal(r.interpreterUnknown, true);
+});

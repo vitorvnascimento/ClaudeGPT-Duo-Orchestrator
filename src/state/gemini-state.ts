@@ -111,19 +111,21 @@ export function assertNoPrivateMcp(home: string): void {
   let fd: number | null = null;
   try {
     // A entrada primeiro, sem seguir link (no Windows O_NOFOLLOW é 0): link, até pendente, é recusado.
-    const entry = lstatSync(file, { bigint: true });
+    let entry;
+    try { entry = lstatSync(file, { bigint: true }); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return; throw e; } // só aqui a ausência vale
     if (!entry.isFile() || entry.nlink > 1n || entry.size > BigInt(LIMIT)) throw new Error("mcp_config.json do perfil privado não é arquivo comum pequeno");
     fd = openSync(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
     const st = fstatSync(fd, { bigint: true });
     // O arquivo aberto tem de ser a entrada conferida (troca entre o lstat e o open = outro arquivo).
-    if (!st.isFile() || st.dev !== entry.dev || st.ino !== entry.ino) throw new Error("mcp_config.json do perfil privado trocado durante a leitura");
+    if (!st.isFile() || st.nlink > 1n || st.dev !== entry.dev || st.ino !== entry.ino) throw new Error("mcp_config.json do perfil privado trocado durante a leitura");
     const buf = Buffer.alloc(LIMIT + 1);
     let n = 0;
     for (let r = -1; r !== 0 && n <= LIMIT;) { r = readSync(fd, buf, n, LIMIT + 1 - n, n); n += r; } // leitura curta: lê até o fim
     if (n > LIMIT) throw new Error("mcp_config.json do perfil privado não é arquivo comum pequeno");
     raw = buf.subarray(0, n).toString("utf8").trim();
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    // Depois de a entrada ter sido vista, sumir ou falhar ao abrir bloqueia (não é "sem MCP").
     throw new Error((e as Error).message.startsWith("mcp_config.json") ? (e as Error).message : "mcp_config.json do perfil privado ilegível");
   } finally { if (fd !== null) closeSync(fd); }
   let servers: unknown;

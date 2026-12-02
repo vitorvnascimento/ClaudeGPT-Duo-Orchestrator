@@ -34,12 +34,16 @@ const HOOK_NAMES = ["applypatch-msg", "pre-applypatch", "post-applypatch", "pre-
 // Hooks de config (hook.<nome>.*) desligados como em toda chamada interna; sem conseguir listá-los, a observação falha
 // (retrato incompleto). keepHooksPath: só a descoberta das pastas do .git, que precisa do core.hooksPath real e não
 // roda hook.
-function observe(cwd: string, args: string[], keepHooksPath = false) {
-  let off: string[];
-  try { off = noHooks(cwd); } catch (error) {
+function hookArgs(cwd: string): string[] | { error: string } {
+  try { return noHooks(cwd); } catch (error) {
     if (!(error instanceof HookPreflightError)) throw error;
-    return { ok: false, code: null, stdout: "", stderr: error.message, error: error.message };
+    return { error: error.message };
   }
+}
+function observe(cwd: string, args: string[], keepHooksPath = false, given?: string[]) {
+  const got = given ?? hookArgs(cwd);
+  if (!Array.isArray(got)) return { ok: false, code: null, stdout: "", stderr: got.error, error: got.error };
+  let off = got;
   if (keepHooksPath) off = off.filter((a, i) => !a.startsWith("core.hooksPath=") && !off[i + 1]?.startsWith("core.hooksPath="));
   const r = spawnSync(gitBin(), ["--no-optional-locks", "-c", "core.untrackedCache=false", ...off, ...args], {
     cwd, env: gitEnv(), encoding: "utf8", shell: false, windowsHide: true, timeout: 120_000, maxBuffer: 512 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
@@ -106,11 +110,18 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
   }
   const index = dict();
   const indexGaps: string[] = [];
-  // o orçamento desconta os desligamentos de hook que vão na mesma linha de comando (um por hook configurado)
-  let prefix = 0;
-  try { prefix = noHooks(co).reduce((n, a) => n + a.length + 3, 0); } catch { /* o observe falha e registra o lote */ }
-  for (const batch of batchByLength(Object.keys(files).map((rel) => `:(literal)${rel}`), 24_000 - prefix)) {
-    const r = observe(co, ["ls-files", "-s", "-z", "--", ...batch]);
+  // Os desligamentos de hook são lidos uma vez e vão iguais em todo lote; o orçamento os desconta com folga para o
+  // escape do Windows (cada caractere pode virar dois). Sem espaço útil, uma falha só, sem um git por caminho.
+  const specs = Object.keys(files).map((rel) => `:(literal)${rel}`);
+  const off = specs.length ? hookArgs(co) : [];
+  const budget = Array.isArray(off) ? 24_000 - off.reduce((n, a) => n + 2 * a.length + 3, 0) : 24_000;
+  const batches = !Array.isArray(off) ? [specs] : budget < 1_000 ? [] : batchByLength(specs, budget);
+  if (specs.length && Array.isArray(off) && budget < 1_000) {
+    out.errors.push(`${co}: git ls-files -s: os desligamentos de hook não deixam espaço para caminhos na linha de comando`);
+    indexGaps.push(...Object.keys(files));
+  }
+  for (const batch of batches) {
+    const r = observe(co, ["ls-files", "-s", "-z", "--", ...batch], false, Array.isArray(off) ? off : undefined);
     if (!r.ok) { err("ls-files -s", r); indexGaps.push(...batch.map((p) => p.slice(":(literal)".length))); continue; }
     for (const line of r.stdout.split("\0").filter(Boolean)) {
       const tab = line.indexOf("\t");

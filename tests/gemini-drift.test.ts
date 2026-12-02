@@ -298,6 +298,17 @@ describe("drift snapshot", () => {
     assert.equal(existsSync(sentinel), false);
   });
 
+  it("hook overrides that leave no room for paths fail the index once, without one git per path", () => {
+    const r = repo();
+    const cfg = Array.from({ length: 30 }, (_, i) => `[hook "${"h".repeat(400)}${i}"]\n\tevent = post-index-change\n\tcommand = true\n`).join("");
+    writeFileSync(join(r, ".git", "config"), readFileSync(join(r, ".git", "config"), "utf8") + cfg);
+    for (const f of ["a.txt", "b.txt", "c.txt"]) writeFileSync(join(r, f), "x\n");
+    const s = snap([r]);
+    assert.equal(s.errors.filter((e) => /não deixam espaço/.test(e)).length, 1, JSON.stringify(s.errors));
+    assert.equal(s.errors.filter((e) => /ls-files -s/.test(e)).length, 1);
+    assert.deepEqual([...s.checkouts[r]!.indexGaps].sort(), ["a.txt", "b.txt", "c.txt"]);
+  });
+
   it("the hook directory set by core.hooksPath is observed", () => {
     const r = repo();
     mkdirSync(join(r, ".git", "custom-hooks"));

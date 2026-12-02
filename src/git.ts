@@ -295,7 +295,7 @@ export function worktreeAdd(root: string, path: string, commit: string) {
   if (!isLinkedWorktree(root, path)) return { ...added, ok: false, stderr: `a worktree nova não confere com o registro; remova à mão se for do duo: ${path}` };
   // índice vazio = a worktree que este add acabou de criar sem checkout; outro checkout no lugar nunca é preenchido
   const index = git(path, ["ls-files", "-z"]);
-  const filled = !index.ok ? index : index.stdout ? { ...index, ok: false, stderr: `a worktree nova já tem índice: ${path}` } : git(path, ["read-tree", "-m", "-u", commit], 120_000);
+  const filled = !index.ok ? index : index.stdout ? { ...index, ok: false, stderr: `a worktree nova já tem índice: ${path}` } : git(path, ["read-tree", "-m", "-u", "HEAD"], 120_000); // o HEAD destacado que o add fixou (HEAD~1 resolveria de novo no destino)
   // Falhou: nunca remove (o conteúdo pode não ser do duo, e o remove roda status no destino): fica para inspeção.
   return filled.ok ? filled : { ...filled, stderr: `${filled.stderr}\nworktree incompleta mantida para inspeção: ${path}` };
 }

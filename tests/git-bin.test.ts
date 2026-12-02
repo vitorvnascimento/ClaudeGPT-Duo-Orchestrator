@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { findGit, git, isLinkedWorktree, noHooks, repoRoot, worktreeAdd } from "../src/git.js";
 import { childEnv } from "../src/permissions/auth.js";
 
@@ -176,6 +176,20 @@ describe("resolução do git", () => {
       assert.equal(realpathSync(repoRoot(wt)!), wt);
       rmSync(join(root, ".git", "worktrees"), { recursive: true, force: true });
       assert.throws(() => repoRoot(wt), /rev-parse falhou/);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it("worktreeAdd com revisão relativa preenche exatamente o commit registrado", () => {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-wtrel-")));
+    try {
+      const root = join(d, "repo"); mkdirSync(root);
+      const g = (...args: string[]) => assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: root }).status, 0);
+      g("init", "-q");
+      for (const v of ["1", "2", "3"]) { writeFileSync(join(root, "f"), v); g("add", "f"); g("commit", "-qm", v); }
+      const wt = join(d, "wt");
+      assert.equal(worktreeAdd(root, wt, "HEAD~1").ok, true);
+      assert.equal(readFileSync(join(wt, "f"), "utf8"), "2");
+      assert.equal(git(wt, ["status", "--porcelain"]).stdout, "");
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
 

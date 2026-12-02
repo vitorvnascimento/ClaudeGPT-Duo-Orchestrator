@@ -35,6 +35,7 @@ If the last line is `OK: dry-run concluído, nenhuma cota gasta`, run the full p
    ```powershell
    node tests\fixtures\agy\probe-win\analyze-trace.mjs <path-to.csv> docs\evidencias\gemini-windows-phase0\<runId>\results.json
    ```
+   If the probe ran from a packaged (MSIX) app, such as the Claude app from the Microsoft Store, add `--msix <package>` (for example `--msix Claude_pzs8sxrjxfjjc`). Without it, redirected paths never count as allowed, so the result can be a false PROIBIDO but never a false OK.
 
 ## Stop lines
 
@@ -94,6 +95,7 @@ Se a última linha for `OK: dry-run concluído, nenhuma cota gasta`, rode a sond
    ```powershell
    node tests\fixtures\agy\probe-win\analyze-trace.mjs <caminho-do.csv> docs\evidencias\gemini-windows-phase0\<runId>\results.json
    ```
+   Se a sonda rodou de um app empacotado (MSIX), como o app Claude da Microsoft Store, acrescente `--msix <pacote>` (por exemplo `--msix Claude_pzs8sxrjxfjjc`). Sem isso, caminho redirecionado nunca conta como permitido: o resultado pode dar PROIBIDO falso, nunca OK falso.
 
 ## Linhas de parada
 

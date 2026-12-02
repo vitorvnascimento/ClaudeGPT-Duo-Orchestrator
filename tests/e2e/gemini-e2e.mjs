@@ -857,7 +857,7 @@ async function windowsScenarios() {
         "duo delegate": ["caps agy --version", "caps agy --help", "auth agy models", "delegate agy"],
       };
       const gaps = byCmd.flatMap((c) => (REQUIRED[c.label] ?? []).filter((l) => !c.launches.includes(l)).map((l) => `${c.label}: ${l}`));
-      const command = `node tests/fixtures/agy/probe-win/analyze-trace.mjs <procmon.csv> "${traceFile}"`;
+      const command = `node tests/fixtures/agy/probe-win/analyze-trace.mjs <procmon.csv> "${traceFile}" [--msix <pacote, se o duo rodou de um app MSIX>]`;
       if (gaps.length) record("F5", "inconclusive", { note: `lançamento exigido ausente do rastreio: ${gaps.join("; ")}`, commands: byCmd, command });
       else record("F5", "manual", { note: "pare a captura do Process Monitor, exporte o CSV e rode o comando; o F5 só passa com OK sobre todos os lançamentos", commands: byCmd, command });
     }

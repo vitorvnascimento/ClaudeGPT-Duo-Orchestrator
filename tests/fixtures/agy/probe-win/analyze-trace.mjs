@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { parseArgs } from "node:util";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { createTraceAnalyzer, launchPolicies, msixLogical, redact, resolveAgy, tracePolicy } from "./lib.mjs";
+import { createTraceAnalyzer, launchPolicies, msixLogical, msixPolicy, redact, resolveAgy, tracePolicy } from "./lib.mjs";
 
 let args;
 try { args = parseArgs({ allowPositionals: true, options: { msix: { type: "string" }, "package-root": { type: "string" } } }); } catch (e) { console.error(e.message); process.exit(2); }
@@ -35,7 +35,7 @@ const readable = (p) => typeof p === "string" && !/<token>|<email>/.test(p);
 const duo = launches.some((l) => l.launcher);
 const where = spawnSync("cmd.exe", ["/d", "/c", "where", "agy"], { encoding: "utf8", timeout: 15_000 });
 const agy = resolveAgy(where.stdout ?? "", (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } });
-const logical = (policy) => (path, i) => policy(toLogical(path), i);
+const logical = (policy) => msixPolicy(policy, { localAppData, appData, pkg: args.values.msix });
 const base = { home: homedir(), appData, localAppData, agyPath: agy.path, nodeDir: dirname(process.execPath) };
 let analyzer;
 if (duo) {
@@ -44,9 +44,10 @@ if (duo) {
     console.error("trace.json com lançamento sem lançador ou sem pastas permitidas legíveis"); process.exit(2);
   }
   if (!readable(res.stateRoot)) { console.error("trace.json sem a raiz do estado privado do duo legível"); process.exit(2); }
-  // O pacote do duo (o hook do gate é código dele, rodando como filho do agy) é permitido a todo lançamento.
+  // O pacote do duo (o hook do gate é código dele, rodando como filho do agy) entra como as instalações do agy e do Node.
   const pkgRoot = readable(res.packageRoot) ? res.packageRoot : args.values["package-root"];
-  for (const l of launches) l.allowedRoots = [...l.allowedRoots, ...(pkgRoot ? [pkgRoot] : [])].map((p) => toLogical(unredact(p)));
+  if (pkgRoot) base.duoRoot = toLogical(unredact(pkgRoot));
+  for (const l of launches) l.allowedRoots = l.allowedRoots.map((p) => toLogical(unredact(p)));
   const launchers = [...new Map(launches.map((l) => [l.launcher.pid, l.launcher])).values()];
   analyzer = createTraceAnalyzer({ launchers, launches: launches.map((l) => ({ ...l, launcher: l.launcher.pid })), policy: logical(launchPolicies({ ...base, probeBase: toLogical(unredact(res.stateRoot)) }, launches)) });
 } else {

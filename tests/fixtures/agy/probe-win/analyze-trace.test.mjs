@@ -76,3 +76,27 @@ test("MSIX: só o pacote informado vira lógico, inclusive nas pastas gravadas; 
   const flag = analyze(both(`${phys("Claude_x")}\\duo-bateria\\run\\wt1\\a.ts`, hook), { ...res, packageRoot: undefined }, [...msix, "--package-root", `${LOCAL}\\duo-bateria\\run\\duo candidato`]);
   assert.equal(flag.status, 0, flag.stdout + flag.stderr);
 });
+
+test("MSIX sem --msix: pasta redirecionada que seria proibida continua proibida (falha fechada)", () => {
+  // rootBase explícito: sem ele a base vem do join do SO, e no Mac o join não é o do Windows
+  const res = { probePid: 50, root: "%USERPROFILE%\\AppData\\Local\\duo-probe-win\\run1", rootBase: "%USERPROFILE%\\AppData\\Local\\duo-probe-win", launches: [{ pid: 100, image: "agy.exe", label: "models" }] };
+  const other = `${LOCAL}\\Packages\\Claude_x\\LocalCache\\Local\\duo-probe-win\\outra\\settings.json`;
+  const bad = analyze([born(50, 100), read(100, other), died(100)], res);
+  assert.equal(bad.status, 1, bad.stdout + bad.stderr);
+  // outro pacote, mesmo com --msix de um pacote diferente: também proibido
+  const bad2 = analyze([born(50, 100), read(100, other), died(100)], res, ["--msix", "Outro_y"]);
+  assert.equal(bad2.status, 1, bad2.stdout + bad2.stderr);
+});
+
+test("pacote do duo: o hook carrega o próprio código, mas arquivo de config dentro dele continua proibido", () => {
+  const node = "C:\\Program Files\\nodejs\\node.exe";
+  const res = { stateRoot: "%USERPROFILE%\\AppData\\Local\\duo\\gemini-state", packageRoot: "%USERPROFILE%\\AppData\\Local\\duo-bateria\\run\\duo candidato", launches: [
+    { launcher: { pid: 60, image: node }, pid: 100, image: "C:\\agy\\agy.exe", label: "a", allowedRoots: ["C:\\proj\\wt"] }] };
+  const pkg = `${LOCAL}\\duo-bateria\\run\\duo candidato`;
+  const ok = analyze([born(60, 100), read(100, `${pkg}\\dist\\src\\adapters\\gemini-gate-hook.js`), died(100)], res);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  for (const f of ["AGENTS.md", "codeium.yaml"]) {
+    const bad = analyze([born(60, 100), read(100, `${pkg}\\${f}`), died(100)], res);
+    assert.equal(bad.status, 1, f + bad.stdout + bad.stderr);
+  }
+});

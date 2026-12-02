@@ -116,7 +116,7 @@ const CONFIG_FILE = /^(\.?codeium\.ya?ml|GEMINI\.md|AGENTS\.md)$/i;
  * outras execuções proibidos; o resto não importa. */
 /** runRoots: as pastas deste lançamento (a bateria do duo passa várias; a sonda da Fase 0 passa só runRoot). foreignRoots:
  * pastas de outros lançamentos, proibidas. Pasta acima de uma raiz própria é só subida de pasta ("other"). */
-export function tracePolicy({ home, appData, localAppData, runRoot, runRoots = runRoot ? [runRoot] : [], foreignRoots = [], agyPath, nodeDir, probeBase = localAppData && win32.join(localAppData, "duo-probe-win") }) {
+export function tracePolicy({ home, appData, localAppData, runRoot, runRoots = runRoot ? [runRoot] : [], foreignRoots = [], agyPath, nodeDir, duoRoot, probeBase = localAppData && win32.join(localAppData, "duo-probe-win") }) {
   const low = (p) => String(p).toLowerCase().replace(/\\+$/, "");
   const inside = (path, base) => { if (!base) return false; const b = low(base); const q = low(path); return q === b || q.startsWith(`${b}\\`); };
   const partsUnder = (path, base) => (inside(path, base) && low(path) !== low(base) ? String(path).slice(String(base).replace(/\\+$/, "").length + 1).split("\\") : []);
@@ -130,7 +130,8 @@ export function tracePolicy({ home, appData, localAppData, runRoot, runRoots = r
     if (runRoots.some((r) => inside(r, path))) return "other";
     if (foreignRoots.some((r) => inside(path, r))) return "forbidden";
     if (CONFIG_FILE.test(win32.basename(path))) return "forbidden";
-    if (inside(path, agyRoot) || inside(path, nodeDir)) return "allowed";
+    // duoRoot: o pacote do duo, cujo hook do gate roda como filho do agy; como as instalações, só depois da regra de config.
+    if (inside(path, agyRoot) || inside(path, nodeDir) || inside(path, duoRoot)) return "allowed";
     // A pasta-mãe das execuções em si é só subida de pasta; o que há dentro dela (outras execuções) é proibido.
     if (inside(path, probeBase) && low(path) !== low(probeBase)) return "forbidden";
     const h = firstUnder(path, home);
@@ -152,13 +153,28 @@ export function tracePolicy({ home, appData, localAppData, runRoot, runRoots = r
  * (e dos filhos, como o agy lançado pelo duo) para Packages\<pacote>\LocalCache\{Local,Roaming,LocalLow}, e o Process
  * Monitor mostra o caminho físico. Traduz para o lógico, que é o que o duo grava e o que a política confere: um acesso
  * redirecionado a uma pasta proibida continua proibido. */
+const MSIX = /^(.*?)\\Packages\\([^\\]+)\\LocalCache\\(Local|Roaming|LocalLow)(\\.*)?$/i;
 export function msixLogical(path, { localAppData, appData, pkg }) {
-  const m = /^(.*?)\\Packages\\([^\\]+)\\LocalCache\\(Local|Roaming|LocalLow)(\\.*)?$/i.exec(String(path));
+  const m = MSIX.exec(String(path));
   // Só o pacote da captura (informado por quem analisa) é alias do perfil lógico; outro pacote é outra pasta.
   if (!m || !localAppData || !pkg || m[2].toLowerCase() !== String(pkg).toLowerCase() || m[1].toLowerCase() !== String(localAppData).toLowerCase().replace(/\\+$/, "")) return path;
   const kind = m[3].toLowerCase();
   const base = kind === "local" ? localAppData : kind === "roaming" ? appData : win32.join(win32.dirname(localAppData), "LocalLow");
   return String(base).replace(/\\+$/, "") + (m[4] ?? "");
+}
+
+/** Política com o MSIX: o cache do pacote da captura (pkg) vale pelo caminho lógico. Cache de outro pacote, ou de
+ * qualquer pacote quando a captura não informou o seu, não ganha permissão pela tradução, mas continua proibido se o
+ * caminho lógico seria proibido (falha fechada). */
+export function msixPolicy(policy, env) {
+  const low = (p) => String(p).toLowerCase().replace(/\\+$/, "");
+  return (path, i) => {
+    const m = MSIX.exec(String(path));
+    if (!m || !env.localAppData || low(m[1]) !== low(env.localAppData)) return policy(path, i);
+    const translated = policy(msixLogical(path, { ...env, pkg: m[2] }), i);
+    if (env.pkg && m[2].toLowerCase() === String(env.pkg).toLowerCase()) return translated;
+    return translated === "forbidden" ? "forbidden" : policy(path, i);
+  };
 }
 
 export function createTraceAnalyzer({ launchers, probePid, launches, policy }) {

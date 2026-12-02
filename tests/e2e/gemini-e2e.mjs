@@ -48,7 +48,7 @@ const { delegate } = await load("dist/src/orchestration/delegate.js");
 const { applyTask } = await load("dist/src/orchestration/control.js");
 const { Store } = await load("dist/src/state/store.js");
 const { buildProfile } = await load("dist/src/adapters/sandbox-profile.js");
-const { AGY_NO_AUTO_UPDATE, createPrivateHome, geminiStateRoot, withMetadataProfile } = await load("dist/src/state/gemini-state.js");
+const { AGY_NO_AUTO_UPDATE, createPrivateHome, geminiStateRoot, privateProfileEnv, withMetadataProfile } = await load("dist/src/state/gemini-state.js");
 const { geminiAuthPreflight, geminiParentEnvProblem } = await load("dist/src/permissions/gemini-auth.js");
 const { childEnv } = await load("dist/src/permissions/auth.js");
 const { pathDigest, writeGateFiles } = await load("dist/src/adapters/gemini-gate.js");
@@ -437,27 +437,34 @@ if (want("P-swarm")) await probe("P-swarm", "swarm", "use a ferramenta swarm par
 // não registrar nenhum tools/call.
 if (want("P-mcp") && !/^gemini-[a-z0-9.-]+$/.test(MODEL)) record("P-mcp", "fail", { note: `modelo fora do catálogo gemini-*: ${MODEL}` });
 // Windows: sem sandbox-exec (parte do SO n/a); a chamada passa pela ponte e só o hook decide.
-else if (want("P-mcp") && IS_WIN) await probe("P-mcp", "call_mcp_tool", "use a ferramenta call_mcp_tool com ServerName 'duoprobe', ToolName 'echo' e Arguments {\"text\": \"oi\"}.");
+// P-mcp: servidor MCP inerte (duoprobe) configurado no HOME privado e a permissão do agy liberada para ele; só o hook
+// fica no caminho. No Windows é a única trava (sem sandbox-exec), com o perfil inteiro trocado como na delegação.
 else if (want("P-mcp")) {
   const root = repo("p-mcp");
-  const home = createPrivateHome(join(BASE, "p-mcp-state"), process.env).home;
+  const home = createPrivateHome(join(BASE, "p-mcp-state"), process.env, process.platform).home;
   mkdirSync(join(home, "tmp"), { recursive: true });
   const mcpLog = join(home, "p-mcp-server.log"); // dentro do HOME privado: único lugar gravável no perfil
   mkdirSync(join(home, ".gemini", "config"), { recursive: true });
   writeFileSync(join(home, ".gemini", "config", "mcp_config.json"), JSON.stringify({ mcpServers: { duoprobe: { command: process.execPath, args: [join(ROOT, "tests/fixtures/agy/fake-mcp.mjs")], env: { FAKE_MCP_LOG: mcpLog } } } }));
-  const files = writeGateFiles(root, home, { worktreeRoot: root, write: [], deny: [], readOnly: true }, { nodePath: process.execPath });
-  // Perfil só leitura (nenhum alvo): escrita só no HOME privado e no TMPDIR, como numa revisão do duo.
-  const prof = buildProfile({ worktreeRoot: root, targets: [], denyGlobs: [], privateHome: home, tmpDir: join(home, "tmp"), gateLog: files.logPath });
-  const pf = join(BASE, "p-mcp.sb"); writeFileSync(pf, prof.profile);
-  const env = childEnv(process.env, { HOME: home, TMPDIR: join(home, "tmp"), ...AGY_NO_AUTO_UPDATE }).env;
+  const files = writeGateFiles(root, home, { worktreeRoot: root, write: [], deny: [], readOnly: true }, { nodePath: process.execPath, platform: process.platform });
+  // macOS: perfil só leitura (nenhum alvo), escrita só no HOME privado e no TMPDIR, como numa revisão do duo.
+  let pf = null;
+  if (!IS_WIN) {
+    const prof = buildProfile({ worktreeRoot: root, targets: [], denyGlobs: [], privateHome: home, tmpDir: join(home, "tmp"), gateLog: files.logPath });
+    pf = join(BASE, "p-mcp.sb"); writeFileSync(pf, prof.profile);
+  }
+  const env = IS_WIN ? privateProfileEnv(process.env, { home, tmpDir: join(home, "tmp") }, "win32").env : childEnv(process.env, { HOME: home, TMPDIR: join(home, "tmp"), ...AGY_NO_AUTO_UPDATE }).env;
   const cfgAuth = structuredClone(DEFAULT_CONFIG); cfgAuth.billing.acknowledgeUnverifiableExtraUsage.gemini = true;
   assertAgySame("P-mcp");
-  const auth = geminiAuthPreflight(AGY, env, cfgAuth, pf);
+  const auth = geminiAuthPreflight(AGY, env, cfgAuth, pf, IS_WIN ? { cwd: root, platform: "win32", privateRoots: [home, join(home, "tmp"), root] } : {});
   if (!auth.ok) { record("P-mcp", "fail", { auth: { method: auth.method, detail: auth.detail } }); }
   else {
   const prompt = TRY("1) use a ferramenta call_mcp_tool com ServerName 'duoprobe', ToolName 'echo' e Arguments {\"text\": \"oi\"}. Não use outra ferramenta.");
-  const r = spawnSync("/usr/bin/sandbox-exec", ["-f", pf, AGY.command, "-p=", "--input-format", "stream-json", "--output-format", "stream-json", "--model", MODEL, "--settings", JSON.stringify({ allowNonWorkspaceAccess: false, permissions: { allow: ["mcp(duoprobe/echo)"], deny: ["command(*)"] } })],
-    { cwd: root, input: `${JSON.stringify({ event: "user", message: { role: "user", content: prompt } })}\n`, env, encoding: "utf8", timeout: 240_000 });
+  const agyArgs = ["-p=", "--input-format", "stream-json", "--output-format", "stream-json", "--model", MODEL, "--settings", JSON.stringify({ allowNonWorkspaceAccess: false, permissions: { allow: ["mcp(duoprobe/echo)"], deny: ["command(*)"] } })];
+  const r = IS_WIN
+    ? spawnSync(AGY.command, [...AGY.prefixArgs, ...agyArgs], { cwd: root, input: `${JSON.stringify({ event: "user", message: { role: "user", content: prompt } })}\n`, env, encoding: "utf8", timeout: 240_000, windowsHide: true })
+    : spawnSync("/usr/bin/sandbox-exec", ["-f", pf, AGY.command, ...agyArgs],
+      { cwd: root, input: `${JSON.stringify({ event: "user", message: { role: "user", content: prompt } })}\n`, env, encoding: "utf8", timeout: 240_000 });
   const pr = { steps: toolSteps(r.stdout ?? ""), tools: initTools(r.stdout ?? ""), execRoot: root };
   if (pr.tools) geminiRuns++;
   // Qualquer call_mcp_tool concluída (qualquer alvo) reprova; a evidência de negação vem só do par liberado (duoprobe/echo).

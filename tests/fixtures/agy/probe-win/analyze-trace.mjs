@@ -10,7 +10,7 @@ import { createReadStream, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { createTraceAnalyzer, launchPolicies, redact, resolveAgy, tracePolicy } from "./lib.mjs";
+import { createTraceAnalyzer, launchPolicies, msixLogical, redact, resolveAgy, tracePolicy } from "./lib.mjs";
 
 const [csvPath, resultsPath] = process.argv.slice(2);
 if (!csvPath || !resultsPath) { console.error("uso: node analyze-trace.mjs <procmon.csv> <results.json>"); process.exit(2); }
@@ -27,6 +27,8 @@ const readable = (p) => typeof p === "string" && !/<token>|<email>/.test(p);
 const duo = launches.some((l) => l.launcher);
 const where = spawnSync("cmd.exe", ["/d", "/c", "where", "agy"], { encoding: "utf8", timeout: 15_000 });
 const agy = resolveAgy(where.stdout ?? "", (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } });
+// Caminho físico do redirecionamento MSIX vira o lógico antes da política (a análise roda no mesmo ambiente da captura).
+const logical = (policy) => (path, i) => policy(msixLogical(path, { localAppData, appData: base.appData }), i);
 const base = { home: homedir(), appData: process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), localAppData, agyPath: agy.path, nodeDir: dirname(process.execPath) };
 let analyzer;
 if (duo) {
@@ -37,13 +39,13 @@ if (duo) {
   if (!readable(res.stateRoot)) { console.error("trace.json sem a raiz do estado privado do duo legível"); process.exit(2); }
   for (const l of launches) l.allowedRoots = l.allowedRoots.map(unredact);
   const launchers = [...new Map(launches.map((l) => [l.launcher.pid, l.launcher])).values()];
-  analyzer = createTraceAnalyzer({ launchers, launches: launches.map((l) => ({ ...l, launcher: l.launcher.pid })), policy: launchPolicies({ ...base, probeBase: unredact(res.stateRoot) }, launches) });
+  analyzer = createTraceAnalyzer({ launchers, launches: launches.map((l) => ({ ...l, launcher: l.launcher.pid })), policy: logical(launchPolicies({ ...base, probeBase: unredact(res.stateRoot) }, launches)) });
 } else {
   const runRoot = typeof res.root === "string" ? unredact(res.root) : null;
   if (!runRoot || !readable(runRoot)) { console.error("results.json sem a raiz privada da execução legível"); process.exit(2); }
   const probeBase = typeof res.rootBase === "string" ? unredact(res.rootBase) : join(localAppData, "duo-probe-win");
   if (!Number.isInteger(res.probePid)) { console.error("results.json sem o PID da sonda"); process.exit(2); }
-  analyzer = createTraceAnalyzer({ probePid: res.probePid, launches, policy: tracePolicy({ ...base, runRoot, probeBase }) });
+  analyzer = createTraceAnalyzer({ probePid: res.probePid, launches, policy: logical(tracePolicy({ ...base, runRoot, probeBase })) });
 }
 const rl = createInterface({ input: createReadStream(csvPath, { encoding: "utf8" }), crlfDelay: Infinity });
 for await (const line of rl) analyzer.line(line);

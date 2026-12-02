@@ -1,7 +1,7 @@
 // Testes dos helpers puros do teste de fatos do Gemini no Windows. Rodam em qualquer SO (usam path.win32).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { redact, privateEnv, authVerdict, hookCommand, createTraceAnalyzer, launchPolicies, tracePolicy, resolveAgy, parseStream, classifyRun, summarizeAlive } from "./lib.mjs";
+import { redact, privateEnv, authVerdict, hookCommand, createTraceAnalyzer, launchPolicies, msixLogical, tracePolicy, resolveAgy, parseStream, classifyRun, summarizeAlive } from "./lib.mjs";
 
 test("redact: e-mail, token longo e pasta do perfil em todas as grafias", () => {
   const tok = "a".repeat(20) + "B9_-" + "c".repeat(16);
@@ -435,4 +435,26 @@ test("trace duo: Process Start não ancora lançamento sem o Process Create do l
   const start = row("09:59:59", "agy.exe", "101", "Process Start", "", "Parent PID: 61, Command line: agy");
   const r = duoAnalyze([bornBy(60, 100), read(100, `${L}\\probe\\duo-agy-meta-a\\x`), died(100), wrongCreate, start, read(101, "C:\\proj\\.duo\\worktrees\\t1\\a"), died(101)]);
   assert.equal(r.verdict, "incomplete");
+});
+
+test("msixLogical: caminho físico do redirecionamento MSIX vira o lógico; o resto não muda", () => {
+  const env = { localAppData: "C:\\Users\\V\\AppData\\Local", appData: "C:\\Users\\V\\AppData\\Roaming" };
+  const pkg = "C:\\Users\\V\\AppData\\Local\\Packages\\Claude_pzs8sxrjxfjjc\\LocalCache";
+  assert.equal(msixLogical(`${pkg}\\Local\\duo\\gemini-state\\x`, env), "C:\\Users\\V\\AppData\\Local\\duo\\gemini-state\\x");
+  assert.equal(msixLogical(`${pkg}\\Roaming\\Claude\\cfg`, env), "C:\\Users\\V\\AppData\\Roaming\\Claude\\cfg");
+  assert.equal(msixLogical(`${pkg}\\LocalLow\\a`, env), "C:\\Users\\V\\AppData\\LocalLow\\a");
+  assert.equal(msixLogical(`${pkg}\\Local`, env), "C:\\Users\\V\\AppData\\Local");
+  // fora do LocalCache, de outro perfil ou de outra pasta do pacote: igual
+  for (const p of [`${pkg.replace("LocalCache", "Settings")}\\x`, "D:\\Packages\\P\\LocalCache\\Local\\x", "C:\\Users\\V\\.gemini\\x"]) assert.equal(msixLogical(p, env), p);
+});
+
+test("F5: acesso redirecionado pelo MSIX à pasta permitida passa; ao perfil real continua proibido", () => {
+  const home = "C:\\Users\\V", localAppData = `${home}\\AppData\\Local`, appData = `${home}\\AppData\\Roaming`;
+  const stateRoot = `${localAppData}\\duo\\gemini-state`;
+  const policy = tracePolicy({ home, appData, localAppData, runRoot: `${stateRoot}\\run`, probeBase: stateRoot, agyPath: "C:\\agy\\agy.exe", nodeDir: "C:\\node" });
+  const env = { localAppData, appData };
+  const pkg = `${localAppData}\\Packages\\Claude_x\\LocalCache`;
+  assert.notEqual(policy(msixLogical(`${pkg}\\Local\\duo\\gemini-state\\run\\home\\.gemini\\a`, env)), "forbidden");
+  assert.equal(policy(msixLogical(`${pkg}\\Roaming\\Antigravity\\User\\settings.json`, env)), "forbidden");
+  assert.equal(policy(msixLogical(`${pkg}\\Local\\duo\\gemini-state\\outra-execucao\\x`, env)), "forbidden");
 });

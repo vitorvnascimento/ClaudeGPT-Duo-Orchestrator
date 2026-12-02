@@ -148,6 +148,18 @@ export function tracePolicy({ home, appData, localAppData, runRoot, runRoots = r
 /** launchers: os processos que lançam o agy (o CLI do duo de cada comando), cada um { pid, image }; o formato antigo
  * (probePid, a sonda da Fase 0) vira um lançador só. Cada lançamento esperado se ancora no seu lançador (launch.launcher,
  * o PID; sem ele, o único lançador). policy(path, índice do lançamento) permite política por lançamento. */
+/** App empacotado (MSIX, ex.: Claude da Store): o Windows redireciona %LOCALAPPDATA%/%APPDATA% dos processos do pacote
+ * (e dos filhos, como o agy lançado pelo duo) para Packages\<pacote>\LocalCache\{Local,Roaming,LocalLow}, e o Process
+ * Monitor mostra o caminho físico. Traduz para o lógico, que é o que o duo grava e o que a política confere: um acesso
+ * redirecionado a uma pasta proibida continua proibido. */
+export function msixLogical(path, { localAppData, appData }) {
+  const m = /^(.*?)\\Packages\\[^\\]+\\LocalCache\\(Local|Roaming|LocalLow)(\\.*)?$/i.exec(String(path));
+  if (!m || !localAppData || m[1].toLowerCase() !== String(localAppData).toLowerCase().replace(/\\+$/, "")) return path;
+  const kind = m[2].toLowerCase();
+  const base = kind === "local" ? localAppData : kind === "roaming" ? appData : win32.join(win32.dirname(localAppData), "LocalLow");
+  return String(base).replace(/\\+$/, "") + (m[3] ?? "");
+}
+
 export function createTraceAnalyzer({ launchers, probePid, launches, policy }) {
   const imageOf = (p) => win32.basename(String(p)).toLowerCase();
   const roots = (launchers ?? (probePid === undefined ? [] : [{ pid: probePid, image: null }])).map((l) => ({ pid: String(l.pid), image: l.image ? imageOf(l.image) : null }));

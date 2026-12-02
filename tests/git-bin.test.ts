@@ -5,7 +5,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { describe, it } from "node:test";
-import { findGit } from "../src/git.js";
+import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { findGit, isLinkedWorktree } from "../src/git.js";
 
 describe("resolução do git", () => {
   it("só pastas absolutas do PATH; '.' e relativas nunca entram", () => {
@@ -40,5 +42,23 @@ describe("resolução do git", () => {
   it("no ambiente real acha um git absoluto", () => {
     const g = findGit();
     assert.ok(g && isAbsolute(g), String(g));
+  });
+
+  it("worktree salva: só a ligada registrada e viva; pasta comum ou outro checkout no mesmo caminho não", () => {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-gitwt-")));
+    const g = (cwd: string, ...a: string[]) => assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8" }).status, 0);
+    try {
+      const root = join(d, "repo"); mkdirSync(root);
+      g(root, "init", "-q"); writeFileSync(join(root, "a"), "a"); g(root, "add", "a"); g(root, "commit", "-qm", "c");
+      const wt = join(d, "wt");
+      g(root, "worktree", "add", "-q", "--detach", wt);
+      assert.equal(isLinkedWorktree(root, wt), true);
+      assert.equal(isLinkedWorktree(root, root), false); // a principal nunca
+      assert.equal(isLinkedWorktree(wt, wt), false); // nem o próprio projeto quando ele é uma worktree ligada
+      rmSync(wt, { recursive: true, force: true }); mkdirSync(wt); // registro velho, pasta comum
+      assert.equal(isLinkedWorktree(root, wt), false);
+      g(wt, "init", "-q"); // outro checkout no mesmo caminho
+      assert.equal(isLinkedWorktree(root, wt), false);
+    } finally { rmSync(d, { recursive: true, force: true }); }
   });
 });

@@ -13,7 +13,7 @@ export function findGit(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.P
   const p = platform === "win32" ? winPath : posixPath;
   const names = platform === "win32" ? ["git.exe"] : ["git"];
   // Windows: só unidade ou UNC (\\x depende da unidade atual). POSIX: arquivo executável (sem X_OK, o próximo).
-  const qualified = (d: string) => platform === "win32" ? /^[A-Za-z]:[\\/]|^\\\\[^\\]/.test(d) : p.isAbsolute(d);
+  const qualified = (d: string) => platform === "win32" ? /^[A-Za-z]:[\\/]|^[\\/]{2}[^\\/]/.test(d) : p.isAbsolute(d);
   for (const dir of (env.PATH ?? env.Path ?? "").split(p.delimiter)) {
     if (!dir || !qualified(dir)) continue;
     for (const n of names) {
@@ -207,11 +207,27 @@ export function diffAgainstSnapshot(root: string, snapshotDir: string, rels: str
 export function isLinkedWorktree(root: string, path: string): boolean {
   try {
     if (lstatSync(path).isSymbolicLink()) return false;
-    const r = git(root, ["worktree", "list", "--porcelain"]);
-    if (!r.ok) return false;
-    const listed = r.stdout.split(/\r?\n/).filter((l) => l.startsWith("worktree ")).map((l) => { try { return realpathSync.native(l.slice(9)); } catch { return null; } });
     const real = realpathSync.native(path);
-    return listed.slice(1).includes(real) && listed[0] !== real;
+    // -z: caminho com quebra de linha continua inteiro.
+    const r = git(root, ["worktree", "list", "--porcelain", "-z"]);
+    if (!r.ok) return false;
+    const listed = r.stdout.split("\0").filter((l) => l.startsWith("worktree ")).map((l) => { try { return realpathSync.native(l.slice(9)); } catch { return null; } });
+    // Nunca a principal nem o próprio projeto (que pode ser uma worktree ligada de outro checkout).
+    if (listed[0] === real || real === realpathSync.native(root) || !listed.slice(1).includes(real)) return false;
+    // O registro pode estar velho: confere os metadados vivos. A pasta é o próprio topo, usa o .git comum deste
+    // repositório e um git-dir de worktree ligada cujo gitdir aponta de volta para ela (pasta comum ou outro checkout
+    // no mesmo caminho não passam).
+    // Um valor por chamada (caminho com quebra de linha não se divide); só o terminador do git sai.
+    const one = (cwd: string, flag: string): string => {
+      const r = git(cwd, ["rev-parse", flag]);
+      if (!r.ok) throw new Error(flag);
+      return realpathSync.native(resolve(cwd, r.stdout.replace(/\r?\n$/, "")));
+    };
+    const [top, gitDir, common] = ["--show-toplevel", "--git-dir", "--git-common-dir"].map((f) => one(path, f));
+    const rootCommon = one(root, "--git-common-dir");
+    if (top !== real || common !== rootCommon || dirname(gitDir!) !== join(rootCommon, "worktrees")) return false;
+    const back = readFileSync(join(gitDir!, "gitdir"), "utf8").trim();
+    return realpathSync.native(dirname(resolve(gitDir!, back))) === real;
   } catch { return false; }
 }
 

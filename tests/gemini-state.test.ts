@@ -1,14 +1,14 @@
 // HOME privado do executor Gemini (estado nativo do agy fora do .duo/) e seu ciclo de vida.
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { requiresSymlink } from "./helpers.js";
-import { assertNoPrivateMcp, attemptTmpDir, chainStateDir, createPrivateHome, geminiStateRoot, launcherIdentity, listGeminiStates, pruneGeminiStates, sweepStaleAttempts, type ChainClass } from "../src/state/gemini-state.js";
+import { assertNoPrivateMcp, attemptTmpDir, chainStateDir, createPrivateHome, geminiStateRoot, launcherIdentity, listGeminiStates, pruneGeminiStates, readRegularBounded, sweepStaleAttempts, type ChainClass } from "../src/state/gemini-state.js";
 
 const dirLinkType = process.platform === "win32" ? "junction" : "dir";
 let dirs: string[] = [];
@@ -107,6 +107,34 @@ describe("estado retomado com link: nada é apagado nem gravado fora da cadeia",
     assert.throws(() => createPrivateHome(dir, env, "win32"), (e: Error) => /inválido/.test(e.message) && !e.message.includes("segredo"));
     writeFileSync(join(dir, "home", ".gemini", "config", "mcp_config.json"), ""); // vazio, como o agy cria: aceito
     assert.doesNotThrow(() => createPrivateHome(dir, env, "win32"));
+  });
+
+  it("readRegularBounded: só arquivo comum, sem link nem hard link, até o limite", () => {
+    const d = tmp("duo-gs-rb-");
+    const f = join(d, "a.json");
+    writeFileSync(f, "abc");
+    assert.equal(readRegularBounded(f, 3), "abc");
+    assert.equal(readRegularBounded(f, 2), null); // maior que o esperado
+    assert.equal(readRegularBounded(join(d, "nada"), 3), null);
+    linkSync(f, join(d, "h"));
+    assert.equal(readRegularBounded(f, 3), null); // hard link
+    rmSync(join(d, "h"));
+    if (process.platform !== "win32") {
+      symlinkSync(f, join(d, "l"));
+      assert.equal(readRegularBounded(join(d, "l"), 3), null);
+    }
+  });
+
+  it("chainStateDir sem criar: cadeia ausente é recusada e nada é criado", () => {
+    const env = fakeEnv();
+    const proj = tmp("duo-gs-proj-");
+    assert.throws(() => chainStateDir(proj, "nova", env, process.platform, false));
+    const dir = chainStateDir(proj, "nova", env);
+    rmSync(dir, { recursive: true, force: true });
+    assert.throws(() => chainStateDir(proj, "nova", env, process.platform, false));
+    assert.equal(existsSync(dir), false);
+    chainStateDir(proj, "nova", env);
+    assert.equal(chainStateDir(proj, "nova", env, process.platform, false), dir);
   });
 
   it("perfil retomado com junção nas conversas é recusado; o link relativo cli.log do agy é aceito", () => {

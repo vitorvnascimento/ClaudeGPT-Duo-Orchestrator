@@ -39,24 +39,43 @@ export function geminiStateRoot(env: NodeJS.ProcessEnv = process.env, platform: 
     : join(env.XDG_STATE_HOME ?? join(realHome(env), ".local", "state"), "duo", "gemini-state");
 }
 
-export function chainStateDir(projectRoot: string, chainId: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+export function chainStateDir(projectRoot: string, chainId: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, create = true): string {
   if (!/^[A-Za-z0-9._-]{1,120}$/.test(chainId)) throw new Error(`chainId inválido: ${chainId}`);
   const hash = createHash("sha256").update(projectRoot).digest("hex").slice(0, 12);
   let dir: string;
   if (platform === "win32") {
     // Windows: cada nível desde o LOCALAPPDATA conferido antes de escrever (nada de owner.json num destino redirecionado).
     const { base, parts } = win32StateChain(env);
-    dir = safeDirChain(base, [...parts, hash, chainId], true);
+    dir = safeDirChain(base, [...parts, hash, chainId], create);
   } else {
     // A raiz (sob o perfil do dono) é confiável; a pasta do projeto e a da cadeia são conferidas como no Windows.
     const root = geminiStateRoot(env, platform);
-    mkdirSync(root, { recursive: true, mode: 0o700 });
-    dir = safeDirChain(root, [hash, chainId], true);
+    if (create) mkdirSync(root, { recursive: true, mode: 0o700 });
+    dir = safeDirChain(root, [hash, chainId], create);
   }
+  if (!create) return dir; // só confere o caminho (sem criar pasta nem owner.json)
   const owner = join(dir, "owner.json");
   // "wx": dois processos criando a mesma cadeia ao mesmo tempo; o segundo encontra o arquivo e segue.
   if (!existsSync(owner)) writeOnce(owner, `${JSON.stringify({ projectRoot, chainId, createdAt: new Date().toISOString() })}\n`);
   return dir;
+}
+
+/** Arquivo comum lido por um só descritor, sem seguir link nem bloquear (FIFO), até max bytes; outro tipo, maior
+ * que max ou ausente: null. */
+export function readRegularBounded(path: string, max: number): string | null {
+  // A entrada primeiro (no Windows O_NOFOLLOW é 0): link, junção ou hard link recusados; o descritor tem de ser ela.
+  let entry;
+  try { entry = lstatSync(path); } catch { return null; }
+  if (!entry.isFile() || entry.nlink > 1) return null;
+  let fd: number;
+  try { fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0)); } catch { return null; }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > max || st.dev !== entry.dev || st.ino !== entry.ino) return null;
+    const buf = Buffer.alloc(max + 1);
+    const n = readSync(fd, buf, 0, max + 1, 0);
+    return n > max ? null : buf.subarray(0, n).toString("utf8");
+  } catch { return null; } finally { closeSync(fd); }
 }
 
 /** Grava trocando a entrada da pasta (arquivo novo + rename), sem nunca abrir o alvo de um link que ocupe o nome. */

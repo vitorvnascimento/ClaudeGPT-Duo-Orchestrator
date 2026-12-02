@@ -2,7 +2,7 @@
 // Retrato antes/depois do checkout principal, das worktrees irmãs, do .git de cada uma e das raízes de config
 // reais do agy. Só detecta, não contém. Qualquer falha de leitura ou do git deixa a conferência incompleta, nunca limpa.
 import { spawnSync } from "node:child_process";
-import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, opendirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { gitBin, hashPathStrict } from "../git.js";
 
@@ -152,6 +152,14 @@ function inside(base: string, p: string): boolean {
   return !(rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel));
 }
 
+function listUpTo(dir: string, max: number): string[] {
+  const d = opendirSync(dir);
+  const names: string[] = [];
+  try { for (let e = d.readSync(); e && names.length < max; e = d.readSync()) names.push(e.name); }
+  finally { d.closeSync(); }
+  return names;
+}
+
 function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string>; budget?: number } = {}): void {
   const code = (error: unknown) => (error as NodeJS.ErrnoException).code ?? (error as Error).message;
   let real: string;
@@ -177,7 +185,8 @@ function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string
       if (opts.skipIds?.size) { try { if (opts.skipIds.has(fileId(abs))) return; } catch { /* lstat já passou; segue */ } }
       let names: string[];
       // listagem que falhou marca "d?": o que havia embaixo no outro retrato não conta como apagado
-      try { names = readdirSync(abs); }
+      // Com teto, lê as entradas aos poucos e para ao passar dele (pasta enorme não é listada inteira).
+      try { names = opts.budget === undefined ? readdirSync(abs) : listUpTo(abs, opts.budget - seen + 1); }
       catch (error) { out.errors.push(`${abs}: ${code(error)}`); manifest[rel] = "d?"; return; }
       for (const n of names) { if (truncated) return; walk(join(abs, n), rel === "." ? n : `${rel}/${n}`); }
       return;

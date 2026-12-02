@@ -196,6 +196,8 @@ export type Task = {
   artifactsDir: string;
   worktree: string | null;
   worktreeLinks?: string[];
+  /** Identidade (dev:ino) da worktree descartável na criação: a retomada só escreve nela se ainda for a mesma pasta. */
+  worktreeId?: string;
   applied: boolean;
   /** Quando o patch foi aplicado (janela da conferência pós-tarefa de outras tentativas). */
   appliedAt?: string;

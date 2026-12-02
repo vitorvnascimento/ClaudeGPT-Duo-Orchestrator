@@ -307,7 +307,7 @@ export function writeGateFiles(
   privateHome: string,
   allow: GateAllowlist,
   opts: { nodePath: string; hookScript?: string; timeoutSec?: number; platform?: NodeJS.Platform },
-): { hooksPath: string; allowlistPath: string; logPath: string } {
+): { hooksPath: string; allowlistPath: string; logPath: string; hooksText: string; allowlistText: string } {
   const win = (opts.platform ?? process.platform) === "win32";
   const timeoutSec = opts.timeoutSec ?? 10;
   const gateDir = privateDir(privateHome, "duo-gate");
@@ -326,9 +326,12 @@ export function writeGateFiles(
   mkdirSync(agents, { recursive: true });
   const hooks = { "duo-gate": { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command, timeout: timeoutSec }] }] } };
   const hooksPath = join(agents, "hooks.json");
-  writeFileSync(hooksPath, `${JSON.stringify(hooks, null, 2)}\n`);
+  const hooksText = `${JSON.stringify(hooks, null, 2)}\n`;
+  writeFileSync(hooksPath, hooksText);
   // Raiz canônica fixada aqui: o gate compara cada caminho resolvido contra este valor, sem recalcular a raiz.
   const persisted: PersistedGateAllowlist = { ...allow, worktreeRoot: realpathSync.native(worktreeRoot), nonce: randomBytes(16).toString("hex"), hookTimeoutSec: timeoutSec };
-  replaceFile(allowlistPath, `${JSON.stringify(persisted)}\n`); // cadeia retomada: um link no lugar nunca é seguido
-  return { hooksPath, allowlistPath, logPath };
+  const allowlistText = `${JSON.stringify(persisted)}\n`;
+  replaceFile(allowlistPath, allowlistText); // cadeia retomada: um link no lugar nunca é seguido
+  // Bytes gerados aqui viram a referência da conferência no spawn (nunca o que estiver no disco depois).
+  return { hooksPath, allowlistPath, logPath, hooksText, allowlistText };
 }

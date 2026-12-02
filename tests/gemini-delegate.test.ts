@@ -231,8 +231,9 @@ describe("delegação ao gemini", () => {
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_MODELS_RM_ALLOWLIST: "1" }, { verified: [{ version: "1.5.3", platform: "win32" }], platform: "win32", gate: WIN_GATE });
     assert.equal(out.summary.state, "blocked", JSON.stringify(out.summary));
-    assert.match(String(out.summary.outcome), /gate do gemini ausente antes do início \(allowlist\.json\)/);
+    assert.match(String(out.summary.outcome), /gate do gemini ausente ou trocado antes do início \(allowlist\.json\)/);
     assert.equal(agyRuns(s).length, 0);
+    assert.equal(new Store(s.root).loadRun(String(out.summary.runId))?.invocations, 0); // bloqueio antes da cobrança
   });
 
   it("a resume whose saved worktree now points at the main checkout blocks without touching it", async () => {
@@ -250,6 +251,21 @@ describe("delegação ao gemini", () => {
     assert.equal(existsSync(join(s.root, ".agents")), false);
     assert.deepEqual(readFileSync(join(s.root, ".git", "index")), index);
     rmSync(wt);
+  });
+
+  it("a resume whose saved worktree path now holds another linked checkout blocks", async () => {
+    const s = setup();
+    const first = await run(s, req(), { FAKE_AGY_AUTH: "apikey" });
+    assert.equal(first.summary.state, "blocked", JSON.stringify(first.summary));
+    const t = task(s, first.summary.taskId);
+    const wt = String(t.worktree);
+    assert.ok(t.worktreeId, "identidade da worktree gravada na criação");
+    assert.equal(spawnSync("git", ["worktree", "remove", "--force", wt], { cwd: s.root }).status, 0);
+    assert.equal(spawnSync("git", ["worktree", "add", "-q", "--detach", wt], { cwd: s.root }).status, 0); // mesmo caminho, outra pasta
+    const out = await resume(s, String(t.taskId), {});
+    assert.equal(out.summary.state, "blocked", JSON.stringify(out.summary));
+    assert.match(String(out.summary.outcome), /não é mais uma worktree registrada/);
+    assert.equal(existsSync(join(wt, ".agents")), false);
   });
 
   it("win32: a refused probe profile blocks with its own reason, not as an unverified version", async () => {

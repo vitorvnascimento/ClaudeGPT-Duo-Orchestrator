@@ -2,6 +2,26 @@
 
 **English** · [Português](#português)
 
+## 0.6.0 — unreleased
+
+### English
+
+- Gemini on Windows (pending: refused until the Process Monitor trace of the F5 scenario passes; the rest of the Windows battery passed on `agy` 1.5.17): the `gemini` executor targets native Windows with `agy` installed by `irm https://antigravity.google/cli/install.ps1 | iex`. One preventive layer (the bridge's `PreToolUse` gate hook, judging paths under Windows semantics and failing closed on crash, garbage or timeout) plus a warning-only post-run check of the main checkout, the duo's sibling worktrees under `.duo/worktrees` and the real Gemini config roots (read by the bridge to detect changes): a difference is reported and `duo apply` then requires `--ack-drift`.
+- Private profile on Windows: `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` point to the per-chain state; a `codeium.yaml` (or other `agy` config) above the work folder refuses the run; metadata probes (`--version`, `--help`, `agy models`, login check) run in disposable private profiles.
+- Every `agy` launch by the duo sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`: the duo never updates the shared binary (a self-update in the middle of a run left the new version refused).
+- Verified `agy` builds: 1.5.14 and 1.5.17 on macOS (Windows 1.5.17 is added only after F5). The browser probe stays a documented limitation (tools not exposed in headless mode), waived by the owner for 1.5.17 on both systems.
+- Post-run check fixes: one spelling per checkout (`C:\repo` = `c:/repo`), sibling worktrees tracked by entry and real target, rechecks bounded, apply/accept remove the chain state through the same canonical root as delegation, attempt cleanup never crashes the bridge on `EPERM`.
+- Containment battery: Windows mode (`--model`, path probes, hook failure modes, interrupted bridge, Process Monitor trace for F5), `tests/fixtures/agy/schedule-wait.mjs`, and a guard that stops the run if `agy` changes. The test suite runs on native Windows (tests that need symlinks or simulate macOS skip only there).
+
+### Português
+
+- Gemini no Windows (pendente: recusado até o rastreio do Process Monitor do cenário F5 passar; o resto da bateria do Windows passou no `agy` 1.5.17): o executor `gemini` mira o Windows nativo com o `agy` instalado por `irm https://antigravity.google/cli/install.ps1 | iex`. Uma trava preventiva (o hook `PreToolUse` do duo, que julga caminhos pela semântica do Windows e falha fechado em queda, saída inválida ou estouro de tempo) e uma conferência pós-tarefa que só avisa, sobre o checkout principal, as worktrees irmãs do duo em `.duo/worktrees` e as raízes reais de config do Gemini (lidas pela ponte para detectar mudança): a diferença é relatada e o `duo apply` passa a exigir `--ack-drift`.
+- Perfil privado no Windows: `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` e `TMP` apontam para o estado da cadeia; um `codeium.yaml` (ou outra config do `agy`) acima da pasta de trabalho recusa a execução; as sondas de metadados (`--version`, `--help`, `agy models`, checagem de login) rodam em perfis privados descartáveis.
+- Todo lançamento do `agy` pelo duo leva `AGY_CLI_DISABLE_AUTO_UPDATE=true`: o duo nunca atualiza o binário compartilhado (uma autoatualização no meio da rodada deixava a versão nova recusada).
+- Versões do `agy` verificadas: 1.5.14 e 1.5.17 no macOS (a 1.5.17 do Windows só entra depois do F5). A sonda do navegador continua como limitação documentada (ferramentas não expostas no headless), dispensada pelo dono na 1.5.17 nos dois sistemas.
+- Correções da conferência pós-tarefa: uma grafia por checkout (`C:\repo` = `c:/repo`), worktrees irmãs acompanhadas pela entrada e pelo alvo real, novas observações com teto, apply/accept apagam o estado da cadeia pela mesma raiz canônica da delegação, e a limpeza da tentativa nunca derruba a ponte com `EPERM`.
+- Bateria de contenção: modo Windows (`--model`, sondas de caminho, falhas do hook, ponte interrompida, rastreio do Process Monitor no F5), `tests/fixtures/agy/schedule-wait.mjs` e uma guarda que para a rodada se o `agy` mudar. A suíte de testes roda no Windows nativo (testes que precisam de symlink ou simulam o macOS só pulam lá).
+
 ## 0.5.0 — 2026-11-22
 
 ### English

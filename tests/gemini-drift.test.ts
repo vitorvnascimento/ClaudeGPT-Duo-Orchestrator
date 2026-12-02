@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -278,9 +278,19 @@ describe("drift snapshot", () => {
     g(r, "config", "hook.spy.event", "post-index-change");
     g(r, "config", "hook.spy.command", `echo x >> '${sentinel}'`);
     writeFileSync(join(r, "novo.txt"), "x\n");
-    const s = snap([r]);
+    // trace2 grava o argv de cada git: o desligamento do hook tem de chegar ao status e ao ls-files do observador
+    const trace = join(tmp("duo-drift-trace2-"), "t.json");
+    const saved = process.env.GIT_TRACE2_EVENT; process.env.GIT_TRACE2_EVENT = trace;
+    let s;
+    try { s = snap([r]); } finally { if (saved === undefined) delete process.env.GIT_TRACE2_EVENT; else process.env.GIT_TRACE2_EVENT = saved; }
     assert.deepEqual(s.errors, []);
     assert.equal(existsSync(sentinel), false);
+    const argvs = readFileSync(trace, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.event === "start").map((e) => e.argv as string[]);
+    for (const cmd of ["status", "ls-files"]) {
+      const runs = argvs.filter((a) => a.includes(cmd) && !a.includes("config"));
+      assert.ok(runs.length > 0, `${cmd} não rodou`);
+      assert.ok(runs.every((a) => a.includes("hook.spy.enabled=false")), `${cmd} sem o desligamento: ${JSON.stringify(runs)}`);
+    }
     g(r, "config", "hook.c=d.event", "post-index-change");
     g(r, "config", "hook.c=d.command", `echo x >> '${sentinel}'`);
     const refused = snap([r]);

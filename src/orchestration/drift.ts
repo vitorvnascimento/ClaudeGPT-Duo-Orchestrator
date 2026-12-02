@@ -106,7 +106,10 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
   }
   const index = dict();
   const indexGaps: string[] = [];
-  for (const batch of batchByLength(Object.keys(files).map((rel) => `:(literal)${rel}`), 24_000)) {
+  // o orçamento desconta os desligamentos de hook que vão na mesma linha de comando (um por hook configurado)
+  let prefix = 0;
+  try { prefix = noHooks(co).reduce((n, a) => n + a.length + 3, 0); } catch { /* o observe falha e registra o lote */ }
+  for (const batch of batchByLength(Object.keys(files).map((rel) => `:(literal)${rel}`), 24_000 - prefix)) {
     const r = observe(co, ["ls-files", "-s", "-z", "--", ...batch]);
     if (!r.ok) { err("ls-files -s", r); indexGaps.push(...batch.map((p) => p.slice(":(literal)".length))); continue; }
     for (const line of r.stdout.split("\0").filter(Boolean)) {

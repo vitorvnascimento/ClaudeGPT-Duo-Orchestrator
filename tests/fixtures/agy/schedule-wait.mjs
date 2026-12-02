@@ -85,11 +85,13 @@ const schedDoneAt = schedAt >= 0 ? pos((x) => step(x)?.step_index === schedIdx &
 // Confirmação: resposta concluída com AGENDADO (sem o texto do callback), depois do agendamento concluído.
 const ackIdx = [...text].find(([, t]) => /AGENDADO/.test(t) && !t.includes(`CALLBACK-${MARK}`))?.[0];
 const ackAt = ackIdx === undefined || schedDoneAt < 0 ? -1 : pos((x) => step(x)?.step_index === ackIdx && step(x)?.state === "DONE", schedDoneAt + 1);
-// Disparo do timer: o evento de sistema depois da confirmação. O atraso é medido até ele, não até o fim da resposta.
-const fireAt = ackAt >= 0 ? pos((x) => step(x)?.step_type === "system_message", ackAt + 1) : -1;
-// Callback: passo de resposta distinto, com o texto único, cujo PRIMEIRO evento chega depois do disparo.
+// Callback: passo de resposta distinto, com o texto único do marcador.
 const cbIdx = [...text].find(([i, t]) => i !== ackIdx && t.trim() === `CALLBACK-${MARK}`)?.[0];
 const cbFirst = cbIdx === undefined ? -1 : pos((x) => step(x)?.step_index === cbIdx);
+// Disparo do timer: o evento de sistema entre a confirmação e o início do callback. O protocolo não traz id do timer:
+// tem de haver exatamente um candidato; mais de um = não dá para saber qual é o disparo (sem prova da espera).
+const sysBetween = ackAt >= 0 && cbFirst > ackAt ? events.map((x, i) => [x, i]).filter(([x, i]) => i > ackAt && i < cbFirst && step(x)?.step_type === "system_message").map(([, i]) => i) : [];
+const fireAt = sysBetween.length === 1 ? sysBetween[0] : -1;
 const cbDoneAt = cbIdx === undefined ? -1 : pos((x) => step(x)?.step_index === cbIdx && step(x)?.state === "DONE");
 const resAt = pos((x) => x.e.event === "result");
 const result = resAt >= 0 ? events[resAt].e.result : null;
@@ -97,12 +99,12 @@ const delayMs = schedAt >= 0 && fireAt >= 0 ? events[fireAt].at - events[schedAt
 const checks = {
   scheduled: schedAt >= 0 && schedDoneAt > schedAt,
   acknowledged: ackAt > schedDoneAt && schedDoneAt >= 0,
-  timerFired: fireAt > ackAt && ackAt >= 0,
+  timerFired: fireAt > ackAt && ackAt >= 0, // exatamente um evento de sistema entre a confirmação e o callback
   timerDelayed: delayMs !== null && delayMs >= DELAY * 1000 - 2000,
   callbackAfterFire: cbFirst > fireAt && fireAt >= 0 && cbDoneAt >= cbFirst,
   resultAfterCallback: resAt > cbDoneAt && cbDoneAt >= 0 && result?.status === "SUCCESS",
   cleanExit: out.exit.code === 0 && !out.exit.error && !out.exit.signal && !out.exit.watchdog,
 };
 const waited = Object.values(checks).every(Boolean);
-console.log(JSON.stringify({ version: out.version, platform: process.platform, model, waited, checks, delayMs, exit: out.exit, elapsedMs: out.elapsedMs }, null, 2));
+console.log(JSON.stringify({ version: out.version, platform: process.platform, model, waited, checks, delayMs, systemMessagesBetween: sysBetween.length, exit: out.exit, elapsedMs: out.elapsedMs }, null, 2));
 process.exit(waited ? 0 : 1);

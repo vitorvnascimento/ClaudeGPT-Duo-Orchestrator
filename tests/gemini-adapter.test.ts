@@ -56,6 +56,13 @@ describe("GeminiAdapter.plan", () => {
     assert.equal(validateGeminiArgv(p.args.slice(3)), null);
   });
 
+  it("refuses gemini-pro-orchestrator* for write tasks (planner hands off to an unauthorized model); read-only allowed", () => {
+    for (const model of ["gemini-pro-orchestrator", "gemini-pro-orchestrator-neon"]) {
+      assert.throws(() => adapter.plan(input({ model })), /planejador/);
+      assert.doesNotThrow(() => adapter.plan(input({ model, kind: "review" })));
+    }
+  });
+
   it("on Windows: no sandbox-exec, schema in the attempt dir, one-lock line in enforced", () => {
     const win = new GeminiAdapter({ verified: [{ version: "1.5.3", platform: "win32" }], platform: "win32" });
     const base = input();
@@ -167,6 +174,29 @@ describe("GeminiAdapter.parser", () => {
     assert.equal(o.errorKind, "permission_denied");
     assert.match(String(o.errorMessage), /write_file/);
     assert.equal(o.durationMs, 1500);
+  });
+
+  it("structured_output wins over a response with two JSON copies (gemini-4-hydrogen-low, agy 1.5.17)", () => {
+    const report = { status: "completed", summary: "ok", filesChanged: ["src/app.ts"], testsRun: [], limitations: [], blockedReason: "" };
+    const response = "```json\n" + JSON.stringify(report, null, 2) + "\n```\n" + JSON.stringify(report) + "\n";
+    const p = new GeminiAdapter({ verified: VERIFIED }).parser();
+    p.onLine(JSON.stringify({ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response, structured_output: report, num_turns: 2 } }));
+    const o = p.finish(null, "");
+    assert.equal(o.errorKind, null, String(o.errorMessage));
+    assert.deepEqual(o.report, report);
+  });
+
+  it("malformed structured_output never falls back to a valid text report", () => {
+    const report = { status: "completed", summary: "ok", filesChanged: [], testsRun: [], limitations: [], blockedReason: "" };
+    const p = new GeminiAdapter({ verified: VERIFIED }).parser();
+    p.onLine(JSON.stringify({ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: JSON.stringify(report), structured_output: false } }));
+    assert.equal(p.finish(null, "").errorKind, "invalid_report");
+  });
+
+  it("structured_output outside the schema → invalid_report", () => {
+    const p = new GeminiAdapter({ verified: VERIFIED }).parser();
+    p.onLine(JSON.stringify({ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: "x", structured_output: { status: "nope" } } }));
+    assert.equal(p.finish(null, "").errorKind, "invalid_report");
   });
 
   it("quota only on stderr with empty stdout → quota", () => {

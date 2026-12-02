@@ -3,8 +3,8 @@
 // de login (conta Google pelo keyring = assinatura pessoal); se a assinatura está paga, só o aceite do dono cobre.
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import { AGY_NO_AUTO_UPDATE, agyConfigAbove, createPrivateHome, launcherFor, newProbeDir, privateProfileEnv, removeProbeDir } from "../state/gemini-state.js";
+import { basename, dirname, join } from "node:path";
+import { AGY_NO_AUTO_UPDATE, agyChildEnv, agyConfigAbove, assertNoPrivateMcp, launcherIdentity, privateDir, createPrivateHome, launcherFor, newProbeDir, privateProfileEnv, removeProbeDir } from "../state/gemini-state.js";
 import type { DuoConfig } from "../config.js";
 import { runQuick } from "../adapters/process.js";
 import type { Resolved } from "../adapters/resolve.js";
@@ -44,8 +44,8 @@ function classifyAgyLog(text: string): { method: AuthMethod; detail: string; con
 /** opts.cwd: pasta privada onde o `agy models` roda (nunca a pasta do projeto: o agy procura config nas pastas acima). */
 /** opts.privateRoots: pastas do perfil privado que quem chama criou (HOME, trabalho, temporário); só para o rastreio da
  * bateria (DUO_TRACE_LOG). Nunca derivadas do ambiente do filho, que é justamente o que o rastreio confere. */
-export function geminiAuthPreflight(resolved: Resolved, env: NodeJS.ProcessEnv, cfg: DuoConfig, profilePath: string | null, opts: { cwd?: string; platform?: NodeJS.Platform; projectRoot?: string; privateRoots?: string[] } = {}): AuthCheck {
-  const { env: clean, removed } = childEnv(env);
+export function geminiAuthPreflight(resolved: Resolved, env: NodeJS.ProcessEnv, cfg: DuoConfig, profilePath: string | null, opts: { cwd?: string; platform?: NodeJS.Platform; projectRoot?: string; privateRoots?: string[]; launcherId?: string } = {}): AuthCheck {
+  const { env: clean, removed } = agyChildEnv(env);
   const base = {
     provider: "gemini" as const,
     conflicts: [] as string[],
@@ -62,12 +62,21 @@ export function geminiAuthPreflight(resolved: Resolved, env: NodeJS.ProcessEnv, 
     const found = agyConfigAbove(opts.cwd);
     if (found) return { ...base, ok: false, method: "unknown", detail: `config do agy acima da pasta da checagem de login (${basename(found)})` };
   }
-  const logDir = join(home, ".gemini", "antigravity-cli", "log");
+  // Pai dos logs conferido componente a componente antes de apagar: um link ali levaria o rm para fora do HOME privado.
+  let logDir: string;
+  // O próprio home conferido a partir da pasta-pai (a da cadeia ou da sonda): trocado por link depois da montagem,
+  // o rm abaixo apagaria logs fora do estado privado.
+  try { logDir = join(privateDir(dirname(home), basename(home), ".gemini", "antigravity-cli"), "log"); }
+  catch (e) { return { ...base, ok: false, method: "unknown", detail: `HOME privado do gemini redirecionado: ${(e as Error).message}` }; }
   rmSync(logDir, { recursive: true, force: true });
   // Fora da pasta do projeto, um script relativo do lançador configurado vira absoluto antes de trocar de pasta.
   const launch = opts.cwd || opts.projectRoot ? launcherFor(resolved, opts.projectRoot) : resolved;
   const agy = [launch.command, ...launch.prefixArgs, "models"];
   const [cmd, ...args] = profilePath ? [SANDBOX_EXEC, "-f", profilePath, ...agy] : agy;
+  // Delegação: o agy deste `models` tem de ser o binário verificado (conferido depois da limpeza dos logs, no spawn).
+  if (opts.launcherId && resolved.ok && launcherIdentity(resolved) !== opts.launcherId) return { ...base, ok: false, method: "unknown", detail: "o executável do agy mudou desde a verificação da versão" };
+  // Mesma regra do spawn da tarefa: nenhum servidor MCP no perfil privado ao carregar o agy do login.
+  if (opts.launcherId) { try { assertNoPrivateMcp(home); } catch (e) { return { ...base, ok: false, method: "unknown", detail: (e as Error).message }; } }
   const r = runQuick(cmd as string, args, { env: clean, cwd: opts.cwd, timeoutMs: 30_000, trace: { label: "auth agy models", allowedRoots: opts.privateRoots ?? [] } });
   // Nunca repassa o stderr cru (pode conter conta ou URL com credencial): só a classe da falha.
   // Arquivos regulares são lidos; pasta vazia é ignorada (o agy grava o log em arquivos soltos). Qualquer outra entrada

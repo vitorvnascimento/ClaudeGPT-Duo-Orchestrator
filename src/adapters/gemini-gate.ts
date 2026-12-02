@@ -5,6 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, parse, relative, sep, win32 } from "node:path";
 import { packageRoot } from "../paths.js";
+import { privateDir, replaceFile } from "../state/gemini-state.js";
 import { isDenied, normalizeRel } from "../permissions/scope.js";
 
 export type GeminiTarget = { rel: string; abs: string; isDir: boolean; missingAncestors: string[] };
@@ -309,12 +310,11 @@ export function writeGateFiles(
 ): { hooksPath: string; allowlistPath: string; logPath: string } {
   const win = (opts.platform ?? process.platform) === "win32";
   const timeoutSec = opts.timeoutSec ?? 10;
-  const gateDir = join(privateHome, "duo-gate");
-  mkdirSync(gateDir, { recursive: true, mode: 0o700 });
+  const gateDir = privateDir(privateHome, "duo-gate");
   const allowlistPath = join(gateDir, "allowlist.json");
   // Log próprio de cada preparação: retomada ou retentativa nunca confirmam o modelo com evidência de outra tentativa.
   const logPath = join(gateDir, `gate-log-${Date.now()}-${randomBytes(4).toString("hex")}.jsonl`);
-  writeFileSync(logPath, "", { mode: 0o600 });
+  writeFileSync(logPath, "", { mode: 0o600, flag: "wx" });
   const script = opts.hookScript ?? gateHookScriptPath();
   // macOS: variáveis de ambiente no shell POSIX (como sempre). Windows: arquivos por argumento, sem prefixo de ambiente.
   // Montada antes de mexer no .agents/: um caminho recusado não deixa a worktree sem hook.
@@ -329,6 +329,6 @@ export function writeGateFiles(
   writeFileSync(hooksPath, `${JSON.stringify(hooks, null, 2)}\n`);
   // Raiz canônica fixada aqui: o gate compara cada caminho resolvido contra este valor, sem recalcular a raiz.
   const persisted: PersistedGateAllowlist = { ...allow, worktreeRoot: realpathSync.native(worktreeRoot), nonce: randomBytes(16).toString("hex"), hookTimeoutSec: timeoutSec };
-  writeFileSync(allowlistPath, `${JSON.stringify(persisted)}\n`, { mode: 0o600 });
+  replaceFile(allowlistPath, `${JSON.stringify(persisted)}\n`); // cadeia retomada: um link no lugar nunca é seguido
   return { hooksPath, allowlistPath, logPath };
 }

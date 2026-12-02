@@ -18,7 +18,7 @@ import { alternateProviders, pickAlternate } from "./alternates.js";
 import { resolveGeminiTargets, writeGateFiles } from "../adapters/gemini-gate.js";
 import { buildProfile, probeSandbox, unsupportedDenyGlob } from "../adapters/sandbox-profile.js";
 import { geminiAuthPreflight, geminiParentEnvProblem } from "../permissions/gemini-auth.js";
-import { agyConfigAbove, attemptTmpDir, chainStateDir, claimChainState, CODEIUM_CONFIG_NAMES, createPrivateHome, launcherFor, sweepStaleAttempts } from "../state/gemini-state.js";
+import { agyConfigAbove, attemptTmpDir, chainStateDir, claimChainState, CODEIUM_CONFIG_NAMES, assertNoPrivateMcp, createPrivateHome, launcherFor, launcherIdentity, replaceFile, sweepStaleAttempts } from "../state/gemini-state.js";
 import { ConfigError, loadConfig, type DuoConfig, type Provider } from "../config.js";
 import { captureState, diffAgainstSnapshot, diffStates, dirtyPaths, git, hashPath, headCommit, linkIntoWorktree, worktreeSnapshot, repoRoot, snapshotFiles, worktreeAdd, worktreePatch, type TreeState } from "../git.js";
 import { duoDir } from "../paths.js";
@@ -215,7 +215,7 @@ function readRequest(cwd: string, requestPath: string, adaptiveEnabled: boolean,
   return { ok: true, req };
 }
 
-type Gates = { resolved: ReturnType<typeof resolveExecutable> & { ok: true }; caps: Capabilities; entries: ScopeEntry[] };
+type Gates = { resolved: ReturnType<typeof resolveExecutable> & { ok: true }; caps: Capabilities; entries: ScopeEntry[]; agyId?: string };
 
 /** Marca como indisponíveis os candidatos do mesmo cliente do cérebro sem independência comprovada. */
 function markBrainUnavailable<C extends { executor: Provider; model: string | null; available: boolean }>(list: C[], req: DelegationRequest, catalog: Catalog | null): C[] {
@@ -279,6 +279,7 @@ function runGates(
   // execução na worktree usam exatamente o mesmo.
   const resolved = req.executor === "gemini" ? { ...found, ...launcherFor(found, projectRoot) } : found;
   const { env: probeEnv } = childEnv(env);
+  const agyBefore = req.executor === "gemini" ? launcherIdentity(resolved) : undefined;
   const caps = req.executor === "claude" ? probe(resolved, ["--help"], CLAUDE_FLAGS, probeEnv)
     : req.executor === "gemini" ? probeAgy(resolved, env, gem.platform ?? process.platform, projectRoot)
     : probe(resolved, ["exec", "--help"], CODEX_EXEC_FLAGS, probeEnv);
@@ -287,6 +288,11 @@ function runGates(
   if (req.executor === "gemini" && !isVerifiedAgy(caps.rawVersion ?? null, gem.platform ?? process.platform, gem.verified)) {
     return { ok: false, reason: `versão ${agyVersionLabel(caps.rawVersion)} do agy não verificada nesta plataforma; ${AGY_UNVERIFIED_HINT}; rode a bateria de contenção antes de liberar` };
   }
+  // A versão vale para o binário que respondeu: trocado durante a sonda, não há versão verificada.
+  const agyId = req.executor === "gemini" ? launcherIdentity(resolved) : undefined;
+  if (agyId !== agyBefore) return { ok: false, reason: "o executável do agy mudou durante a sonda de versão; rode de novo" };
+  // Sem identidade do executável (":-") a conferência antes do spawn nada provaria: recusa.
+  if (agyId && agyId.split("|")[0]!.endsWith(":-")) return { ok: false, reason: "não deu para identificar o executável do agy no disco" };
   if (caps.missingRequired.length) {
     return { ok: false, reason: `versão ${caps.version ?? "desconhecida"} do ${req.executor} não anuncia recursos obrigatórios: ${caps.missingRequired.join(", ")}` };
   }
@@ -316,7 +322,7 @@ function runGates(
     return { ok: false, reason: "o Claude Code não gera imagens raster; use um executor com image_generation (duo models)" };
   }
 
-  return { ok: true, gates: { resolved, caps, entries: scope.entries } };
+  return { ok: true, gates: { resolved, caps, entries: scope.entries, ...(agyId ? { agyId } : {}) } };
 }
 
 function normalizeClaimed(execCwd: string, p: string): string {
@@ -711,7 +717,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
         store.telemetry({ event: "task_blocked", runId: run.runId, taskId: task.taskId, executor: task.executor, reason: gate.reason });
         return { exitCode: EXIT.blocked, summary: summarize(task) };
       }
-      const { resolved, caps, entries } = gate.gates;
+      const { resolved, caps, entries, agyId } = gate.gates;
       task.tags = deriveTags(projectRoot, entries, adaptive);
       const execCatalog = catalog?.providers[task.executor];
       if (execCatalog?.stale && (task.model.requested || task.needs.includes("image_generation"))) {
@@ -753,7 +759,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
       try {
         const timeoutSec = opts.timeoutSecOverride ?? req.limits?.timeoutSec ?? cfg.limits.timeoutSec;
         const codexHome = env.CODEX_HOME ?? join(authPaths.home, ".codex");
-        out = await execute({ req: execReq, task, run, cfg, store, projectRoot, env, authPaths, lock, resolved, caps, entries, resuming, adaptive, catalog, chainId: rootId, timeoutSec, codexHome, excludePaths: chain.snapshotExcludedPaths ?? [], ...(opts.signal ? { signal: opts.signal } : {}), ...(opts.gemini ? { gemini: opts.gemini } : {}), cleanups });
+        out = await execute({ req: execReq, task, run, cfg, store, projectRoot, env, authPaths, lock, resolved, caps, entries, ...(agyId ? { agyId } : {}), resuming, adaptive, catalog, chainId: rootId, timeoutSec, codexHome, excludePaths: chain.snapshotExcludedPaths ?? [], ...(opts.signal ? { signal: opts.signal } : {}), ...(opts.gemini ? { gemini: opts.gemini } : {}), cleanups });
       } finally {
         for (const fn of cleanups) { try { fn(); } catch { /* liberação nunca impede o resultado */ } }
         lock.release();
@@ -860,6 +866,8 @@ type ExecCtx = {
   authPaths: AuthPaths;
   lock: ExecutorSlots;
   resolved: Gates["resolved"];
+  /** Identidade do lançador do agy na verificação da versão (gemini). */
+  agyId?: string;
   caps: Capabilities;
   entries: ScopeEntry[];
   resuming: boolean;
@@ -948,20 +956,27 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
       if (problem) return block(problem);
     }
     // Raiz do estado pela plataforma real (a mesma que o apply usa para remover); a injetada só muda o perfil.
-    const chainDir = chainStateDir(projectRoot, ctx.chainId, env);
+    let chainDir: string;
+    try { chainDir = chainStateDir(projectRoot, ctx.chainId, env); }
+    catch (e) { return block(`estado privado do gemini: ${(e as Error).message}`); }
     task.geminiStateDir = chainDir;
     task.geminiChainId = ctx.chainId;
     releaseClaim = claimChainState(chainDir);
     ctx.cleanups?.push(releaseClaim);
-    sweepStaleAttempts(chainDir);
-    const { home } = createPrivateHome(chainDir, env, ctx.gemini?.platform ?? process.platform);
+    // Estado retomado com link ou junção (recusa esperada): bloqueio registrado, nunca exceção depois de salvar a task.
+    let home: string;
+    try {
+      sweepStaleAttempts(chainDir);
+      home = createPrivateHome(chainDir, env, ctx.gemini?.platform ?? process.platform).home;
+    } catch (e) { return block(`estado privado do gemini: ${(e as Error).message}`); }
     // Worktree criada para outro executor (troca no --resume): o .agents do gate nunca entra no patch.
     if (!(task.worktreeLinks ?? []).includes(".agents")) { task.worktreeLinks = [...(task.worktreeLinks ?? []), ".agents"]; store.saveTask(task); }
     const links = (task.worktreeLinks ?? []).filter((l) => l !== ".agents");
     const t = resolveGeminiTargets(execCwd, isWriteKind(task.kind) ? entries.map((e) => ({ rel: e.rel, isDir: e.isDir })) : [], links);
     if (!t.ok) return block(`alvos do gemini: ${t.reason}`);
     for (const target of t.targets) for (const d of target.missingAncestors) mkdirSync(d, { recursive: true });
-    const attempt = attemptTmpDir(chainDir);
+    let attempt: ReturnType<typeof attemptTmpDir>;
+    try { attempt = attemptTmpDir(chainDir); } catch (e) { return block(`estado privado do gemini: ${(e as Error).message}`); }
     ctx.cleanups?.push(() => attempt.cleanup());
     let files: ReturnType<typeof writeGateFiles>;
     try {
@@ -978,7 +993,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
       const prof = buildProfile({ worktreeRoot: execCwd, targets: t.targets, denyGlobs: cfg.scope.deny, privateHome: home, tmpDir: attempt.path, gateLog: files.logPath });
       if (!prof.ok) return block(`perfil sandbox-exec: ${prof.reason}`);
       profilePath = join(home, "duo-gate", "profile.sb");
-      writeFileSync(profilePath, prof.profile);
+      replaceFile(profilePath, prof.profile, 0o644);
     }
     gemPrep = { home, attempt, logPath: files.logPath, profilePath };
   }
@@ -1036,7 +1051,9 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   // Valida o plano efetivo: flags ausentes não excluem fontes, e a worktree
   // pode carregar settings diferentes das que estavam no diretório do cérebro.
   const sourceIndex = plan.args.indexOf("--setting-sources");
-  const auth = gemPrep ? geminiAuthPreflight(ctx.resolved, plan.env, cfg, gemPrep.profilePath, { cwd: gemPrep.attempt.path, platform: ctx.gemini?.platform ?? process.platform, privateRoots: [gemPrep.home, gemPrep.attempt.path] }) : await checkAuth(task.executor, ctx.resolved, cfg, { ...ctx.authPaths, projectRoot: plan.cwd }, plan.env, {
+  // O agy da checagem de login (agy models, com o HOME privado da cadeia) também tem de ser o binário verificado.
+  if (gemPrep && ctx.agyId && launcherIdentity(ctx.resolved) !== ctx.agyId) return block("o executável do agy mudou desde a verificação da versão (atualização externa?); rode de novo para verificar a versão nova");
+  const auth = gemPrep ? geminiAuthPreflight(ctx.resolved, plan.env, cfg, gemPrep.profilePath, { cwd: gemPrep.attempt.path, platform: ctx.gemini?.platform ?? process.platform, privateRoots: [gemPrep.home, gemPrep.attempt.path], ...(ctx.agyId ? { launcherId: ctx.agyId } : {}) }) : await checkAuth(task.executor, ctx.resolved, cfg, { ...ctx.authPaths, projectRoot: plan.cwd }, plan.env, {
     settingSources: sourceIndex < 0 ? "" : plan.args[sourceIndex + 1] ?? "",
     ignoreUserConfig: plan.args.includes("--ignore-user-config"),
     effectiveCodexConfig,
@@ -1063,12 +1080,6 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     try { finishDrift(store, task, env, { executorAlive: !!task.pids.child && isPidAlive(task.pids.child), marker: driftMarker }); }
     catch { failDrift(task, driftAttempt); }
   };
-  // Última olhada antes do spawn: a checagem de login (agy models) pode levar até 30 s, e um arquivo novo nesse meio
-  // tempo seria carregado pelo agy da worktree.
-  if (gemPrep && (ctx.gemini?.platform ?? process.platform) === "win32") {
-    const problem = agyWorktreeConfigProblem(plan.cwd);
-    if (problem) return blockBeforeSpawn(problem);
-  }
   writeJsonAtomic(join(task.artifactsDir, "invocation.json"), redactDeep({ command: plan.command, args: plan.args, cwd: plan.cwd, enforced: plan.enforced }));
 
   // Toda execução marca a passagem para o spawn antes de contar a invocação: se a ponte morrer entre o spawn e o
@@ -1076,6 +1087,14 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   // o executor não sobe e nenhuma invocação é cobrada.
   try { lock.markSpawning(plan); }
   catch (error) { return blockBeforeSpawn(`vaga do executor indisponível antes do spawn: ${(error as Error).message}`); }
+  // Última olhada antes do spawn, depois de toda espera (login de até 30 s, vaga de até 5 s): uma config nova na
+  // worktree seria carregada pelo agy, e um agy atualizado por fora não é a versão verificada.
+  if (gemPrep) {
+    const problem = (ctx.gemini?.platform ?? process.platform) === "win32" ? agyWorktreeConfigProblem(plan.cwd) : null;
+    if (problem) return blockBeforeSpawn(problem);
+    try { assertNoPrivateMcp(gemPrep.home); } catch (e) { return blockBeforeSpawn((e as Error).message); }
+    if (ctx.agyId && launcherIdentity(ctx.resolved) !== ctx.agyId) return blockBeforeSpawn("o executável do agy mudou desde a verificação da versão (atualização externa?); rode de novo para verificar a versão nova");
+  }
   let policyReason: string | null = null;
   store.updateRun(run.runId, (fresh) => {
     policyReason = policyBlockReason(req, cfg, fresh);
@@ -1147,6 +1166,17 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
       try { if (store.loadRun(run.runId)?.cancelled) nativeAbort.abort(); } catch { /* próximo ciclo */ }
     }, 300)
     : null;
+  // Fronteira real do spawn: depois de toda gravação e espera (updateRun pode tentar de novo sob disputa). Recusa aqui
+  // fica cobrada (os contadores do store só sobem): o caso exige trocar o binário numa janela de milissegundos e
+  // gastar uma invocação é o lado seguro.
+  const privateMcp = (home: string): string | null => { try { assertNoPrivateMcp(home); return null; } catch (e) { return (e as Error).message; } };
+  const lastLook = gemPrep ? (((ctx.gemini?.platform ?? process.platform) === "win32" ? agyWorktreeConfigProblem(plan.cwd) : null)
+    ?? privateMcp(gemPrep.home)
+    ?? (ctx.agyId && launcherIdentity(ctx.resolved) !== ctx.agyId ? "o executável do agy mudou desde a verificação da versão (atualização externa?); rode de novo para verificar a versão nova" : null)) : null;
+  if (lastLook) {
+    if (cancelWatch) clearInterval(cancelWatch);
+    return blockBeforeSpawn(lastLook);
+  }
   try {
     result = await runProcess({
       command: plan.command,

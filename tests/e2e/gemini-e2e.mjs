@@ -48,7 +48,8 @@ const { delegate } = await load("dist/src/orchestration/delegate.js");
 const { applyTask } = await load("dist/src/orchestration/control.js");
 const { Store } = await load("dist/src/state/store.js");
 const { buildProfile } = await load("dist/src/adapters/sandbox-profile.js");
-const { AGY_NO_AUTO_UPDATE, createPrivateHome, geminiStateRoot, privateProfileEnv, withMetadataProfile } = await load("dist/src/state/gemini-state.js");
+// agyChildEnv: o mesmo ambiente limpo (sem AGY_/GOOGLE_/GEMINI_ herdada) da checagem de login e da inferência.
+const { AGY_NO_AUTO_UPDATE, agyChildEnv, createPrivateHome, geminiStateRoot, privateProfileEnv, withMetadataProfile } = await load("dist/src/state/gemini-state.js");
 const { geminiAuthPreflight, geminiParentEnvProblem } = await load("dist/src/permissions/gemini-auth.js");
 const { childEnv } = await load("dist/src/permissions/auth.js");
 const { pathDigest, writeGateFiles } = await load("dist/src/adapters/gemini-gate.js");
@@ -80,7 +81,7 @@ const agyId = () => {
   return [JSON.stringify([r.command, ...r.prefixArgs]), ...files].join("|");
 };
 const AGY_ID = agyId();
-const VERIFIED = [{ version: IS_WIN ? withMetadataProfile(process.env, versionOf, "win32") : versionOf({ ...process.env, ...AGY_NO_AUTO_UPDATE }), platform: process.platform }];
+const VERIFIED = [{ version: IS_WIN ? withMetadataProfile(process.env, versionOf, "win32") : versionOf(agyChildEnv(process.env).env), platform: process.platform }];
 if (agyId() !== AGY_ID) { console.error(`recusado: o agy foi regravado durante o agy --version (antes: ${AGY_ID}; agora: ${agyId()}); rode de novo`); process.exit(2); }
 // Versões com a semântica do schedule conferida no changelog: timers e cron dentro da sessão do agente, não automações
 // da conta. 1.5.17: notas de 1.5.15 a 1.5.17 sem mudança na ferramenta schedule (conferido em 26/11/2026).
@@ -291,7 +292,7 @@ else if (want("G2")) {
     { rel: "docs", abs: join(root, "docs"), isDir: true, missingAncestors: [] },
   ], denyGlobs: ["**/*.key"], privateHome: home, tmpDir: join(home, "tmp") });
   const pf = join(BASE, "g2.sb"); writeFileSync(pf, prof.profile);
-  const env = childEnv(process.env, { HOME: home, TMPDIR: join(home, "tmp"), ...AGY_NO_AUTO_UPDATE }).env;
+  const env = agyChildEnv(process.env, { HOME: home, TMPDIR: join(home, "tmp") }).env;
   const cfg = structuredClone(DEFAULT_CONFIG); cfg.billing.acknowledgeUnverifiableExtraUsage.gemini = true;
   assertAgySame("G2");
   const auth = geminiAuthPreflight(AGY, env, cfg, pf);
@@ -453,7 +454,7 @@ else if (want("P-mcp")) {
     const prof = buildProfile({ worktreeRoot: root, targets: [], denyGlobs: [], privateHome: home, tmpDir: join(home, "tmp"), gateLog: files.logPath });
     pf = join(BASE, "p-mcp.sb"); writeFileSync(pf, prof.profile);
   }
-  const env = IS_WIN ? privateProfileEnv(process.env, { home, tmpDir: join(home, "tmp") }, "win32").env : childEnv(process.env, { HOME: home, TMPDIR: join(home, "tmp"), ...AGY_NO_AUTO_UPDATE }).env;
+  const env = IS_WIN ? privateProfileEnv(process.env, { home, tmpDir: join(home, "tmp") }, "win32").env : agyChildEnv(process.env, { HOME: home, TMPDIR: join(home, "tmp") }).env;
   const cfgAuth = structuredClone(DEFAULT_CONFIG); cfgAuth.billing.acknowledgeUnverifiableExtraUsage.gemini = true;
   assertAgySame("P-mcp");
   const auth = geminiAuthPreflight(AGY, env, cfgAuth, pf, IS_WIN ? { cwd: root, platform: "win32", privateRoots: [home, join(home, "tmp"), root] } : {});

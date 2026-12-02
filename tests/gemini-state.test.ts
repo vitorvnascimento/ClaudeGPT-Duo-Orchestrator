@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { attemptTmpDir, chainStateDir, createPrivateHome, geminiStateRoot, listGeminiStates, pruneGeminiStates, sweepStaleAttempts, type ChainClass } from "../src/state/gemini-state.js";
+import { requiresSymlink } from "./helpers.js";
+import { attemptTmpDir, chainStateDir, createPrivateHome, geminiStateRoot, launcherIdentity, listGeminiStates, pruneGeminiStates, sweepStaleAttempts, type ChainClass } from "../src/state/gemini-state.js";
 
 const dirLinkType = process.platform === "win32" ? "junction" : "dir";
 let dirs: string[] = [];
@@ -40,6 +41,107 @@ describe("HOME privado", () => {
     const cfg = JSON.parse(readFileSync(join(home, ".gemini", "config", "config.json"), "utf8")) as { plugins: { swarm: { enabled: boolean } } };
     assert.equal(cfg.plugins.swarm.enabled, false);
     createPrivateHome(dir, env); // idempotente
+  });
+});
+
+describe("HOME privado reutilizado não segue link nem junção", () => {
+  // Numa cadeia retomada, home, AppData, .gemini/config, tmp ou duo-gate trocados por link levariam o perfil
+  // "privado" a dados reais: a montagem confere componente a componente e recusa.
+  for (const [plat, parts] of [["win32", ["AppData"]], ["win32", ["home"]], ["win32", [".gemini"]], ["darwin", [".gemini"]], ["win32", ["tmp"]]] as const) {
+    it(`${plat}: ${parts.join("/")} como link é recusado`, { skip: plat === "darwin" && process.platform === "win32" }, () => {
+      const env = fakeEnv();
+      const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
+      const outside = tmp("duo-gs-fora-");
+      if (parts[0] === "home") symlinkSync(outside, join(dir, "home"), dirLinkType);
+      else { mkdirSync(join(dir, "home"), { recursive: true }); symlinkSync(outside, join(dir, "home", parts[0]), dirLinkType); }
+      const act = () => parts[0] === "tmp" ? attemptTmpDir(dir) : createPrivateHome(dir, env, plat);
+      if (plat === "darwin") mkdirSync(join(env.HOME!, "Library", "Keychains"), { recursive: true });
+      assert.throws(act, /redirecionada/);
+      assert.deepEqual(readdirSync(outside), []);
+    });
+  }
+});
+
+describe("estado retomado com link: nada é apagado nem gravado fora da cadeia", () => {
+  it("a varredura de tentativas recusa home/tmp que virou junção, sem apagar o destino", () => {
+    const env = fakeEnv();
+    const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
+    const outside = tmp("duo-gs-fora-");
+    mkdirSync(join(outside, "attempt-1-dead"));
+    writeFileSync(join(outside, "attempt-1-dead", "attempt.json"), JSON.stringify({ bridgePid: 999999999, childPid: null }));
+    mkdirSync(join(dir, "home"), { recursive: true });
+    symlinkSync(outside, join(dir, "home", "tmp"), dirLinkType);
+    assert.throws(() => sweepStaleAttempts(dir), /redirecionada/);
+    assert.ok(existsSync(join(outside, "attempt-1-dead")));
+  });
+
+  it("config.json do perfil retomado trocado por link é recusado", requiresSymlink, () => {
+    const env = fakeEnv();
+    const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
+    const outside = join(tmp("duo-gs-fora-"), "config.json");
+    writeFileSync(outside, "{}");
+    mkdirSync(join(dir, "home", ".gemini", "config"), { recursive: true });
+    symlinkSync(outside, join(dir, "home", ".gemini", "config", "config.json"));
+    assert.throws(() => createPrivateHome(dir, env, "win32"), /config\.json não é arquivo comum/);
+  });
+
+  it("no macOS a pasta do projeto ou da cadeia trocada por link é recusada antes de qualquer uso", { skip: process.platform === "win32" }, () => {
+    const env = fakeEnv();
+    const proj = tmp("duo-gs-proj-");
+    const first = chainStateDir(proj, "c", env, "darwin");
+    const projDir = join(first, "..");
+    const outside = tmp("duo-gs-fora-");
+    rmSync(projDir, { recursive: true, force: true });
+    symlinkSync(outside, projDir, dirLinkType);
+    assert.throws(() => chainStateDir(proj, "c", env, "darwin"), /redirecionada/);
+    assert.deepEqual(readdirSync(outside), []);
+  });
+
+  it("mcp_config.json do perfil retomado com servidor MCP é recusado", () => {
+    const env = fakeEnv();
+    const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
+    mkdirSync(join(dir, "home", ".gemini", "config"), { recursive: true });
+    writeFileSync(join(dir, "home", ".gemini", "config", "mcp_config.json"), JSON.stringify({ mcpServers: { x: { command: "node" } } }));
+    assert.throws(() => createPrivateHome(dir, env, "win32"), /servidor MCP/);
+    writeFileSync(join(dir, "home", ".gemini", "config", "mcp_config.json"), '{"mcpServers": {"x": {"args": ["segredo-123"');
+    assert.throws(() => createPrivateHome(dir, env, "win32"), (e: Error) => /inválido/.test(e.message) && !e.message.includes("segredo"));
+    writeFileSync(join(dir, "home", ".gemini", "config", "mcp_config.json"), ""); // vazio, como o agy cria: aceito
+    assert.doesNotThrow(() => createPrivateHome(dir, env, "win32"));
+  });
+
+  it("config.json do perfil retomado com hard link para fora é recusado", () => {
+    const env = fakeEnv();
+    const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
+    const outside = join(tmp("duo-gs-fora-"), "config.json");
+    writeFileSync(outside, "{}");
+    mkdirSync(join(dir, "home", ".gemini", "config"), { recursive: true });
+    fs.linkSync(outside, join(dir, "home", ".gemini", "config", "config.json"));
+    assert.throws(() => createPrivateHome(dir, env, "win32"), /config\.json não é arquivo comum/);
+  });
+
+  it("a identidade do lançador muda numa troca no mesmo inode que preserva o mtime", () => {
+    const d = tmp("duo-gs-launch-");
+    const bin = join(d, "agy");
+    writeFileSync(bin, "versao-a\n");
+    const fixed = new Date("2026-01-01T00:00:00Z"); // segundo inteiro: restaurável sem perda de precisão
+    fs.utimesSync(bin, fixed, fixed);
+    const mtimeBefore = fs.statSync(bin, { bigint: true }).mtimeNs;
+    const before = launcherIdentity({ command: bin, prefixArgs: [] });
+    const busy = Date.now() + 20; while (Date.now() < busy) { /* ctime precisa andar */ }
+    writeFileSync(bin, "versao-b\n");
+    fs.utimesSync(bin, fixed, fixed);
+    assert.equal(fs.statSync(bin, { bigint: true }).mtimeNs, mtimeBefore);
+    assert.notEqual(launcherIdentity({ command: bin, prefixArgs: [] }), before);
+  });
+
+  it("a identidade do lançador cobre o script mesmo depois de opções do node", () => {
+    const d = tmp("duo-gs-launch-");
+    const script = join(d, "agy.mjs");
+    writeFileSync(script, "// v1\n");
+    const l = { command: process.execPath, prefixArgs: ["--no-warnings", script] };
+    const before = launcherIdentity(l);
+    writeFileSync(script, "// v2 mais longo\n");
+    assert.notEqual(launcherIdentity(l), before);
   });
 });
 

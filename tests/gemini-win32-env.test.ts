@@ -92,6 +92,27 @@ describe("perfil privado no Windows", () => {
     assert.deepEqual(privateProfileEnv(base, { home: "/h", tmpDir: "/t" }, "darwin"), childEnv(base, { HOME: "/h", TMPDIR: "/t", AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, "darwin"));
   });
 
+  it("o ambiente do agy perde toda variável AGY_/GOOGLE_/GEMINI_ herdada, de qualquer caixa (credencial fora da lista fixa)", () => {
+    const base = { PATH: "p", AGY_LLM_GATEWAY_API_KEY: "x", GOOGLE_CREDENTIALS: "x", gemini_api_key: "x", Google_Cloud_Project: "x", AGY_CLI_DISABLE_AUTO_UPDATE: "0", OTHER: "ok" };
+    for (const platform of ["darwin", "win32"] as const) {
+      const { env } = privateProfileEnv(base, { home: platform === "win32" ? "C:\\S\\home" : "/h", tmpDir: platform === "win32" ? "C:\\S\\tmp" : "/t" }, platform);
+      assert.deepEqual(Object.keys(env).filter((k) => /^(AGY_|GOOGLE_|GEMINI_)/i.test(k)), ["AGY_CLI_DISABLE_AUTO_UPDATE"], platform);
+      assert.equal(env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+      assert.equal(env.OTHER, "ok");
+    }
+  });
+
+  it("no macOS a sonda --help do agy também perde credenciais AGY_/GOOGLE_ herdadas", () => {
+    const d = mkdtempSync(join(tmpdir(), "duo-agy-cred-"));
+    const out = join(d, "env.txt");
+    const script = join(d, "agy.mjs");
+    writeFileSync(script, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(out)}, Object.keys(process.env).filter((k) => /^(AGY_|GOOGLE_|GEMINI_)/i.test(k)).sort().join(",")); console.log("usage");`);
+    try {
+      probeAgy({ ok: true, command: process.execPath, prefixArgs: [script] } as Parameters<typeof probeAgy>[0], { PATH: process.env.PATH ?? "", AGY_LLM_GATEWAY_API_KEY: "x", GOOGLE_CREDENTIALS: "x" }, "darwin", d);
+      assert.equal(readFileSync(out, "utf8"), "AGY_CLI_DISABLE_AUTO_UPDATE");
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
   it("no macOS a sonda --help do agy também roda com o updater desligado", () => {
     const d = mkdtempSync(join(tmpdir(), "duo-agy-noupd-"));
     const out = join(d, "env.txt");

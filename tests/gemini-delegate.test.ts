@@ -1,7 +1,8 @@
 // Delegação ao executor Gemini de ponta a ponta com o agy falso (sem rede, sem cota).
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -309,6 +310,20 @@ describe("delegação ao gemini", () => {
     assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
     const patch = readFileSync(join(task(s, out.summary.taskId).artifactsDir, "changes.patch"), "utf8");
     assert.ok(!patch.includes(".agents"));
+  });
+
+  // Atualização externa do agy entre a verificação da versão e o spawn: a tarefa bloqueia, o binário novo não roda.
+  it("an agy launcher swapped after the version check never runs the task", { skip: process.platform === "win32" }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "duo-agy-swap-"));
+    const link = join(dir, "agy"), other = join(dir, "outro-agy");
+    writeFileSync(other, "#!/bin/sh\nexit 9\n", { mode: 0o755 });
+    symlinkSync(FAKE_AGY, link);
+    try {
+      const s = setup({ executors: { gemini: { enabled: true, command: [link] } } });
+      const out = await run(s, req(), { FAKE_AGY_MODELS_SWAP: JSON.stringify([link, other]) });
+      assert.equal(out.summary.state, "blocked", JSON.stringify(out.summary));
+      assert.match(String(out.summary.outcome), /executável do agy mudou/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it("chain state is removed after apply", requiresSymlink, async () => {
@@ -631,6 +646,144 @@ describe("conferência pós-tarefa: falha fechado (revisão)", () => {
     symlinkSync(b, link, JUNCTION);
     finishDrift(store, t, s.env, { executorAlive: false, marker: m });
     assert.ok(task(s, t.taskId).drift?.changed.some((p) => p.startsWith(link)), JSON.stringify(task(s, t.taskId).drift));
+    assert.equal(task(s, t.taskId).drift?.incomplete, true, "o destino antigo, ainda de pé, não foi conferido de novo");
+  });
+
+  it("a resumed chain whose private tmp became a link blocks with the reason instead of throwing", { skip: process.platform === "win32" }, async () => {
+    const s = setup();
+    const first = await run(s, req(), { FAKE_AGY_AUTH: "apikey" }); // bloqueada no login: retomável, HOME privado criado
+    assert.equal(first.summary.state, "blocked", JSON.stringify(first.summary));
+    const t = task(s, first.summary.taskId);
+    const chainDir = t.geminiStateDir!;
+    rmSync(join(chainDir, "home", "tmp"), { recursive: true, force: true });
+    symlinkSync(s.tmp, join(chainDir, "home", "tmp"));
+    const out = await resume(s, String(t.taskId), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 5;\n" }) });
+    assert.equal(out.summary.state, "blocked", JSON.stringify(out.summary));
+    assert.match(String(out.summary.outcome), /estado privado do gemini/);
+    assert.deepEqual(readdirSync(s.tmp).filter((n) => n.startsWith("attempt-")), []);
+  });
+
+  it("a removed sibling link whose target was edited never yields a complete clean result", { skip: process.platform === "win32" }, async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const target = join(s.tmp, "alvo-editado");
+    assert.equal(spawnSync("git", ["worktree", "add", "-q", "--detach", target], { cwd: s.root, encoding: "utf8" }).status, 0);
+    const link = join(s.root, ".duo", "worktrees", "irma-editada");
+    symlinkSync(target, link, JUNCTION);
+    const m = startDrift(t, s.root, s.env, "attempt-edit");
+    writeFileSync(join(target, "src", "app.ts"), "export const app = 77;\n");
+    rmSync(link);
+    finishDrift(store, t, s.env, { executorAlive: false, marker: m });
+    const d = task(s, t.taskId).drift;
+    assert.ok(d?.changed.includes(link), JSON.stringify(d));
+    assert.equal(d?.incomplete, true, JSON.stringify(d));
+  });
+
+  it("a sibling link renamed during the attempt never yields a complete comparison of its contents", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const target = join(s.tmp, "alvo-renomeado");
+    assert.equal(spawnSync("git", ["worktree", "add", "-q", "--detach", target], { cwd: s.root, encoding: "utf8" }).status, 0);
+    const link = join(s.root, ".duo", "worktrees", "irma-velha");
+    symlinkSync(target, link, JUNCTION);
+    const m = startDrift(t, s.root, s.env, "attempt-rename");
+    writeFileSync(join(target, "src", "app.ts"), "export const app = 66;\n");
+    rmSync(link);
+    symlinkSync(target, join(s.root, ".duo", "worktrees", "irma-nova"), JUNCTION);
+    finishDrift(store, t, s.env, { executorAlive: false, marker: m });
+    assert.equal(task(s, t.taskId).drift?.incomplete, true, JSON.stringify(task(s, t.taskId).drift));
+  });
+
+  it("removing one of two aliases to the same sibling keeps the comparison complete through the survivor", { skip: process.platform === "win32" }, async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const target = join(s.tmp, "alvo-dois-nomes");
+    assert.equal(spawnSync("git", ["worktree", "add", "-q", "--detach", target], { cwd: s.root, encoding: "utf8" }).status, 0);
+    const a = join(s.root, ".duo", "worktrees", "alias-a"), b = join(s.root, ".duo", "worktrees", "alias-b");
+    symlinkSync(target, a, JUNCTION); symlinkSync(target, b, JUNCTION);
+    const m = startDrift(t, s.root, s.env, "attempt-alias2");
+    rmSync(a);
+    finishDrift(store, t, s.env, { executorAlive: false, marker: m });
+    const d = task(s, t.taskId).drift;
+    assert.ok(d?.changed.includes(a), JSON.stringify(d));
+    assert.equal(d?.incomplete, false, JSON.stringify(d));
+  });
+
+  it("renaming one of two aliases keeps the comparison complete through the unchanged alias", { skip: process.platform === "win32" }, async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const target = join(s.tmp, "alvo-alias-renomeado");
+    assert.equal(spawnSync("git", ["worktree", "add", "-q", "--detach", target], { cwd: s.root, encoding: "utf8" }).status, 0);
+    const a = join(s.root, ".duo", "worktrees", "alias-1"), b = join(s.root, ".duo", "worktrees", "alias-2");
+    symlinkSync(target, a, JUNCTION); symlinkSync(target, b, JUNCTION);
+    const m = startDrift(t, s.root, s.env, "attempt-alias-ren");
+    rmSync(a); symlinkSync(target, join(s.root, ".duo", "worktrees", "alias-3"), JUNCTION);
+    finishDrift(store, t, s.env, { executorAlive: false, marker: m });
+    const d = task(s, t.taskId).drift;
+    assert.ok(d?.changed.includes(a), JSON.stringify(d));
+    assert.equal(d?.incomplete, false, JSON.stringify(d));
+  });
+
+  it("a pending marker from before targetId existed still compares an unchanged checkout as complete", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const m = startDrift(t, s.root, s.env, "attempt-oldmarker");
+    for (const snap of Object.values(m.before.checkouts)) delete (snap as { targetId?: string }).targetId;
+    finishDrift(store, t, s.env, { executorAlive: false, marker: m });
+    const d = task(s, t.taskId).drift;
+    assert.deepEqual(d?.changed, [], JSON.stringify(d));
+    assert.equal(d?.incomplete, false, JSON.stringify(d));
+  });
+
+  it("a sibling worktree directory moved to another name leaves the comparison incomplete", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const sib = join(s.root, ".duo", "worktrees", "irma-movida");
+    assert.equal(spawnSync("git", ["worktree", "add", "-q", "--detach", sib], { cwd: s.root, encoding: "utf8" }).status, 0);
+    const m = startDrift(t, s.root, s.env, "attempt-move");
+    writeFileSync(join(sib, "src", "app.ts"), "export const app = 55;\n");
+    fs.renameSync(sib, join(s.root, ".duo", "worktrees", "irma-nova-nome"));
+    finishDrift(store, t, s.env, { executorAlive: false, marker: m });
+    assert.equal(task(s, t.taskId).drift?.incomplete, true, JSON.stringify(task(s, t.taskId).drift));
+  });
+
+  it("a sibling that loses its own .git is not observed as the main checkout", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const sib = join(s.root, ".duo", "worktrees", "irma-sem-git");
+    assert.equal(spawnSync("git", ["worktree", "add", "-q", "--detach", sib], { cwd: s.root, encoding: "utf8" }).status, 0);
+    const m = startDrift(t, s.root, s.env, "attempt-nogit");
+    rmSync(join(sib, ".git"));
+    writeFileSync(join(sib, "src", "app.ts"), "export const app = 88;\n");
+    finishDrift(store, t, s.env, { executorAlive: false, marker: m });
+    const d = task(s, t.taskId).drift;
+    assert.ok(d?.incomplete === true || (d?.changed ?? []).some((p) => p.startsWith(sib)), JSON.stringify(d));
+  });
+
+  it("a worktree config that turns from file into directory under a removed sibling link is reported", { skip: process.platform === "win32" }, async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const target = join(s.tmp, "alvo-cfg");
+    assert.equal(spawnSync("git", ["worktree", "add", "-q", "--detach", target], { cwd: s.root, encoding: "utf8" }).status, 0);
+    const link = join(s.root, ".duo", "worktrees", "irma-cfg");
+    symlinkSync(target, link, JUNCTION);
+    const cfgw = join(s.root, ".git", "worktrees", "alvo-cfg", "config.worktree");
+    writeFileSync(cfgw, "[core]\n");
+    const m = startDrift(t, s.root, s.env, "attempt-cfgdir");
+    rmSync(link);
+    rmSync(cfgw);
+    mkdirSync(cfgw);
+    finishDrift(store, t, s.env, { executorAlive: false, marker: m });
+    const d = task(s, t.taskId).drift;
+    assert.ok(d?.changed.includes(cfgw), JSON.stringify(d));
   });
 
   it("a new sibling link to an already watched sibling is reported", async () => {

@@ -22,7 +22,7 @@ import { extraUsage, tierOf } from "./tiers.js";
 import { runQuick } from "./process.js";
 import { classifyErrorText } from "./types.js";
 import { resolveExecutable, type Resolved } from "./resolve.js";
-import { AGY_NO_AUTO_UPDATE, agyConfigAbove, chainStateDir, claimChainState, createPrivateHome, launcherFor, newProbeDir, privateProfileEnv, removeProbeDir, withMetadataProfile } from "../state/gemini-state.js";
+import { agyChildEnv, agyConfigAbove, privateDir, chainStateDir, claimChainState, createPrivateHome, launcherFor, newProbeDir, privateProfileEnv, removeProbeDir, withMetadataProfile } from "../state/gemini-state.js";
 
 /** Capacidades que uma subtarefa pode exigir. "code" = qualquer modelo de texto/código. */
 export type Capability = "code" | "image_generation" | "computer_use";
@@ -457,8 +457,7 @@ async function discoverGemini(cfg: DuoConfig, cwd: string, baseEnv: NodeJS.Proce
     if (platform === "win32") {
       // Windows: perfil inteiro privado e uma pasta de trabalho nova e vazia a cada consulta, conferida contra config do
       // agy acima dela (o agy procura nas pastas acima). O script de um lançador relativo vira absoluto antes.
-      const tmp = join(home, "tmp");
-      mkdirSync(tmp, { recursive: true });
+      const tmp = privateDir(home, "tmp"); // perfil do catálogo reutilizado: uma junção aqui viraria TEMP/TMP do agy
       // Pasta de trabalho na raiz de sondas (com dono): se a limpeza falhar, sweepProbeDirs a recolhe depois.
       const work = newProbeDir(baseEnv, "duo-agy-work-", platform);
       try {
@@ -468,7 +467,7 @@ async function discoverGemini(cfg: DuoConfig, cwd: string, baseEnv: NodeJS.Proce
         const launch = launcherFor(resolved, cwd);
         r = runQuick(launch.command, [...launch.prefixArgs, "models"], { env: privateProfileEnv(baseEnv, { home, tmpDir: tmp }, platform).env, cwd: work, timeoutMs: 30_000, trace: { label: "catalog agy models", allowedRoots: [dir, work] } });
       } finally { removeProbeDir(work); }
-    } else r = runQuick(resolved.command, [...resolved.prefixArgs, "models"], { env: { ...env, HOME: home, ...AGY_NO_AUTO_UPDATE }, cwd, timeoutMs: 30_000 });
+    } else r = runQuick(resolved.command, [...resolved.prefixArgs, "models"], { env: agyChildEnv(baseEnv, { HOME: home }).env, cwd, timeoutMs: 30_000 });
   } catch (e) {
     const error = `HOME privado do catálogo indisponível (${(e as NodeJS.ErrnoException).code ?? "erro"})`;
     return { ok: false, source: "agy models", sourceKind: "none", error, attempts: [error], tools: [], models: [] };
@@ -519,7 +518,7 @@ export function cliVersions(cfg: DuoConfig, baseEnv: NodeJS.ProcessEnv, platform
       try {
         r = platform === "win32"
           ? withMetadataProfile(baseEnv, (e, cwd) => { const l = launcherFor(resolved, projectRoot); return runQuick(l.command, [...l.prefixArgs, "--version"], { env: e, cwd, trace: { label: "cliVersions agy --version", allowedRoots: [dirname(cwd)] } }); }, "win32")
-          : (() => { const l = launcherFor(resolved, projectRoot); return runQuick(l.command, [...l.prefixArgs, "--version"], { env: { ...env, ...AGY_NO_AUTO_UPDATE } }); })();
+          : (() => { const l = launcherFor(resolved, projectRoot); return runQuick(l.command, [...l.prefixArgs, "--version"], { env: agyChildEnv(baseEnv).env }); })();
       } catch { r = { ok: false, code: null, stdout: "", stderr: "" }; } // perfil de sondagem indisponível: versão desconhecida
       // Versão simples fica legível; qualquer outra saída (banner, conta) vira só um digest no models.json.
       const out = r.ok ? r.stdout.trim() : "";

@@ -9,7 +9,7 @@ import { hashPathStrict } from "../git.js";
 type Dict = Record<string, string>;
 /** indexGaps: caminhos sujos cujo lote do `ls-files -s` falhou (índice não observado, não comparado) */
 /** target: pasta real atrás do caminho (junção/link redirecionado para outra worktree no mesmo commit também muda). */
-export type CheckoutSnap = { head: string | null; files: Dict; index: Dict; indexGaps: string[]; hidden: string[]; target?: string };
+export type CheckoutSnap = { head: string | null; files: Dict; index: Dict; indexGaps: string[]; hidden: string[]; target?: string; targetId?: string };
 export type DriftSnapshot = {
   checkouts: Record<string, CheckoutSnap>;
   roots: Record<string, Dict | "absent">;
@@ -68,6 +68,12 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
   const fail = (what: string, r: { stderr: string; error?: string }) => { err(what, r); out.failed.push(co); out.blind = true; };
   // Caminho que não existe mais (irmã apagada, junção removida): ausente, não falha; o compareDrift acusa o sumiço.
   try { lstatSync(co); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return; }
+  // O git tem de reconhecer a própria pasta como checkout: sem o .git dela, ele subiria até o repositório de cima e o
+  // retrato seria o de outro checkout (irmã que perdeu o .git parecendo limpa).
+  const top = observe(co, ["rev-parse", "--show-toplevel"]);
+  let same = false;
+  try { same = top.ok && realpathSync.native(top.stdout.trim()) === realpathSync.native(co); } catch { /* não resolvível: diferente */ }
+  if (!same) return fail("rev-parse --show-toplevel (a pasta não é mais o próprio checkout)", top);
   const head = observe(co, ["rev-parse", "--verify", "--quiet", "HEAD"]);
   // código 1 sem stderr = repositório sem commits; qualquer outra falha é erro
   if (!head.ok && !(head.code === 1 && !head.stderr.trim() && !head.error)) return fail("rev-parse", head);
@@ -110,7 +116,10 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
   let target: string | undefined;
   // Sem alvo legível a identidade da junção não foi conferida: retrato incompleto (o apply pede --ack-drift).
   try { target = realpathSync.native(co); } catch (e) { out.errors.push(`${co}: alvo: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
-  out.checkouts[co] = { head: head.ok ? head.stdout.trim() : null, files, index, indexGaps, hidden, ...(target ? { target } : {}) };
+  // Identidade da pasta (dispositivo:inode): continuidade do checkout mesmo se outro ocupar o caminho antigo.
+  let targetId: string | undefined;
+  try { if (target) targetId = fileId(target); } catch { /* sem identidade: a cobertura cai no caminho */ }
+  out.checkouts[co] = { head: head.ok ? head.stdout.trim() : null, files, index, indexGaps, hidden, ...(target ? { target } : {}), ...(targetId ? { targetId } : {}) };
   // .git fica fora do status: config, config.worktree (também do checkout principal), info/exclude e o diretório
   // de hooks que o git usa de fato (core.hooksPath) entram como raízes
   const dirs = observe(co, ["rev-parse", "--git-dir", "--git-common-dir", "--git-path", "hooks", "--git-path", "info/sparse-checkout"]);
@@ -203,7 +212,8 @@ export function takeDriftSnapshot(opts: { checkouts: string[]; configRoots: stri
     // caso de a entrada virar pasta entre a checagem e a leitura.
     let dir = false;
     try { dir = statSync(root).isDirectory(); } catch { /* ausente: snapRoot registra */ }
-    if (dir) out.failed.push(root);
+    // Pasta que a regra de agora não percorre: registra só o tipo (troca arquivo->pasta aparece) e a cobertura perdida.
+    if (dir) { const m = dict(); m["."] = "d?"; out.roots[root] = m; out.errors.push(`${root}: pasta não percorrida na reconferência`); }
     else snapRoot(root, out, { skipIds: checkouts.ids, budget: HOOKS_DIR_BUDGET });
   }
   return out;

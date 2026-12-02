@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // agy (Antigravity CLI) simulado: `--version`, `--help`, `models` e o modo headless stream-json.
 // O headless reproduz uma gravação real de tests/fixtures/agy/ (FAKE_AGY_SCENARIO) ou um relatório válido.
-import { symlinkSync, chmodSync, appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { symlinkSync, chmodSync, appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -24,6 +24,8 @@ if (args[0] === "models") {
   log({ cmd: "agy-models", home: process.env.HOME });
   // Testes de corrida: cria um arquivo durante a checagem de login da delegação (a que roda na pasta da tentativa).
   if (process.env.FAKE_AGY_MODELS_TOUCH && /attempt-/.test(process.cwd())) writeFileSync(process.env.FAKE_AGY_MODELS_TOUCH, "");
+  // Troca do executável no meio da delegação: o link do lançador passa a apontar para outro arquivo.
+  if (process.env.FAKE_AGY_MODELS_SWAP && /attempt-/.test(process.cwd())) { const [link, target] = JSON.parse(process.env.FAKE_AGY_MODELS_SWAP); rmSync(link); symlinkSync(target, link); }
   if (process.env.HOME) {
     const d = join(process.env.HOME, ".gemini", "antigravity-cli", "log");
     mkdirSync(d, { recursive: true });

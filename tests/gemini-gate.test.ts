@@ -84,6 +84,19 @@ describe("decideToolCall", () => {
   });
 });
 
+describe("arquivos do gate numa cadeia retomada", () => {
+  it("allowlist.json trocado por link é substituído, nunca seguido", requiresSymlink, () => {
+    const wt = tmp("duo-gate-wt-"), home = tmp("duo-gate-home-"), outside = tmp("duo-gate-fora-");
+    const victim = join(outside, "alvo.txt");
+    writeFileSync(victim, "original\n");
+    mkdirSync(join(home, "duo-gate"));
+    symlinkSync(victim, join(home, "duo-gate", "allowlist.json"));
+    const files = writeGateFiles(wt, home, { worktreeRoot: wt, write: [], deny: [], readOnly: true }, { nodePath: process.execPath });
+    assert.equal(readFileSync(victim, "utf8"), "original\n");
+    assert.equal(fs.lstatSync(files.allowlistPath).isSymbolicLink(), false);
+  });
+});
+
 describe("links no caminho pedido", () => {
   it("link/.. is resolved through the link, never lexically", () => {
     const wt = tmp("duo-gate-wt-");

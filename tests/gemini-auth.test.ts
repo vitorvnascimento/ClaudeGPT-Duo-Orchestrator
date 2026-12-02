@@ -1,6 +1,6 @@
 // Login do executor Gemini: sinal sem segredo do log do agy, colhido num `agy models` (sem inferência).
 import { strict as assert } from "node:assert";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -8,6 +8,7 @@ import { DEFAULT_CONFIG } from "../src/config.js";
 import { packageRoot } from "../src/paths.js";
 import { authBlockReason } from "../src/permissions/auth.js";
 import { geminiAuthPreflight, geminiParentEnvProblem } from "../src/permissions/gemini-auth.js";
+import { requiresSymlink } from "./helpers.js";
 
 const FAKE = join(packageRoot(), "tests", "fixtures", "fake-agy.mjs");
 // Pelo node (no Windows o shebang do fixture não roda).
@@ -21,6 +22,18 @@ const work = (): { cwd: string } => ({ cwd: home() });
 const ack = (v: boolean) => { const c = structuredClone(DEFAULT_CONFIG); c.billing.acknowledgeUnverifiableExtraUsage.gemini = v; return c; };
 
 describe("preflight de login do gemini", () => {
+  it("refuses a private HOME whose antigravity-cli folder is a link, without deleting logs outside it", requiresSymlink, () => {
+    const h = home(), outside = home();
+    mkdirSync(join(outside, "log"));
+    writeFileSync(join(outside, "log", "real.log"), "x");
+    mkdirSync(join(h, ".gemini"));
+    symlinkSync(outside, join(h, ".gemini", "antigravity-cli"), process.platform === "win32" ? "junction" : "dir");
+    const a = geminiAuthPreflight(resolved, env(h), ack(true), null, work());
+    assert.equal(a.ok, false);
+    assert.match(a.detail, /redirecionad/);
+    assert.equal(existsSync(join(outside, "log", "real.log")), true);
+  });
+
   it("passes with the keyring consumer signal and acknowledgment", () => {
     const h = home();
     const a = geminiAuthPreflight(resolved, env(h), ack(true), null, work());

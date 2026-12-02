@@ -1,7 +1,7 @@
 // Conferência pós-tarefa do Gemini no Windows ligada à delegação, ao cancelamento e à recuperação.
 // Decisão do dono (2026-11-23, "Só avisa"): reporta, não falha a tarefa, não reverte nada; o apply pede --ack-drift.
 // Falha fechado: task.drift nasce "pending" antes do spawn e só vira "complete" com o fim do executor confirmado.
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isPidAlive } from "../adapters/process.js";
 import { duoDir } from "../paths.js";
@@ -216,6 +216,26 @@ export function finishDrift(store: Store, task: Task, env: NodeJS.ProcessEnv, op
   const fresh = [...(sameRoot || !foundRoot ? [] : [foundRoot]), ...foundSiblings.filter((c) => !known.has(resolve(c)))];
   const checkouts = marker.siblingErrors ? marker.checkouts : [...new Set([...marker.checkouts, ...fresh])];
   const { snap: after } = snapshot(checkouts, marker.configRoots, env, found.errors, Object.keys(marker.before.roots));
+  // Cobertura pelo alvo real: um destino visto no "antes" que ainda existe no disco tem de ter sido visto de novo (por
+  // qualquer entrada). Junção removida ou redirecionada com o destino de pé = edições nele sumiriam do relatório.
+  // O compareDrift pareia retratos pelo caminho da entrada: o destino só está coberto se a MESMA entrada voltou a
+  // apontar para ele (renomeada, removida ou redirecionada = conteúdo não comparado). Só ENOENT/ENOTDIR provam que
+  // o destino sumiu; erro de acesso pode esconder edições.
+  // Cobertura do conteúdo: o compareDrift pareia retratos pelo caminho da entrada. Um checkout do "antes" só foi
+  // comparado se ALGUMA entrada o viu nos dois retratos (mesmo inode quando os dois têm; senão, mesmo caminho real).
+  type Snap = { target?: string; targetId?: string };
+  const same = (a?: Snap, b?: Snap) => !!a && !!b && (a.targetId && b.targetId ? a.targetId === b.targetId : !!a.target && a.target === b.target);
+  const beforeKeys = Object.keys(marker.before.checkouts), afterKeys = Object.keys(after.checkouts);
+  const coveredBy = (snap: Snap) => beforeKeys.some((k) => same(marker.before.checkouts[k], snap) && same(after.checkouts[k], snap));
+  for (const co of beforeKeys) {
+    const snap = marker.before.checkouts[co];
+    if (!snap?.target || after.failed.includes(co) || coveredBy(snap)) continue;
+    // Reapareceu sob outra entrada (movido, redirecionado) ou o caminho ainda existe: conteúdo não comparado.
+    const elsewhere = afterKeys.some((k) => same(after.checkouts[k], snap));
+    let gone = false;
+    try { statSync(snap.target); } catch (e) { gone = ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? ""); }
+    if (elsewhere || !gone) after.errors.push(`${co}: o checkout visto antes (${snap.target}) não foi comparado de novo pela mesma entrada`);
+  }
   // O apply é relativo ao checkout principal: mesma grafia do retrato (o primeiro do marcador).
   const result = compareDrift(marker.before, after, appliesInWindow(store, task, Date.parse(marker.startedAt), Date.now(), marker.checkouts[0] ?? store.projectRoot));
   commit({ attemptId: marker.attemptId, status: "complete", ...result }, true);

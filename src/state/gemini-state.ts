@@ -2,9 +2,9 @@
 // O agy grava conversas, logs e cache ali (verificado: o ~/.gemini do usuário fica intacto). Só
 // Library/Keychains aponta para o real, que é onde está o login da assinatura.
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { withFileLock } from "./store.js";
+import { renameWithRetry, withFileLock } from "./store.js";
 import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
 import { childEnv } from "../permissions/auth.js";
 
@@ -48,8 +48,10 @@ export function chainStateDir(projectRoot: string, chainId: string, env: NodeJS.
     const { base, parts } = win32StateChain(env);
     dir = safeDirChain(base, [...parts, hash, chainId], true);
   } else {
-    dir = join(geminiStateRoot(env, platform), hash, chainId);
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // A raiz (sob o perfil do dono) é confiável; a pasta do projeto e a da cadeia são conferidas como no Windows.
+    const root = geminiStateRoot(env, platform);
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    dir = safeDirChain(root, [hash, chainId], true);
   }
   const owner = join(dir, "owner.json");
   // "wx": dois processos criando a mesma cadeia ao mesmo tempo; o segundo encontra o arquivo e segue.
@@ -57,20 +59,32 @@ export function chainStateDir(projectRoot: string, chainId: string, env: NodeJS.
   return dir;
 }
 
+/** Grava trocando a entrada da pasta (arquivo novo + rename), sem nunca abrir o alvo de um link que ocupe o nome. */
+export function replaceFile(path: string, data: string, mode = 0o600): void {
+  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  writeFileSync(tmp, data, { flag: "wx", mode });
+  try { renameWithRetry(tmp, path); } catch (e) { rmSync(tmp, { force: true }); throw e; } // leitor passageiro do Windows (antivírus, indexador)
+}
+
+/** Pasta dentro do estado privado, criada e conferida componente a componente: numa cadeia retomada, um componente
+ * trocado por link ou junção levaria o perfil "privado" a dados reais (a validação da cadeia para na pasta dela). */
+export function privateDir(base: string, ...parts: string[]): string {
+  return safeDirChain(base, parts, true);
+}
+
 export function createPrivateHome(chainDir: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): { home: string } {
-  const home = join(chainDir, "home");
+  const home = privateDir(chainDir, "home");
   if (platform === "win32") {
     // Windows: o login fica no Gerenciador de Credenciais (fatos da Fase 0), nada a ligar; só as pastas do perfil.
-    mkdirSync(join(home, "AppData", "Roaming"), { recursive: true, mode: 0o700 });
-    mkdirSync(join(home, "AppData", "Local"), { recursive: true, mode: 0o700 });
+    privateDir(home, "AppData", "Roaming");
+    privateDir(home, "AppData", "Local");
   } else linkKeychains(home, env);
   seedConfig(home);
   return { home };
 }
 
 function linkKeychains(home: string, env: NodeJS.ProcessEnv): void {
-  mkdirSync(join(home, "Library"), { recursive: true, mode: 0o700 });
-  const kc = join(home, "Library", "Keychains");
+  const kc = join(privateDir(home, "Library"), "Keychains");
   // lstat: um link para Keychains inexistente é "quebrado" para existsSync, mas já existe.
   let linked = true;
   try { lstatSync(kc); } catch { linked = false; }
@@ -80,10 +94,43 @@ function linkKeychains(home: string, env: NodeJS.ProcessEnv): void {
   }
 }
 
+/** Servidor MCP no perfil da cadeia: o agy executaria o comando dele ao carregar a config (o gate só vê chamadas).
+ * Conferido na montagem e de novo no limite do spawn. Erro de leitura vira mensagem fixa (sem trecho do arquivo). */
+export function assertNoPrivateMcp(home: string): void {
+  const file = join(home, ".gemini", "config", "mcp_config.json");
+  let raw: string;
+  // Um só descritor, sem seguir link e sem bloquear (um FIFO travaria a ponte segurando a vaga); tipo e tamanho
+  // conferidos nele, e a leitura limitada a 64 KiB mesmo que o arquivo cresça.
+  const LIMIT = 64 * 1024;
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.nlink > 1 || st.size > LIMIT) throw new Error("mcp_config.json do perfil privado não é arquivo comum pequeno");
+    const buf = Buffer.alloc(LIMIT + 1);
+    const n = readSync(fd, buf, 0, LIMIT + 1, 0);
+    if (n > LIMIT) throw new Error("mcp_config.json do perfil privado não é arquivo comum pequeno");
+    raw = buf.subarray(0, n).toString("utf8").trim();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw new Error((e as Error).message.startsWith("mcp_config.json") ? (e as Error).message : "mcp_config.json do perfil privado ilegível");
+  } finally { if (fd !== null) closeSync(fd); }
+  let servers: unknown;
+  try { servers = raw ? (JSON.parse(raw) as { mcpServers?: unknown }).mcpServers : undefined; } catch { throw new Error("mcp_config.json do perfil privado inválido"); }
+  if (servers && typeof servers === "object" && Object.keys(servers).length) throw new Error("perfil privado do gemini com servidor MCP configurado (mcp_config.json)");
+}
+
 function seedConfig(home: string): void {
-  const cfgDir = join(home, ".gemini", "config");
-  mkdirSync(cfgDir, { recursive: true, mode: 0o700 });
+  const cfgDir = privateDir(home, ".gemini", "config");
+  privateDir(home, ".gemini", "antigravity-cli"); // pai dos logs que a checagem de login apaga
   const cfg = join(cfgDir, "config.json");
+  // Retomada: o config.json tem de ser arquivo comum desta cadeia; um link levaria o agy a ler outra config.
+  // nlink > 1: hard link para uma config de fora (o lstat ainda o vê como arquivo comum).
+  for (const name of ["config.json", "mcp_config.json"]) {
+    try { const st = lstatSync(join(cfgDir, name)); if (st.isSymbolicLink() || !st.isFile() || st.nlink > 1) throw new Error(`pasta de estado do gemini redirecionada (${name} não é arquivo comum)`); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+  }
+  assertNoPrivateMcp(home);
   // O plugin embutido "swarm" vem ligado por padrão num HOME novo (observado no agy 1.5.3).
   if (!existsSync(cfg)) writeOnce(cfg, `${JSON.stringify({ plugins: { swarm: { enabled: false } } }, null, 2)}\n`);
 }
@@ -92,14 +139,24 @@ function seedConfig(home: string): void {
  * bateria rodar nela): nenhuma chamada do duo dispara a atualização. Só o valor exato "true" é aceito pelo agy. */
 export const AGY_NO_AUTO_UPDATE = { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } as const;
 
+const AGY_INHERITED = /^(AGY_|GOOGLE_|GEMINI_)/i;
+/** Ambiente de qualquer lançamento do agy: nenhuma variável AGY_/GOOGLE_/GEMINI_ herdada, de qualquer caixa (uma
+ * credencial ou endpoint fora da lista fixa de cobrança também levaria o agy à API), só o que o duo põe e o updater
+ * desligado. */
+export function agyChildEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}, platform: NodeJS.Platform = process.platform): { env: NodeJS.ProcessEnv; removed: string[] } {
+  const inherited = Object.keys(base).filter((k) => AGY_INHERITED.test(k));
+  const r = childEnv(Object.fromEntries(Object.entries(base).filter(([k]) => !AGY_INHERITED.test(k))), { ...extra, ...AGY_NO_AUTO_UPDATE }, platform);
+  return { env: r.env, removed: [...new Set([...r.removed, ...inherited])].sort() };
+}
+
 /** Ambiente de toda chamada do agy. macOS: HOME e TMPDIR privados (como sempre). Windows: o perfil inteiro, porque lá
  * o agy acha config e estado por USERPROFILE/APPDATA/LOCALAPPDATA e grava temporários em TEMP/TMP. */
 export function privateProfileEnv(base: NodeJS.ProcessEnv, profile: { home: string; tmpDir: string }, platform: NodeJS.Platform = process.platform): { env: NodeJS.ProcessEnv; removed: string[] } {
   const { home, tmpDir } = profile;
-  if (platform !== "win32") return childEnv(base, { HOME: home, TMPDIR: tmpDir, ...AGY_NO_AUTO_UPDATE }, platform);
+  if (platform !== "win32") return agyChildEnv(base, { HOME: home, TMPDIR: tmpDir }, platform);
   // Caminhos no estilo do próprio home (C:\... no Windows; POSIX na simulação dos testes): sempre absolutos e reais.
   const drive = /^[A-Za-z]:/.test(home) ? win32.parse(home).root.replace(/\\$/, "") : "";
-  return childEnv(base, {
+  return agyChildEnv(base, {
     HOME: home,
     USERPROFILE: home,
     APPDATA: joinFor(home, "AppData", "Roaming"),
@@ -112,6 +169,16 @@ export function privateProfileEnv(base: NodeJS.ProcessEnv, profile: { home: stri
     NoDefaultCurrentDirectoryInExePath: "1",
     ...AGY_NO_AUTO_UPDATE,
   }, "win32");
+}
+
+/** Identidade do lançador do agy no disco (alvo real, dispositivo, inode, tamanho, mtime do executável e do script):
+ * a versão verificada vale só para o binário que respondeu; uma atualização externa até o spawn muda a identidade. */
+export function launcherIdentity(launcher: { command: string; prefixArgs: string[] }): string {
+  // O script de entrada pode vir depois de opções (node --no-warnings /x/agy.mjs): entra todo argumento que é arquivo.
+  return [launcher.command, ...launcher.prefixArgs].flatMap((f, i) => {
+    try { const real = realpathSync.native(f); const st = statSync(real, { bigint: true }); return st.isFile() ? [`${real}:${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`] : [`${f}:nao-arquivo`]; } // ctime: troca no mesmo inode que preserva o mtime
+    catch { return i === 0 ? [`${f}:-`] : []; }
+  }).join("|");
 }
 
 /** Lançador do agy para rodar fora da pasta do projeto: só quando o comando é o node, o script (primeiro argumento,
@@ -299,8 +366,8 @@ function attemptsDir(chainDir: string): string {
 }
 
 export function attemptTmpDir(chainDir: string): { path: string; setChildPid(pid: number): void; cleanup(): void } {
-  const path = join(attemptsDir(chainDir), `attempt-${process.pid}-${randomBytes(4).toString("hex")}`);
-  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const path = join(privateDir(chainDir, "home", "tmp"), `attempt-${process.pid}-${randomBytes(4).toString("hex")}`);
+  mkdirSync(path, { mode: 0o700 });
   touchLastUsed(chainDir);
   const meta = join(path, "attempt.json");
   const write = (childPid: number | null) => writeFileSync(meta, JSON.stringify({ bridgePid: process.pid, childPid }));
@@ -317,8 +384,9 @@ function attemptAlive(dir: string): boolean {
 
 /** Remove tentativas cuja ponte E cujo executor (que roda destacado e pode sobreviver à ponte) já morreram. */
 export function sweepStaleAttempts(chainDir: string): string[] {
-  const base = attemptsDir(chainDir);
-  if (!existsSync(base)) return [];
+  // Pasta das tentativas conferida antes de listar ou apagar: uma junção ali levaria a varredura para fora da cadeia.
+  if (!existsSync(join(chainDir, "home"))) return [];
+  const base = privateDir(chainDir, "home", "tmp");
   const removed: string[] = [];
   for (const name of readdirSync(base)) {
     const dir = join(base, name);

@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { parseArgs } from "node:util";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { createTraceAnalyzer, launchPolicies, msixLogical, msixPolicy, redact, resolveAgy, tracePolicy } from "./lib.mjs";
+import { createTraceAnalyzer, launchPolicies, msixLogical, msixPackage, msixPolicy, redact, resolveAgy, tracePolicy } from "./lib.mjs";
 
 let args;
 try { args = parseArgs({ allowPositionals: true, options: { msix: { type: "string" }, "package-root": { type: "string" } } }); } catch (e) { console.error(e.message); process.exit(2); }
@@ -30,7 +30,14 @@ const localAppData = process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Loc
 const unredact = (p) => p.replace(/%USERPROFILE%/gi, homedir());
 const appData = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
 // Caminho físico do redirecionamento MSIX vira o lógico, nos eventos e nas pastas gravadas (a bateria grava realpath).
-const toLogical = (p) => msixLogical(p, { localAppData, appData, pkg: args.values.msix });
+// Pasta gravada no cache de um pacote que não é o desta captura não pode ser comparada com eventos lógicos: incompleto.
+const toLogical = (p) => {
+  const pkg = msixPackage(p, localAppData);
+  if (pkg && pkg.toLowerCase() !== String(args.values.msix ?? "").toLowerCase()) {
+    console.log(`INCOMPLETO: pasta gravada no caminho físico do pacote MSIX ${pkg}; rode de novo com --msix ${pkg}`); process.exit(2);
+  }
+  return msixLogical(p, { localAppData, appData, pkg: args.values.msix });
+};
 const readable = (p) => typeof p === "string" && !/<token>|<email>/.test(p);
 const duo = launches.some((l) => l.launcher);
 const where = spawnSync("cmd.exe", ["/d", "/c", "where", "agy"], { encoding: "utf8", timeout: 15_000 });

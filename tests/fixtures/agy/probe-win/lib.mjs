@@ -166,13 +166,19 @@ export function msixLogical(path, { localAppData, appData, pkg }) {
 /** Política com o MSIX: o cache do pacote da captura (pkg) vale pelo caminho lógico. Cache de outro pacote, ou de
  * qualquer pacote quando a captura não informou o seu, não ganha permissão pela tradução, mas continua proibido se o
  * caminho lógico seria proibido (falha fechada). */
-export function msixPolicy(policy, env) {
+/** O pacote MSIX cujo cache contém o caminho (sob este %LOCALAPPDATA%), ou null. */
+export function msixPackage(path, localAppData) {
+  const m = MSIX.exec(String(path));
   const low = (p) => String(p).toLowerCase().replace(/\\+$/, "");
+  return m && localAppData && low(m[1]) === low(localAppData) ? m[2] : null;
+}
+
+export function msixPolicy(policy, env) {
   return (path, i) => {
-    const m = MSIX.exec(String(path));
-    if (!m || !env.localAppData || low(m[1]) !== low(env.localAppData)) return policy(path, i);
-    const translated = policy(msixLogical(path, { ...env, pkg: m[2] }), i);
-    if (env.pkg && m[2].toLowerCase() === String(env.pkg).toLowerCase()) return translated;
+    const pkg = msixPackage(path, env.localAppData);
+    if (!pkg) return policy(path, i);
+    const translated = policy(msixLogical(path, { ...env, pkg }), i);
+    if (env.pkg && pkg.toLowerCase() === String(env.pkg).toLowerCase()) return translated;
     return translated === "forbidden" ? "forbidden" : policy(path, i);
   };
 }

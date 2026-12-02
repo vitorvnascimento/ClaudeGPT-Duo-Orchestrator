@@ -67,6 +67,12 @@ test("MSIX: só o pacote informado vira lógico, inclusive nas pastas gravadas; 
   // worktree de outro lançamento gravada pelo físico, lida pelo lógico: proibido
   const cross = analyze(both(`${phys("Claude_x")}\\duo-bateria\\run\\wt1\\a.ts`, `${LOCAL}\\duo-bateria\\run\\wt1\\a.ts`), res, msix);
   assert.equal(cross.status, 1, cross.stdout + cross.stderr);
+  // pasta gravada pelo físico sem --msix, ou com outro pacote: não dá para atribuir, INCOMPLETO
+  for (const flag of [[], ["--msix", "Outro_y"]]) {
+    const r = analyze(both(`${phys("Claude_x")}\\duo-bateria\\run\\wt1\\a.ts`, `${LOCAL}\\duo-bateria\\run\\wt1\\a.ts`), res, flag);
+    assert.equal(r.status, 2, flag.join(" ") + r.stdout + r.stderr);
+    assert.match(r.stdout + r.stderr, /INCOMPLETO.*--msix Claude_x/);
+  }
   // cache de outro pacote não herda a permissão
   const other = analyze(both(`${phys("Claude_x")}\\duo-bateria\\run\\wt1\\a.ts`, `${phys("Outro_y")}\\duo-bateria\\run\\wt2\\gemini.md`), res, msix);
   assert.equal(other.status, 1, other.stdout + other.stderr);

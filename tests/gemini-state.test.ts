@@ -190,6 +190,30 @@ describe("estado retomado com link: nada é apagado nem gravado fora da cadeia",
     assert.throws(() => assertNoPrivateMcp(home), /não é arquivo comum/);
   });
 
+  it("retomada aceita o hard link de rotação do agy no Windows (cli.log e log/cli-*.log, os dois no perfil)", () => {
+    const env = fakeEnv();
+    const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
+    const { home } = createPrivateHome(dir, env, "win32");
+    const cli = join(home, ".gemini", "antigravity-cli");
+    mkdirSync(join(cli, "log"), { recursive: true });
+    writeFileSync(join(cli, "log", "cli-20261202_134024.log"), "x");
+    fs.linkSync(join(cli, "log", "cli-20261202_134024.log"), join(cli, "cli.log"));
+    assert.doesNotThrow(() => createPrivateHome(dir, env, "win32"));
+  });
+
+  it("retomada recusa log do perfil com hard link para arquivo fora dele, mesmo com outro par interno", () => {
+    const env = fakeEnv();
+    const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
+    const { home } = createPrivateHome(dir, env, "win32");
+    const cli = join(home, ".gemini", "antigravity-cli");
+    mkdirSync(join(cli, "log"), { recursive: true });
+    const outside = join(tmp("duo-gs-fora-"), "segredo.txt");
+    writeFileSync(outside, "x");
+    fs.linkSync(outside, join(cli, "cli.log"));
+    fs.linkSync(outside, join(cli, "log", "cli-1.log")); // dois nomes dentro, um fora: nlink 3, só 2 vistos
+    assert.throws(() => createPrivateHome(dir, env, "win32"), /hard link em cli(-1)?\.log/);
+  });
+
   it("config.json do perfil retomado com hard link para fora é recusado", () => {
     const env = fakeEnv();
     const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);

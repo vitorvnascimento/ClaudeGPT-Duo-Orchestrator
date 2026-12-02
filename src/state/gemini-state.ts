@@ -106,16 +106,18 @@ export function createPrivateHome(chainDir: string, env: NodeJS.ProcessEnv = pro
 }
 
 /** Retomada: a árvore do perfil privado (conversas, cache, logs) não pode levar para fora dele. Link ou junção só
- * se for o do Keychain no macOS ou um link relativo sem ".." (o agy cria cli.log -> log/cli-*.log); arquivo com
- * hard link também é recusado (o lstat o vê como arquivo comum). */
+ * se for o do Keychain no macOS ou um link relativo sem ".." (o agy cria cli.log -> log/cli-*.log no macOS); arquivo
+ * com hard link só se todos os nomes dele estiverem na árvore (no Windows o agy liga cli.log ao log/cli-*.log por
+ * hard link); um nome fora, que o lstat veria como arquivo comum, recusa. */
 function assertPrivateTree(home: string, platform: NodeJS.Platform): void {
   const keychains = platform === "win32" ? null : join(home, "Library", "Keychains");
   let budget = 50_000;
+  const linked = new Map<string, { name: string; nlink: bigint; seen: bigint }>();
   const walk = (dir: string): void => {
     for (const n of readdirSync(dir)) {
       if (--budget < 0) throw new Error("perfil privado do gemini grande demais para conferir");
       const p = join(dir, n);
-      const st = lstatSync(p);
+      const st = lstatSync(p, { bigint: true });
       if (st.isSymbolicLink()) {
         if (p === keychains) continue;
         const to = readlinkSync(p);
@@ -126,10 +128,16 @@ function assertPrivateTree(home: string, platform: NodeJS.Platform): void {
         throw new Error(`pasta de estado do gemini redirecionada (link em ${n})`);
       }
       if (st.isDirectory()) walk(p);
-      else if (st.isFile() && st.nlink > 1) throw new Error(`pasta de estado do gemini redirecionada (hard link em ${n})`);
+      else if (st.isFile() && st.nlink > 1n) {
+        const key = `${st.dev}:${st.ino}`, seen = linked.get(key);
+        if (seen) seen.seen++; else linked.set(key, { name: n, nlink: st.nlink, seen: 1n });
+      }
     }
   };
   walk(home);
+  for (const { name, nlink, seen } of linked.values()) {
+    if (seen !== nlink) throw new Error(`pasta de estado do gemini redirecionada (hard link em ${name})`);
+  }
 }
 
 function linkKeychains(home: string, env: NodeJS.ProcessEnv): void {

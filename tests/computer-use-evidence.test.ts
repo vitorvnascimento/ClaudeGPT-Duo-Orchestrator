@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { findRollout, readBoundedRollout, readRolloutEvidence } from "../src/adapters/codex-rollout.js";
 import { canonicalAppId, ComputerUseCollector, sanitizeComputerUseLine } from "../src/adapters/computer-use-evidence.js";
+import { requiresSymlink } from "./helpers.js";
 
 const before = "2026-11-05T19:00:00.000Z";
 const at = "2026-11-05T20:00:00.000Z";
@@ -227,7 +228,7 @@ test("image data URL supported; unique screenshot count bounded to 20", t => {
   assert.ok(collector.finish().violations.includes("screenshot_count_limit_exceeded"));
 });
 
-test("existing artifacts are reused without overwrite; symlinks never followed", t => {
+test("existing artifacts are reused without overwrite; symlinks never followed", requiresSymlink, t => {
   const { collector, dir } = setup(t);
   const bytes = png(); const path = join(dir, `computer-use-${sha(bytes)}.png`);
   const target = join(dir, "target.txt"); writeFileSync(target, "PRIVATE"); symlinkSync(target, path);
@@ -482,7 +483,7 @@ test("screenshot quota spans resumes, permits duplicates at capacity, and counts
   assert.ok(resumedAgain.finish().violations.includes("screenshot_count_limit_exceeded"));
 });
 
-test("quota recognizes only hash-matching owned regular images and rejects artifact directory symlinks", t => {
+test("quota recognizes only hash-matching owned regular images and rejects artifact directory symlinks", requiresSymlink, t => {
   const { collector, dir } = setup(t);
   const target = join(dir, "PRIVATE-target"); writeFileSync(target, "PRIVATE");
   for (let i = 0; i < 21; i++) {

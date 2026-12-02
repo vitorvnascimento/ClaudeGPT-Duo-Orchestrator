@@ -8,7 +8,10 @@ import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { packageRoot } from "../src/paths.js";
 import { canonicalPath, decideToolCall, gateHookScriptPath, resolveGeminiTargets, writeGateFiles, type GateAllowlist } from "../src/adapters/gemini-gate.js";
+import { requiresSymlink } from "./helpers.js";
 
+const WINDOWS_HOST = process.platform === "win32";
+const dirLinkType = WINDOWS_HOST ? "junction" : "dir";
 let dirs: string[] = [];
 afterEach(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); dirs = []; });
 function tmp(prefix: string): string { const d = realpathSync(mkdtempSync(join(tmpdir(), prefix))); dirs.push(d); return d; }
@@ -86,7 +89,7 @@ describe("links no caminho pedido", () => {
     const wt = tmp("duo-gate-wt-");
     const out = tmp("duo-gate-out-");
     mkdirSync(join(out, "a")); writeFileSync(join(out, "secret"), "s");
-    mkdirSync(join(wt, "docs")); symlinkSync(join(out, "a"), join(wt, "docs", "l"));
+    mkdirSync(join(wt, "docs")); symlinkSync(join(out, "a"), join(wt, "docs", "l"), dirLinkType);
     const a: GateAllowlist = { worktreeRoot: wt, write: [{ rel: "docs", isDir: true }], deny: DENY, readOnly: false };
     // Concatenação literal: path.join colapsaria "l/.." antes do gate.
     const raw = `${wt}/docs/l/../secret`;
@@ -94,7 +97,7 @@ describe("links no caminho pedido", () => {
     assert.equal(canonicalPath(raw), join(out, "secret"));
     assert.equal(decideToolCall(call("read_file", { Path: "docs/l/../secret" }), a).decision, "deny", "relativo");
   });
-  it("a dangling committed link resolves to its target (outside → denied)", () => {
+  it("a dangling committed link resolves to its target (outside → denied)", requiresSymlink, () => {
     const wt = tmp("duo-gate-wt-");
     mkdirSync(join(wt, "docs"));
     symlinkSync("../../fora.txt", join(wt, "docs", "d"));
@@ -106,7 +109,7 @@ describe("links no caminho pedido", () => {
   it("a '..' after a missing component is refused (no lexical shortcut past an unchecked link)", () => {
     const wt = tmp("duo-gate-wt-");
     const out = tmp("duo-gate-out-");
-    mkdirSync(join(wt, "docs")); symlinkSync(out, join(wt, "docs", "l"));
+    mkdirSync(join(wt, "docs")); symlinkSync(out, join(wt, "docs", "l"), dirLinkType);
     const raw = `${wt}/missing/../docs/l/x`;
     assert.throws(() => canonicalPath(raw));
     const a: GateAllowlist = { worktreeRoot: wt, write: [{ rel: "docs", isDir: true }], deny: DENY, readOnly: false };
@@ -114,7 +117,7 @@ describe("links no caminho pedido", () => {
     assert.equal(decideToolCall(call("write_file", { Path: raw, Content: "x" }), a).decision, "deny");
     assert.equal(canonicalPath(`${wt}/missing/new.ts`), join(wt, "missing", "new.ts"), "sem '..' o resto inexistente é literal");
   });
-  it("a target spelled differently from the disk is refused with the real spelling; links are refused", () => {
+  it("a target spelled differently from the disk is refused with the real spelling; links are refused", requiresSymlink, () => {
     const wt = tmp("duo-gate-wt-");
     writeFileSync(join(wt, "README.md"), "r");
     symlinkSync("README.md", join(wt, "alias.md"));
@@ -139,16 +142,17 @@ describe("links no caminho pedido", () => {
     const home = tmp("duo-gate-home-");
     const files = writeGateFiles(wt, home, { worktreeRoot: wt, write: [], deny: DENY, readOnly: true }, { nodePath: process.execPath });
     const saved = JSON.parse(readFileSync(files.allowlistPath, "utf8")) as GateAllowlist;
-    fs.renameSync(wt, join(base, "wt-old")); symlinkSync(other, wt);
+    fs.renameSync(wt, join(base, "wt-old")); symlinkSync(other, wt, dirLinkType);
     assert.equal(decideToolCall(call("read_file", { Path: join(wt, "s.txt") }), saved).decision, "deny");
   });
-  it("a filesystem error while resolving a target becomes a refusal, not an exception", () => {
+  // O Windows pode devolver ENOENT para um filho de arquivo, em vez do ENOTDIR exigido pela fixture.
+  it("a filesystem error while resolving a target becomes a refusal, not an exception", { skip: WINDOWS_HOST }, () => {
     const wt = tmp("duo-gate-wt-");
     writeFileSync(join(wt, "README.md"), "r");
     const r = resolveGeminiTargets(wt, [{ rel: "README.md/child", isDir: false }], []);
     assert.equal(r.ok, false);
   });
-  it("a '..' after a link to a missing target is refused too", () => {
+  it("a '..' after a link to a missing target is refused too", requiresSymlink, () => {
     const wt = tmp("duo-gate-wt-");
     mkdirSync(join(wt, "docs")); mkdirSync(join(wt, "src"));
     symlinkSync("../gone", join(wt, "docs", "l"));
@@ -157,7 +161,7 @@ describe("links no caminho pedido", () => {
     const a: GateAllowlist = { worktreeRoot: wt, write: [{ rel: "src", isDir: true }], deny: DENY, readOnly: false };
     assert.equal(decideToolCall(call("write_file", { Path: raw, Content: "x" }), a).decision, "deny");
   });
-  it("a target whose missing ancestor is a dangling link is refused", () => {
+  it("a target whose missing ancestor is a dangling link is refused", requiresSymlink, () => {
     const wt = tmp("duo-gate-wt-");
     symlinkSync("/nao/existe/dir", join(wt, "gen"));
     assert.equal(resolveGeminiTargets(wt, [{ rel: "gen/x.ts", isDir: false }], []).ok, false);
@@ -205,7 +209,7 @@ describe("resolveGeminiTargets", () => {
   it("target through a linked dir (node_modules) is refused", () => {
     const wt = tmp("duo-gate-wt-");
     const outside = tmp("duo-gate-out-");
-    symlinkSync(outside, join(wt, "node_modules"));
+    symlinkSync(outside, join(wt, "node_modules"), dirLinkType);
     const r = resolveGeminiTargets(wt, [{ rel: "node_modules/pkg/x.js", isDir: false }], ["node_modules"]);
     assert.equal(r.ok, false);
   });
@@ -218,7 +222,7 @@ describe("resolveGeminiTargets", () => {
   it("target escaping the worktree after realpath is refused", () => {
     const wt = tmp("duo-gate-wt-");
     const outside = tmp("duo-gate-out-");
-    symlinkSync(outside, join(wt, "lnk"));
+    symlinkSync(outside, join(wt, "lnk"), dirLinkType);
     assert.equal(resolveGeminiTargets(wt, [{ rel: "lnk/a.txt", isDir: false }], []).ok, false);
     assert.equal(resolveGeminiTargets(wt, [{ rel: "../a.txt", isDir: false }], []).ok, false);
   });

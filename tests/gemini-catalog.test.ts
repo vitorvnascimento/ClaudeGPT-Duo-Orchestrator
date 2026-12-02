@@ -53,19 +53,24 @@ describe("catálogo do gemini", () => {
 });
 
 describe("descoberta do gemini", () => {
-  const FAKE = join(packageRoot(), "tests", "fixtures", "fake-agy.mjs");
+  const fakeAgy = [process.execPath, join(packageRoot(), "tests", "fixtures", "fake-agy.mjs")];
+  function catalogEnv(home: string) {
+    // O catálogo usa o perfil do host: Keychains no macOS e LOCALAPPDATA no Windows.
+    mkdirSync(join(home, "Library", "Keychains"), { recursive: true });
+    return { HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, "AppData", "Local"), PATH: "" };
+  }
   it("the catalog cache is rediscovered when gemini is enabled or the agy version changes", async () => {
     const { loadCatalog } = await import("../src/adapters/catalog.js");
     const { Store } = await import("../src/state/store.js");
     const base = realpathSync(mkdtempSync(join(tmpdir(), "duo-gem-cache-")));
     try {
-      const home = join(base, "home"); mkdirSync(join(home, "Library", "Keychains"), { recursive: true });
+      const home = join(base, "home");
       mkdirSync(join(base, "proj", ".duo"), { recursive: true });
       const store = new Store(join(base, "proj"));
       const log = join(base, "log.jsonl");
-      const env = { PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`, HOME: home, FAKE_LOG: log, FAKE_AGY_VERSION: "1.5.14" };
+      const env = { ...catalogEnv(home), FAKE_LOG: log, FAKE_AGY_VERSION: "1.5.14" };
       const calls = () => existsSync(log) ? readFileSync(log, "utf8").split("\n").filter((l) => l.includes('"agy-models"')).length : 0;
-      const off = structuredClone(DEFAULT_CONFIG); off.executors.gemini.command = [FAKE];
+      const off = structuredClone(DEFAULT_CONFIG); off.executors.gemini.command = fakeAgy;
       await loadCatalog(store, off, { env });
       assert.equal(calls(), 0);
       const on = structuredClone(off); on.executors.gemini.enabled = true;
@@ -123,11 +128,11 @@ describe("descoberta do gemini", () => {
     const { Store } = await import("../src/state/store.js");
     const base = realpathSync(mkdtempSync(join(tmpdir(), "duo-gem-cache-")));
     try {
-      const home = join(base, "home"); mkdirSync(join(home, "Library", "Keychains"), { recursive: true });
+      const home = join(base, "home");
       mkdirSync(join(base, "proj", ".duo"), { recursive: true });
       const store = new Store(join(base, "proj"));
-      const cfg = structuredClone(DEFAULT_CONFIG); cfg.executors.gemini.enabled = true; cfg.executors.gemini.command = [FAKE];
-      await loadCatalog(store, cfg, { env: { PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`, HOME: home, FAKE_AGY_VERSION: "1.5.14\nsigned in as pessoa@exemplo.com" } });
+      const cfg = structuredClone(DEFAULT_CONFIG); cfg.executors.gemini.enabled = true; cfg.executors.gemini.command = fakeAgy;
+      await loadCatalog(store, cfg, { env: { ...catalogEnv(home), FAKE_AGY_VERSION: "1.5.14\nsigned in as pessoa@exemplo.com" } });
       const saved = readFileSync(catalogPath(store), "utf8");
       assert.doesNotMatch(saved, /pessoa@exemplo/);
       assert.match(saved, /sha256:/);
@@ -136,9 +141,9 @@ describe("descoberta do gemini", () => {
   it("a failed agy models never stores raw stderr, only the failure class", async () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), "duo-gem-disc-")));
     try {
-      const home = join(base, "home"); mkdirSync(join(home, "Library", "Keychains"), { recursive: true });
-      const cfg = structuredClone(DEFAULT_CONFIG); cfg.executors.gemini.enabled = true; cfg.executors.gemini.command = [FAKE];
-      const c = await discover(cfg, base, { PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`, HOME: home, FAKE_AGY_NO_MODELS: "1" });
+      const home = join(base, "home");
+      const cfg = structuredClone(DEFAULT_CONFIG); cfg.executors.gemini.enabled = true; cfg.executors.gemini.command = fakeAgy;
+      const c = await discover(cfg, base, { ...catalogEnv(home), FAKE_AGY_NO_MODELS: "1" });
       assert.equal(c.providers.gemini.ok, false);
       assert.doesNotMatch(JSON.stringify(c.providers.gemini), /Please sign in/);
       assert.match(String(c.providers.gemini.error), /agy models falhou/);
@@ -151,8 +156,8 @@ describe("descoberta do gemini", () => {
       // O diretório de estado vira arquivo: o setup do HOME do catálogo falha.
       writeFileSync(join(home, "Library", "Application Support"), "x");
       writeFileSync(join(base, "xdg-file"), "x");
-      const cfg = structuredClone(DEFAULT_CONFIG); cfg.executors.gemini.enabled = true; cfg.executors.gemini.command = [FAKE];
-      const c = await discover(cfg, base, { PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`, HOME: home, XDG_STATE_HOME: join(base, "xdg-file") });
+      const cfg = structuredClone(DEFAULT_CONFIG); cfg.executors.gemini.enabled = true; cfg.executors.gemini.command = fakeAgy;
+      const c = await discover(cfg, base, { PATH: "", HOME: home, XDG_STATE_HOME: join(base, "xdg-file"), LOCALAPPDATA: join(base, "xdg-file") });
       assert.equal(c.providers.gemini.ok, false);
       assert.ok(c.providers.claude && c.providers.codex);
     } finally { rmSync(base, { recursive: true, force: true }); }
@@ -160,14 +165,14 @@ describe("descoberta do gemini", () => {
   it("discovers gemini-* models through agy models with a private HOME, only when enabled", async () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), "duo-gem-disc-")));
     try {
-      const home = join(base, "home"); mkdirSync(join(home, "Library", "Keychains"), { recursive: true });
+      const home = join(base, "home");
       const log = join(base, "log.jsonl");
-      const env = { PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`, HOME: home, FAKE_LOG: log };
+      const env = { ...catalogEnv(home), FAKE_LOG: log };
       const off = await discover(structuredClone(DEFAULT_CONFIG), base, env);
       assert.equal(off.providers.gemini.ok, false);
       const cfg = structuredClone(DEFAULT_CONFIG);
       cfg.executors.gemini.enabled = true;
-      cfg.executors.gemini.command = [FAKE];
+      cfg.executors.gemini.command = fakeAgy;
       const on = await discover(cfg, base, env);
       assert.equal(on.providers.gemini.ok, true, on.providers.gemini.error);
       assert.deepEqual(on.providers.gemini.models.map((m) => m.id), ["gemini-4-argon-high", "gemini-4-argon-medium", "gemini-3.8-flash-low"]);

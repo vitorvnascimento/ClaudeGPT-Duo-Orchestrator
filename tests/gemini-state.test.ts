@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { attemptTmpDir, chainStateDir, createPrivateHome, geminiStateRoot, listGeminiStates, pruneGeminiStates, sweepStaleAttempts, type ChainClass } from "../src/state/gemini-state.js";
 
+const dirLinkType = process.platform === "win32" ? "junction" : "dir";
 let dirs: string[] = [];
 afterEach(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); dirs = []; });
 function tmp(prefix: string): string { const d = realpathSync(mkdtempSync(join(tmpdir(), prefix))); dirs.push(d); return d; }
@@ -96,7 +97,7 @@ describe("tentativas", () => {
     const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
     createPrivateHome(dir, env);
     const a = attemptTmpDir(dir);
-    const sleeper = spawn("/bin/sleep", ["30"], { detached: true, stdio: "ignore" });
+    const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { detached: true, stdio: "ignore" });
     a.setChildPid(sleeper.pid as number);
     // simula ponte morta reescrevendo o pid da ponte para um pid inexistente
     const meta = JSON.parse(readFileSync(join(a.path, "attempt.json"), "utf8")) as Record<string, unknown>;
@@ -155,7 +156,7 @@ describe("prune", () => {
     const env = fakeEnv();
     const { dirsBy } = setupChains(env);
     const a = attemptTmpDir(dirsBy.terminal as string);
-    const sleeper = spawn("/bin/sleep", ["30"], { detached: true, stdio: "ignore" });
+    const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { detached: true, stdio: "ignore" });
     a.setChildPid(sleeper.pid as number);
     const removed = pruneGeminiStates({ classify, olderThanDays: 0 }, env);
     process.kill(sleeper.pid as number, "SIGKILL");
@@ -190,7 +191,7 @@ describe("prune validado", () => {
     writeFileSync(join(foreign, "owner.json"), JSON.stringify({ projectRoot: project, chainId: "c9" }));
     // Link no lugar de uma cadeia, com owner.json válido do lado de fora.
     writeFileSync(join(victim, "owner.json"), JSON.stringify({ projectRoot: project, chainId: "c2" }));
-    symlinkSync(victim, join(real, "..", "c2"));
+    symlinkSync(victim, join(real, "..", "c2"), dirLinkType);
     const removed = pruneGeminiStates({ classify: () => "terminal" }, env);
     assert.ok(existsSync(join(victim, "keep.txt")), "alvo do link intacto");
     assert.ok(existsSync(foreign), "hash alheio intacto");
@@ -209,7 +210,7 @@ describe("pasta do projeto redirecionada", () => {
     // Move a árvore para fora e deixa um link no lugar da pasta do projeto.
     fs.cpSync(projDir, join(relocated, "p"), { recursive: true });
     rmSync(projDir, { recursive: true, force: true });
-    symlinkSync(join(relocated, "p"), projDir);
+    symlinkSync(join(relocated, "p"), projDir, dirLinkType);
     assert.equal(removeChainStateSafe(dir, project, "c1", env), false);
     assert.ok(existsSync(join(relocated, "p", "c1", "owner.json")));
   });

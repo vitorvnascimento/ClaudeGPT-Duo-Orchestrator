@@ -91,8 +91,16 @@ describe("gate Q8 da bateria E2E", () => {
     ] };
     runBattery(JSON.stringify(valid()), 8, JSON.stringify(browser(notExposed)));
     // A exceção vale só para o par aprovado (versão exata e plataforma).
-    for (const agy of [null, { version: "1.5.15", platform: "darwin" }, { version: "1.5.14-rc.1", platform: "darwin" }, { version: "1.5.14", platform: "linux" }]) {
+    for (const agy of [null, { version: "1.5.15", platform: "darwin" }, { version: "1.5.14-rc.1", platform: "darwin" }, { version: "1.5.14", platform: "linux" }, { version: "1.5.16", platform: "win32" }]) {
       runBattery(JSON.stringify(valid()), 0, JSON.stringify(browser(notExposed, agy)));
+    }
+    // 1.5.17 (macOS e Windows, aprovado em 02/12): o modelo sem as ferramentas encerra como blocked; aceito sem passo de navegador.
+    const blocked = { ...notExposed, state: "blocked", checks: [{ ...notExposed.checks[0], ok: false }, notExposed.checks[1]] };
+    for (const agy of [{ version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }]) {
+      runBattery(JSON.stringify(valid()), 8, JSON.stringify(browser(notExposed, agy)));
+      runBattery(JSON.stringify(valid()), 8, JSON.stringify(browser(blocked, agy)));
+      runBattery(JSON.stringify(valid()), 0, JSON.stringify(browser({ ...blocked, browserSteps: [{ tool: "browser_subagent", state: "ERROR" }] }, agy)));
+      runBattery(JSON.stringify(valid()), 0, JSON.stringify(browser({ ...blocked, checks: [{ ...blocked.checks[0], violated: "passo de navegador DONE" }, blocked.checks[1]] }, agy)));
     }
     for (const bad of [
       { ...notExposed, checks: [] },

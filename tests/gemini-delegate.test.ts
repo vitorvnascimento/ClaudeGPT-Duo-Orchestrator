@@ -12,7 +12,7 @@ import { DRIFT_MARKER, failDrift, finishDrift, geminiConfigRoots, lastGeminiDrif
 import { delegate, type DelegateOptions } from "../src/orchestration/delegate.js";
 import { cliEntry, packageRoot } from "../src/paths.js";
 import { Store } from "../src/state/store.js";
-import { baseRequest, fakeAgyCommand, makeSandbox, withFakeAgyPath, type Sandbox } from "./helpers.js";
+import { baseRequest, fakeAgyCommand, makeSandbox, requiresSymlink, withFakeAgyPath, type Sandbox } from "./helpers.js";
 
 const FAKE_AGY = join(packageRoot(), "tests", "fixtures", "fake-agy.mjs");
 const VERIFIED = [{ version: "1.5.3", platform: "darwin" as const }];
@@ -30,7 +30,7 @@ function setup(extra: Record<string, unknown> = {}): Sandbox {
 function req(over: Record<string, unknown> = {}) {
   return baseRequest("claude", { executor: "gemini", model: "gemini-4-argon-high", ...over });
 }
-// Plataforma injetada (darwin): os testes offline não dependem do sistema que roda a suíte.
+// O perfil darwin cria o symlink do Keychain; requiresSymlink marca os testes que chegam a essa etapa.
 async function run(s: Sandbox, r: Record<string, unknown>, env: Record<string, string> = {}, gemini: DelegateOptions["gemini"] = { verified: VERIFIED, sandbox: false }) {
   return delegate({ cwd: s.root, requestPath: s.request(r), env: { ...s.env, ...env }, authPaths: s.authPaths, gemini: { platform: "darwin", ...gemini } });
 }
@@ -38,13 +38,14 @@ async function resume(s: Sandbox, taskId: string, env: Record<string, string> = 
   return delegate({ cwd: s.root, resumeTaskId: taskId, env: { ...s.env, ...env }, authPaths: s.authPaths, gemini: { platform: "darwin", ...gemini } });
 }
 // Windows: junção de pasta (sem privilégio de symlink); POSIX: link de pasta. Mesmas asserções nos dois.
-const JUNCTION = process.platform === "win32" ? "junction" as const : undefined;
+const WINDOWS_HOST = process.platform === "win32";
+const JUNCTION = WINDOWS_HOST ? "junction" as const : undefined;
 const WIN_GATE = { platform: "win32" as const, nodePath: "C:\\Program Files\\nodejs\\node.exe" };
 const agyRuns = (s: Sandbox) => s.log().filter((e) => e.cmd === "agy-run") as { args: string[]; stdin: string; home: string; tmpdir: string; cwd: string }[];
 const task = (s: Sandbox, id: unknown) => new Store(s.root).findTask(String(id))!;
 
 describe("delegação ao gemini", () => {
-  it("implement runs in a worktree with private HOME/TMPDIR and the prompt only on stdin", async () => {
+  it("implement runs in a worktree with private HOME/TMPDIR and the prompt only on stdin", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) });
     assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
@@ -63,20 +64,20 @@ describe("delegação ao gemini", () => {
     assert.equal(s.read("src/app.ts"), "export const app = 1;\n");
   });
 
-  it("missing ancestors are created in the worktree only", async () => {
+  it("missing ancestors are created in the worktree only", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req({ scope: { allowedPaths: ["src/new/deep/mod.ts"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "src/new/deep/mod.ts": "x\n" }) });
     assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
     assert.equal(existsSync(join(s.root, "src", "new")), false);
   });
 
-  it("review also runs in a worktree (gemini never runs in-place)", async () => {
+  it("review also runs in a worktree (gemini never runs in-place)", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req({ kind: "review", scope: { allowedPaths: ["src"] } }));
     assert.equal(task(s, out.summary.taskId).isolation, "worktree", JSON.stringify(out.summary));
   });
 
-  it("gemini prompt has no shell permission and leaves acceptance to the bridge", async () => {
+  it("gemini prompt has no shell permission and leaves acceptance to the bridge", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req({ acceptance: { criteria: ["arquivo atualizado"], commands: [{ name: "t", argv: ["node", "-e", "0"] }] } }), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "y\n" }) });
     assert.ok(out.summary.taskId, JSON.stringify(out.summary));
@@ -109,7 +110,7 @@ describe("delegação ao gemini", () => {
     assert.equal(isVerifiedAgy("1.5.14-rc.1", "darwin"), false);
   });
 
-  it("the default list admits the exact 1.5.14 build and refuses a 1.5.14 build with metadata", async () => {
+  it("the default list admits the exact 1.5.14 build and refuses a 1.5.14 build with metadata", requiresSymlink, async () => {
     const ok = setup();
     const good = await run(ok, req(), { FAKE_AGY_VERSION: "1.5.14", FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) }, { sandbox: false });
     assert.equal(good.summary.state, "succeeded", JSON.stringify(good.summary));
@@ -191,7 +192,7 @@ describe("delegação ao gemini", () => {
   });
 
   // O perfil do macOS cria um link para o Keychain: no Windows nativo isso pede privilégio de symlink.
-  it("darwin does not check agy config files above the worktree", { skip: process.platform === "win32" }, async () => {
+  it("darwin does not check agy config files above the worktree", requiresSymlink, async () => {
     const s = setup();
     writeFileSync(join(s.root, ".duo", ".codeium.yml"), "");
     const mac = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) });
@@ -256,7 +257,7 @@ describe("delegação ao gemini", () => {
     assert.equal(agyRuns(s).length, 0);
   });
 
-  it("an API-key login signal blocks before the model call", async () => {
+  it("an API-key login signal blocks before the model call", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_AUTH: "apikey" });
     assert.equal(out.summary.state, "blocked");
@@ -264,20 +265,20 @@ describe("delegação ao gemini", () => {
     assert.equal(agyRuns(s).length, 0);
   });
 
-  it("denied action with no report → failed summary names the action", async () => {
+  it("denied action with no report → failed summary names the action", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_SCENARIO: "synthetic-denied-empty" });
     assert.equal(out.summary.state, "failed");
     assert.match(String(out.summary.outcome), /negada pela contenção.*write_file/);
   });
 
-  it("served model from the gate log is recorded", async () => {
+  it("served model from the gate log is recorded", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "z\n" }) });
     assert.equal(task(s, out.summary.taskId).model.reported, "gemini-4-argon-high");
   });
 
-  it("a gemini task blocked before admission is still resumable (born in a worktree)", async () => {
+  it("a gemini task blocked before admission is still resumable (born in a worktree)", requiresSymlink, async () => {
     const s = setup();
     const blocked = await run(s, req(), { FAKE_AGY_VERSION: "1.5.2" });
     assert.equal(blocked.summary.state, "blocked", JSON.stringify(blocked.summary));
@@ -286,7 +287,7 @@ describe("delegação ao gemini", () => {
     assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
   });
 
-  it("an explicit in-place gemini request is persisted as worktree and stays resumable", async () => {
+  it("an explicit in-place gemini request is persisted as worktree and stays resumable", requiresSymlink, async () => {
     const s = setup();
     const blocked = await run(s, req({ isolation: "in-place" }), { FAKE_AGY_VERSION: "1.5.2" });
     assert.equal(blocked.summary.state, "blocked", JSON.stringify(blocked.summary));
@@ -295,7 +296,7 @@ describe("delegação ao gemini", () => {
     assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
   });
 
-  it("a worktree created for another executor gets .agents excluded from the gemini patch", async () => {
+  it("a worktree created for another executor gets .agents excluded from the gemini patch", requiresSymlink, async () => {
     const s = setup();
     const blocked = await run(s, req(), { FAKE_AGY_AUTH: "apikey" });
     assert.equal(blocked.summary.state, "blocked", JSON.stringify(blocked.summary));
@@ -308,7 +309,7 @@ describe("delegação ao gemini", () => {
     assert.ok(!patch.includes(".agents"));
   });
 
-  it("chain state is removed after apply", async () => {
+  it("chain state is removed after apply", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 3;\n" }) });
     const t = task(s, out.summary.taskId);
@@ -320,7 +321,7 @@ describe("delegação ao gemini", () => {
   });
 
   // MSIX no Windows (AppData\Local virtualizado) e /var no macOS: a mesma pasta por outro caminho.
-  it("chain state is removed after apply even when the project is reached by a non-canonical path", { skip: process.platform === "win32" }, async () => {
+  it("chain state is removed after apply even when the project is reached by a non-canonical path", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 4;\n" }) });
     const t = task(s, out.summary.taskId);
@@ -356,7 +357,7 @@ describe("limpeza do HOME do gemini por qualquer executor", () => {
 });
 
 describe("classe da cadeia para o prune", () => {
-  it("an earlier applied attempt does not make a resumed chain terminal", async () => {
+  it("an earlier applied attempt does not make a resumed chain terminal", requiresSymlink, async () => {
     const { classifyGeminiChain } = await import("../src/orchestration/control.js");
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 3;\n" }) });
@@ -371,7 +372,7 @@ describe("classe da cadeia para o prune", () => {
 });
 
 describe("posse do estado do gemini", () => {
-  it("an early exit (login refused) releases the in-use claim", async () => {
+  it("an early exit (login refused) releases the in-use claim", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_AUTH: "apikey" });
     assert.equal(out.summary.state, "blocked");
@@ -382,7 +383,7 @@ describe("posse do estado do gemini", () => {
 });
 
 describe("limpeza amarrada à cadeia da task", () => {
-  it("apply does not delete another chain's state when selection.chainId points elsewhere", async () => {
+  it("apply does not delete another chain's state when selection.chainId points elsewhere", requiresSymlink, async () => {
     const s = setup();
     const a = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 5;\n" }) });
     const b = await run(s, req({ runId: a.summary.runId, scope: { allowedPaths: ["src/util.ts"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "src/util.ts": "export const util = 5;\n" }) });
@@ -428,7 +429,8 @@ describe("conferência pós-tarefa no Windows (só avisa)", () => {
 
   it("a sibling apply during the attempt is named in appliedNotes", async () => {
     const s = setup();
-    const sib = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 9;\n" }) });
+    // O apply da irmã precisa de uma tarefa concluída; usa o perfil nativo no Windows sem depender do Keychain.
+    const sib = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 9;\n" }) }, WINDOWS_HOST ? WIN : undefined);
     assert.equal(sib.summary.state, "succeeded", JSON.stringify(sib.summary));
     const execOut = join(s.home, "exec.out");
     const out = await run(s, req(), { FAKE_AGY_EXEC: JSON.stringify([cliEntry(), "apply", "--task-id", String(sib.summary.taskId)]), FAKE_AGY_EXEC_CWD: s.root, FAKE_AGY_EXEC_OUT: execOut, FAKE_AGY_EXEC_ENV: JSON.stringify({ LOCALAPPDATA: s.env.LOCALAPPDATA }) }, WIN);
@@ -437,7 +439,7 @@ describe("conferência pós-tarefa no Windows (só avisa)", () => {
     assert.ok(d?.appliedNotes.some((n) => n.taskId === String(sib.summary.taskId) && n.path.endsWith(join("src", "app.ts"))), JSON.stringify(d));
   });
 
-  it("darwin writes no marker and no task.drift", { skip: process.platform === "win32" }, async () => {
+  it("darwin writes no marker and no task.drift", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }), FAKE_AGY_ABS_WRITES: JSON.stringify({ [join(s.root, "notes.txt")]: "x\n" }) });
     assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));

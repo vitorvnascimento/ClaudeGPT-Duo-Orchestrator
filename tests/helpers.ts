@@ -16,14 +16,22 @@ export const CAN_SYMLINK = (() => {
   const dir = mkdtempSync(join(tmpdir(), "duo-symlink-"));
   try {
     writeFileSync(join(dir, "a"), "");
-    symlinkSync(join(dir, "a"), join(dir, "b"));
+    symlinkSync(join(dir, "a"), join(dir, "b"), "file");
+    if (process.platform === "win32") {
+      mkdirSync(join(dir, "folder"));
+      symlinkSync(join(dir, "folder"), join(dir, "linked-folder"), "dir");
+    }
     return true;
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).syscall !== "symlink") throw error;
     return false;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 })();
+
+// Só o Windows sem privilégio de symlink precisa pular testes que exigem links reais.
+export const requiresSymlink = { skip: process.platform === "win32" && !CAN_SYMLINK && "Windows sem permissão para criar symlinks" };
 
 export type Sandbox = {
   tmp: string;

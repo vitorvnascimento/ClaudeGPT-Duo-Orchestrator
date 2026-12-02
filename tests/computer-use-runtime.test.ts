@@ -10,6 +10,7 @@ import { ExecutorSlots } from "../src/state/slots.js";
 import { Store } from "../src/state/store.js";
 import { baseRequest, makeSandbox } from "./helpers.js";
 
+const WINDOWS_HOST = process.platform === "win32";
 function setup(t: TestContext, config: Record<string, unknown> = {}) {
   const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
   Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
@@ -20,7 +21,8 @@ function setup(t: TestContext, config: Record<string, unknown> = {}) {
   return sandbox;
 }
 
-describe("computer use runtime with fake Codex", () => {
+// O runtime simula macOS e faz fsync de diretório, operação recusada pelo Windows.
+describe("computer use runtime with fake Codex", { skip: WINDOWS_HOST }, () => {
   it("audits actions and screenshots, blocks permission denial, and resumes the same session without persisting private content", async t => {
     const s = setup(t, { executors: { codex: { disableUserExtensions: false } } });
     s.env.FAKE_SCENARIO = "cu-permission";

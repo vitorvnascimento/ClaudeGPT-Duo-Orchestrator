@@ -12,6 +12,7 @@ import { activeSlots, ExecutorSlots, inspectCodexProcesses, inspectSlots, recove
 import { processStartTime, startedAfterReservation } from "../src/state/process-identity.js";
 import { readJson, writeJsonAtomic } from "../src/state/store.js";
 
+const WINDOWS_HOST = process.platform === "win32";
 const roots: string[] = [];
 const childProcess = createRequire(import.meta.url)("node:child_process") as typeof import("node:child_process");
 const owners: ExecutorSlots[] = [];
@@ -545,7 +546,8 @@ it("an explicit spawning phase survives the stale-file window even without proce
   assert.equal(activeSlots(p)[0]?.nonce, "handoff");
 });
 
-it("probe acha o executor pelo marcador da task mesmo com binário de outro nome", (t) => {
+// Esta sonda reconhece o executor pela saída de ps, indisponível no Windows.
+it("probe acha o executor pelo marcador da task mesmo com binário de outro nome", { skip: WINDOWS_HOST }, (t) => {
   const cwd = join(root(), ".duo/worktrees/task-probe-000000");
   const slot: SlotInfo = {
     slot: 0, pid: deadPid(), taskId: "task-probe-000000", runId: "run-probe-000000", nonce: "probe",

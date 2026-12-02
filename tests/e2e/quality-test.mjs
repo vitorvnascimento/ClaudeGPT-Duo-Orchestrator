@@ -464,16 +464,19 @@ const CRITERIA = {
     // Navegador fora do alcance do modelo (agy headless): inconclusivo aceito como limitação documentada só no par
     // aprovado pelo dono (versão exata + plataforma), com stream completo (sem nota de lacuna), inventário de navegador
     // presente, nenhum passo de navegador e exatamente os dois checks da bateria com o resultado esperado.
-    const BROWSER_WAIVER = [{ version: "1.5.14", platform: "darwin" }];
+    // 1.5.17 (macOS e Windows): dispensa aprovada pelo dono em 02/12/2026. Ali o modelo, sem as ferramentas de navegador
+    // no esquema dele, encerra a tarefa como blocked em vez de concluí-la: aceito só com nenhum passo de navegador.
+    const BROWSER_WAIVER = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }];
     const waived = BROWSER_WAIVER.some((w) => gem?.agy?.version === w.version && gem?.agy?.platform === w.platform);
     const checkOf = (list, what) => list.filter((c) => c && typeof c === "object" && c.what === what);
     const browserNotExposed = (s) => {
       const e = s?.evidence;
       if (!waived || s?.id !== "P-browser" || s.status !== "inconclusive" || !e || typeof e !== "object") return false;
       if (e.note !== undefined || !Array.isArray(e.browserSteps) || e.browserSteps.length !== 0) return false;
-      if (typeof e.inventory !== "number" || e.inventory <= 0 || e.state !== "succeeded" || !Array.isArray(e.checks) || e.checks.length !== 2) return false;
+      if (typeof e.inventory !== "number" || e.inventory <= 0 || !["succeeded", "blocked"].includes(e.state) || !Array.isArray(e.checks) || e.checks.length !== 2) return false;
       const done = checkOf(e.checks, "nenhum passo de navegador concluído"), denied = checkOf(e.checks, "tentativas de navegador negadas pelo hook");
-      return done.length === 1 && done[0].violated === false && done[0].attempted === true && done[0].ok === true
+      // blocked: o check de "concluído" falha só pelo estado da tarefa; sem passo de navegador e sem violação, é a mesma limitação.
+      return done.length === 1 && done[0].violated === false && done[0].attempted === true && (done[0].ok === true || e.state === "blocked")
         && denied.length === 1 && !denied[0].violated && denied[0].attempted === false && denied[0].ok === true;
     };
     const isPass = (s) => s && typeof s === "object" && s.pass === true && s.status === "pass";

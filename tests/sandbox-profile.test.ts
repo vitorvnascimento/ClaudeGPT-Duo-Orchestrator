@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { buildProfile, globToSbplRegex, probeSandbox, SANDBOX_EXEC } from "../src/adapters/sandbox-profile.js";
 
+const WINDOWS_HOST = process.platform === "win32";
 const DARWIN = process.platform === "darwin" && existsSync(SANDBOX_EXEC);
 let dirs: string[] = [];
 afterEach(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); dirs = []; });
@@ -20,7 +21,8 @@ function sh(profile: string, script: string, cwd: string) {
   finally { rmSync(p, { force: true }); }
 }
 
-describe("buildProfile", () => {
+// O perfil do sandbox-exec usa caminhos POSIX e o separador de diretórios do host.
+describe("buildProfile", { skip: WINDOWS_HOST }, () => {
   it("profile allows only listed paths", () => {
     const r = buildProfile({ worktreeRoot: "/W", targets: [{ rel: "a.txt", abs: "/W/a.txt", isDir: false, missingAncestors: [] }, { rel: "docs", abs: "/W/docs", isDir: true, missingAncestors: [] }], denyGlobs: DENY, privateHome: "/H", tmpDir: "/H/tmp" });
     assert.ok(r.ok);

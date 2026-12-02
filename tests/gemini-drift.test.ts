@@ -255,6 +255,8 @@ describe("drift snapshot", () => {
     g(r, "worktree", "add", "-q", "--detach", wt);
     const before = snap([r, wt]);
     g(r, "config", "core.excludesFile", join(tmp("duo-drift-x-"), "ausente")); // caminho fixo (/tmp/x) quebra se outro processo criar uma pasta lá
+    // Git pode ocultar .git no Windows, onde truncar esse arquivo existente dá EPERM.
+    renameSync(join(wt, ".git"), join(wt, "..", "saved-git"));
     writeFileSync(join(wt, ".git"), "not a git dir\n");
     const out = compareDrift(before, snap([r, wt]), []);
     assert.deepEqual(out.changed, [join(r, ".git", "config")]);

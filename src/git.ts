@@ -209,9 +209,12 @@ export function isLinkedWorktree(root: string, path: string): boolean {
     if (lstatSync(path).isSymbolicLink()) return false;
     const real = realpathSync.native(path);
     // -z: caminho com quebra de linha continua inteiro.
-    const r = git(root, ["worktree", "list", "--porcelain", "-z"]);
+    // git anterior ao 2.36 não tem -z: lista por linha (caminho com quebra de linha então não confere e recusa).
+    let r = git(root, ["worktree", "list", "--porcelain", "-z"]);
+    const nul = r.ok;
+    if (!nul) r = git(root, ["worktree", "list", "--porcelain"]);
     if (!r.ok) return false;
-    const listed = r.stdout.split("\0").filter((l) => l.startsWith("worktree ")).map((l) => { try { return realpathSync.native(l.slice(9)); } catch { return null; } });
+    const listed = r.stdout.split(nul ? "\0" : /\r?\n/).filter((l) => l.startsWith("worktree ")).map((l) => { try { return realpathSync.native(l.slice(9)); } catch { return null; } });
     // Nunca a principal nem o próprio projeto (que pode ser uma worktree ligada de outro checkout).
     if (listed[0] === real || real === realpathSync.native(root) || !listed.slice(1).includes(real)) return false;
     // O registro pode estar velho: confere os metadados vivos. A pasta é o próprio topo, usa o .git comum deste

@@ -223,11 +223,12 @@ function markBrainUnavailable<C extends { executor: Provider; model: string | nu
     ? { ...c, available: false } : c);
 }
 
-/** Identidade da pasta (dev:ino, sem seguir link): o mesmo caminho ocupado por outra pasta não passa. */
+/** Identidade da pasta (dev:ino e criação, sem seguir link): o mesmo caminho ocupado por outra pasta não passa, nem
+ * uma recriada que reaproveitou o inode (a data de criação muda; onde o sistema não a tem, vale dev:ino). */
 function dirIdent(p: string): string {
   const st = lstatSync(p, { bigint: true });
   if (!st.isDirectory()) throw new Error("pasta de estado do gemini redirecionada");
-  return `${st.dev}:${st.ino}`;
+  return `${st.dev}:${st.ino}:${st.birthtimeNs}`;
 }
 
 function runGates(
@@ -564,6 +565,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
       next.base = prior.base;
       next.worktree = prior.worktree;
       next.worktreeLinks = prior.worktreeLinks;
+      next.worktreeId = prior.worktreeId; // a identidade anda com a worktree
       next.native = { ...prior.native };
       next.selection = { adaptive: true, chainId: chain.chainId, tier: policy.floor, complexitySignals: [],
         model: next.model.requested, effort: next.effort?.requested ?? null, reason: ["retomada da última tentativa"],

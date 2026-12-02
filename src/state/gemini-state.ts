@@ -65,15 +65,17 @@ export function chainStateDir(projectRoot: string, chainId: string, env: NodeJS.
 export function readRegularBounded(path: string, max: number): string | null {
   // A entrada primeiro (no Windows O_NOFOLLOW é 0): link, junção ou hard link recusados; o descritor tem de ser ela.
   let entry;
-  try { entry = lstatSync(path); } catch { return null; }
+  try { entry = lstatSync(path, { bigint: true }); } catch { return null; }
   if (!entry.isFile() || entry.nlink > 1) return null;
   let fd: number;
   try { fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0)); } catch { return null; }
   try {
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.size > max || st.dev !== entry.dev || st.ino !== entry.ino) return null;
+    // No descritor também: hard link criado entre o lstat e o open é recusado.
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile() || st.nlink > 1n || st.size > BigInt(max) || st.dev !== entry.dev || st.ino !== entry.ino) return null;
     const buf = Buffer.alloc(max + 1);
-    const n = readSync(fd, buf, 0, max + 1, 0);
+    let n = 0;
+    for (let r; n <= max && (r = readSync(fd, buf, n, max + 1 - n, n)) > 0;) n += r; // leitura curta: até o fim
     return n > max ? null : buf.subarray(0, n).toString("utf8");
   } catch { return null; } finally { closeSync(fd); }
 }

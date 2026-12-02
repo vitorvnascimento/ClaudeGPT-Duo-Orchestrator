@@ -961,6 +961,8 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
     const next = await resume(s, String(first.summary.taskId), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) }, WIN);
     assert.equal(next.summary.state, "succeeded", JSON.stringify(next.summary));
     assert.notEqual(next.summary.taskId, first.summary.taskId); // retomada adaptativa: task nova na mesma cadeia
+    assert.ok(task(s, next.summary.taskId).worktreeId); // a identidade da worktree vai junto para a task nova
+    assert.equal(task(s, next.summary.taskId).worktreeId, task(s, first.summary.taskId).worktreeId);
     const r = applyTask(s.root, String(next.summary.taskId), s.env);
     assert.equal(r.ok, false, r.message);
     assert.match(r.message, /fora\.txt/);

@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { requiresSymlink } from "./helpers.js";
-import { assertNoPrivateMcp, attemptTmpDir, chainStateDir, createPrivateHome, geminiStateRoot, launcherIdentity, listGeminiStates, pruneGeminiStates, readRegularBounded, sweepStaleAttempts, type ChainClass } from "../src/state/gemini-state.js";
+import { assertNoPrivateMcp, attemptTmpDir, chainStateDir, createPrivateHome, geminiStateRoot, hardLinkRefused, launcherIdentity, listGeminiStates, pruneGeminiStates, readRegularBounded, sweepStaleAttempts, type ChainClass } from "../src/state/gemini-state.js";
 
 const dirLinkType = process.platform === "win32" ? "junction" : "dir";
 let dirs: string[] = [];
@@ -199,6 +199,36 @@ describe("estado retomado com link: nada é apagado nem gravado fora da cadeia",
     writeFileSync(join(cli, "log", "cli-20261202_134024.log"), "x");
     fs.linkSync(join(cli, "log", "cli-20261202_134024.log"), join(cli, "cli.log"));
     assert.doesNotThrow(() => createPrivateHome(dir, env, "win32"));
+  });
+
+  it("hardLinkRefused: só o par de rotação do agy no Windows, revalidado depois da varredura", () => {
+    const home = join(tmp("duo-gs-hl-"), "home");
+    const dir = join(home, ".gemini", "antigravity-cli"), cli = join(dir, "cli.log"), dated = join(dir, "log", "cli-1.log");
+    const seen = (path: string, nlink = 2n) => ({ path, key: "1:7", nlink });
+    const ok = () => ({ isFile: () => true, dev: 1n, ino: 7n, nlink: 2n });
+    assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(dated)], ok), null);
+    assert.equal(hardLinkRefused(home, "darwin", [seen(cli), seen(dated)], ok), "cli.log"); // macOS: nenhum hard link
+    assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(cli)], ok), "cli.log"); // renomeação contada duas vezes
+    assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(dated, 3n)], ok), "cli.log"); // ganhou nome no meio
+    assert.equal(hardLinkRefused(home, "win32", [seen(cli)], ok), "cli.log");
+    assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(join(home, "duo-gate", "gate.log"))], ok), "cli.log");
+    assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(dated)], () => ({ ...ok(), nlink: 3n })), "cli.log"); // nome novo depois
+    assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(dated)], () => ({ ...ok(), ino: 8n })), "cli.log"); // trocado
+    assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(dated)], () => { throw new Error("ENOENT"); }), "cli.log");
+    // O log datado é conferido por conta própria: o cli.log certo não basta.
+    const onlyDated = (bad: () => ReturnType<typeof ok>) => (p: string) => (p === dated ? bad() : ok());
+    assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(dated)], onlyDated(() => { throw new Error("ENOENT"); })), "cli.log");
+    assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(dated)], onlyDated(() => ({ ...ok(), ino: 8n }))), "cli.log");
+    assert.equal(hardLinkRefused(home, "win32", [seen(cli), seen(dated), seen(join(dir, "log", "cli-2.log"))], ok), "cli.log"); // terceiro nome
+  });
+
+  it("macOS: retomada recusa hard link mesmo com os dois nomes no perfil", { skip: process.platform === "win32" }, () => {
+    const env = fakeEnv();
+    const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
+    const { home } = createPrivateHome(dir, env, "darwin");
+    writeFileSync(join(home, "a.log"), "x");
+    fs.linkSync(join(home, "a.log"), join(home, "b.log"));
+    assert.throws(() => createPrivateHome(dir, env, "darwin"), /hard link em [ab]\.log/);
   });
 
   it("retomada recusa log do perfil com hard link para arquivo fora dele, mesmo com outro par interno", () => {

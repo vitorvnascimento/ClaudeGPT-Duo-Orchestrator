@@ -106,13 +106,12 @@ export function createPrivateHome(chainDir: string, env: NodeJS.ProcessEnv = pro
 }
 
 /** Retomada: a árvore do perfil privado (conversas, cache, logs) não pode levar para fora dele. Link ou junção só
- * se for o do Keychain no macOS ou um link relativo sem ".." (o agy cria cli.log -> log/cli-*.log no macOS); arquivo
- * com hard link só se todos os nomes dele estiverem na árvore (no Windows o agy liga cli.log ao log/cli-*.log por
- * hard link); um nome fora, que o lstat veria como arquivo comum, recusa. */
+ * se for o do Keychain no macOS ou um link relativo sem ".." (o agy cria cli.log -> log/cli-*.log no macOS). Arquivo
+ * com hard link (o lstat o vê como arquivo comum) recusa, salvo no Windows o par da rotação de log do agy. */
 function assertPrivateTree(home: string, platform: NodeJS.Platform): void {
   const keychains = platform === "win32" ? null : join(home, "Library", "Keychains");
   let budget = 50_000;
-  const linked = new Map<string, { name: string; nlink: bigint; seen: bigint }>();
+  const links: HardLinkSeen[] = [];
   const walk = (dir: string): void => {
     for (const n of readdirSync(dir)) {
       if (--budget < 0) throw new Error("perfil privado do gemini grande demais para conferir");
@@ -128,16 +127,40 @@ function assertPrivateTree(home: string, platform: NodeJS.Platform): void {
         throw new Error(`pasta de estado do gemini redirecionada (link em ${n})`);
       }
       if (st.isDirectory()) walk(p);
-      else if (st.isFile() && st.nlink > 1n) {
-        const key = `${st.dev}:${st.ino}`, seen = linked.get(key);
-        if (seen) seen.seen++; else linked.set(key, { name: n, nlink: st.nlink, seen: 1n });
-      }
+      else if (st.isFile() && st.nlink > 1n) links.push({ path: p, key: `${st.dev}:${st.ino}`, nlink: st.nlink });
     }
   };
   walk(home);
-  for (const { name, nlink, seen } of linked.values()) {
-    if (seen !== nlink) throw new Error(`pasta de estado do gemini redirecionada (hard link em ${name})`);
+  const bad = hardLinkRefused(home, platform, links);
+  if (bad) throw new Error(`pasta de estado do gemini redirecionada (hard link em ${bad})`);
+}
+
+export type HardLinkSeen = { path: string; key: string; nlink: bigint };
+
+/** Nome do primeiro hard link recusado no perfil privado, ou null. Só um é aceito: no Windows, o agy liga
+ * .gemini/antigravity-cli/cli.log ao log/cli-*.log da mesma pasta (rotação de log). O par precisa ter exatamente
+ * esses dois nomes distintos com nlink 2, e um novo lstat de cada um, depois da varredura, tem de achar o mesmo
+ * arquivo com nlink 2 (uma renomeação ou um nome novo durante a varredura recusa). No macOS (o agy usa link
+ * simbólico) e para qualquer outro arquivo, hard link recusa: um alias gravável de um log do gate furaria o perfil. */
+export function hardLinkRefused(home: string, platform: NodeJS.Platform, links: readonly HardLinkSeen[],
+  stat: (p: string) => { isFile(): boolean; dev: bigint; ino: bigint; nlink: bigint } = (p) => lstatSync(p, { bigint: true })): string | null {
+  if (!links.length) return null;
+  if (platform !== "win32") return basename(links[0]!.path);
+  const dir = join(home, ".gemini", "antigravity-cli"), cli = join(dir, "cli.log");
+  // cli.log é um só: o único par aceitável tem exatamente duas observações, uma delas o cli.log.
+  const name = basename(links[0]!.path);
+  if (links.length !== 2) return name;
+  const [x, y] = links as [HardLinkSeen, HardLinkSeen];
+  const other = x.path === cli ? y.path : y.path === cli ? x.path : null;
+  if (!other || other === cli || x.key !== y.key || x.nlink !== 2n || y.nlink !== 2n) return name;
+  if (dirname(other) !== join(dir, "log") || !/^cli-[^\\/]*\.log$/.test(basename(other))) return name;
+  for (const p of [cli, other]) {
+    try {
+      const st = stat(p);
+      if (!st.isFile() || `${st.dev}:${st.ino}` !== x.key || st.nlink !== 2n) return name;
+    } catch { return name; }
   }
+  return null;
 }
 
 function linkKeychains(home: string, env: NodeJS.ProcessEnv): void {

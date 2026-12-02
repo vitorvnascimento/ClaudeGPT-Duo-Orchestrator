@@ -253,6 +253,19 @@ describe("delegação ao gemini", () => {
     rmSync(wt);
   });
 
+  it("a worktree id saved in the old dev:ino format still resumes the same worktree", async () => {
+    const s = setup();
+    const first = await run(s, req(), { FAKE_AGY_AUTH: "apikey" });
+    assert.equal(first.summary.state, "blocked", JSON.stringify(first.summary));
+    const store = new Store(s.root);
+    const t = store.loadTask(String(first.summary.runId), String(first.summary.taskId))!;
+    t.worktreeId = t.worktreeId!.split(":").slice(0, 2).join(":");
+    store.saveTask(t);
+    const out = await resume(s, String(t.taskId), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 6;\n" }) });
+    assert.doesNotMatch(String(out.summary.outcome), /não é mais uma worktree registrada/);
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+  });
+
   it("a resume whose saved worktree path now holds another linked checkout blocks", async () => {
     const s = setup();
     const first = await run(s, req(), { FAKE_AGY_AUTH: "apikey" });

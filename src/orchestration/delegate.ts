@@ -226,6 +226,10 @@ function markBrainUnavailable<C extends { executor: Provider; model: string | nu
 /** Identidade da pasta (dev:ino e criação, sem seguir link): o mesmo caminho ocupado por outra pasta não passa, nem
  * uma recriada que reaproveitou o inode. Data de criação só onde ela é estável (macOS, Windows); em outros sistemas o
  * Node pode pôr o ctime no lugar, que muda ao criar um arquivo na pasta: lá vale só dev:ino. */
+/** Identidade salva no formato antigo (dev:ino, sem data de criação) confere pelos dois primeiros campos. */
+function sameIdent(saved: string, now: string): boolean {
+  return saved === now || (saved.split(":").length === 2 && now.startsWith(`${saved}:`));
+}
 function dirIdent(p: string): string {
   const st = lstatSync(p, { bigint: true });
   if (!st.isDirectory()) throw new Error("pasta de estado do gemini redirecionada");
@@ -958,7 +962,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
       if (links.failed.length) task.limitations.push(`links indisponíveis na worktree: ${links.failed.join(", ")}`);
     } else if (!task.worktree) {
       return block(`worktree com snapshot incompleto: ${wt}; remova a cópia antes de retomar`);
-    } else if (!isLinkedWorktree(projectRoot, wt) || (task.worktreeId !== undefined && (() => { try { return dirIdent(wt) !== task.worktreeId; } catch { return true; } })())) {
+    } else if (!isLinkedWorktree(projectRoot, wt) || (task.worktreeId !== undefined && (() => { try { return !sameIdent(task.worktreeId, dirIdent(wt)); } catch { return true; } })())) {
       return block(`a worktree salva não é mais uma worktree registrada deste repositório (link ou outro checkout?): ${wt}`);
     } else if (ctx.resuming && !computerUse) {
       alreadyModified = worktreePatch(wt, (task.base.snapshot ?? task.base.head) as string, task.worktreeLinks).files;

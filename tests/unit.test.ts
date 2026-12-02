@@ -487,6 +487,41 @@ describe("snapshot de worktree", () => {
       s.cleanup();
     }
   });
+  it("snapshot funciona com Trace2 ligado na config global (trace2.normalTarget=2)", () => {
+    const s = makeSandbox();
+    const prev = process.env.GIT_CONFIG_GLOBAL;
+    try {
+      const wt = join(s.tmp, "wt"), global = join(s.tmp, "global.cfg");
+      assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+      s.write("comum.txt", "novo\n");
+      writeFileSync(global, "[trace2]\n\tnormalTarget = 2\n");
+      process.env.GIT_CONFIG_GLOBAL = global;
+      const snap = worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1024 });
+      assert.ok(snap.ok && snap.snapshot, JSON.stringify(snap));
+    } finally {
+      if (prev === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = prev;
+      s.cleanup();
+    }
+  });
+  it("snapshot aplica link rastreado editado ou apagado com core.symlinks=false (link guardado como arquivo)", () => {
+    for (const change of ["editado", "apagado"] as const) {
+      const s = makeSandbox();
+      try {
+        const wt = join(s.tmp, "wt");
+        s.git("config", "core.symlinks", "false"); s.git("config", "core.fileMode", "true");
+        s.write("alvo.txt", "a\n"); s.write("outro.txt", "b\n"); s.write("link", "alvo.txt");
+        s.git("add", "alvo.txt", "outro.txt");
+        s.git("update-index", "--add", "--cacheinfo", `120000,${s.git("hash-object", "-w", "link").trim()},link`);
+        s.git("commit", "-qm", "link");
+        assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+        if (change === "editado") s.write("link", "outro.txt"); else rmSync(join(s.root, "link"));
+        const snap = worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1024 });
+        assert.ok(snap.ok && snap.snapshot, `${change}: ${JSON.stringify(snap)}`);
+        if (change === "editado") assert.equal(readFileSync(join(wt, "link"), "utf8"), "outro.txt");
+        else assert.equal(existsSync(join(wt, "link")), false);
+      } finally { s.cleanup(); }
+    }
+  });
   it("worktreeSnapshot acima de maxBytes falha sem copiar", () => {
     const s = makeSandbox();
     try {

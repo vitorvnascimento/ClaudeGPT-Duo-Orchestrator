@@ -831,9 +831,27 @@ it("F5: manifesto de config limita os bytes de hash", () => {
   assert.ok(!result.failed.includes(root));
   const manifest = result.roots[root];
   assert.ok(manifest && manifest !== "absent");
-  assert.equal(Object.values(manifest).filter(sig => sig.endsWith(":?")).length, 1);
-  writeFileSync(join(root, "f64"), Buffer.alloc(1));
-  assert.ok(compareDrift(result, snap([], [root]), []).changed.some(p => p.endsWith("f64")));
+  const over = Object.entries(manifest).filter(([, sig]) => sig.endsWith(":?")).map(([rel]) => rel);
+  assert.equal(over.length, 1);
+  // o arquivo que de fato passou do orçamento (a ordem da listagem depende do sistema de arquivos)
+  writeFileSync(join(root, over[0]!), Buffer.alloc(1));
+  assert.ok(compareDrift(result, snap([], [root]), []).changed.includes(join(root, over[0]!)));
+});
+
+it("F5: junção dentro de uma raiz de config não é seguida e deixa a conferência incompleta", () => {
+  const root = tmp("duo-cfg-link-"), target = tmp("duo-cfg-alvo-");
+  writeFileSync(join(target, "settings.json"), "{}");
+  symlinkSync(target, join(root, "sub"), process.platform === "win32" ? "junction" : "dir");
+  const before = snap([], [root]);
+  writeFileSync(join(target, "settings.json"), "{\"mudou\":1}");
+  const result = compareDrift(before, snap([], [root]), []);
+  assert.equal(result.incomplete, true);
+  assert.ok(result.unverified.includes(join(root, "sub")), JSON.stringify(result));
+  assert.ok(before.errors.some(e => e.includes(join(root, "sub"))));
+  // link criado durante a tentativa: mudou e também fica como não verificado (o destino nunca foi conferido)
+  symlinkSync(target, join(root, "novo"), process.platform === "win32" ? "junction" : "dir");
+  const created = compareDrift(before, snap([], [root]), []);
+  assert.ok(created.changed.includes(join(root, "novo")) && created.unverified.includes(join(root, "novo")), JSON.stringify(created));
 });
 
 it("F5: base de config trocada por junção não é percorrida e deixa a conferência incompleta", () => {

@@ -316,7 +316,9 @@ export function agyConfigAbove(startDir: string, opts: {
       // LOCALAPPDATA recusado pela política do estado privado (ex.: \\?\D:\Local): o Packages real não foi conferido
       if (env.LOCALAPPDATA && local !== env.LOCALAPPDATA) return { reason: "config do agy inconclusiva: LOCALAPPDATA fora do formato aceito; os gêmeos MSIX não foram conferidos" };
       const twins = new Set<string>();
-      for (const [base, kind] of [[local, "Local"], [env.APPDATA, "Roaming"]] as const) {
+      // LocalLow não tem variável: a do perfil e a irmã de LOCALAPPDATA (relocado), como a descoberta do drift
+      const low = [env.USERPROFILE && path.join(env.USERPROFILE, "AppData", "LocalLow"), local && path.join(path.dirname(local), "LocalLow")];
+      for (const [base, kind] of [[local, "Local"], [env.APPDATA, "Roaming"], ...[...new Set(low)].map((b) => [b, "LocalLow"] as const)] as const) {
         if (!local || !base) continue;
         const rel = path.relative(base, start);
         if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;

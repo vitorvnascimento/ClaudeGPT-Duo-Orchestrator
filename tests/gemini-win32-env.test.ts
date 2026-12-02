@@ -434,6 +434,16 @@ describe("F3: ancestrais físicos das sondas", () => {
       assert.equal(agyConfigAbove(work, { platform: "win32", env }), config);
     }
   });
+  it("acha o gêmeo LocalLow do perfil com LOCALAPPDATA em outra unidade", () => {
+    const profile = tempDir("duo-msix-low-"), local = join(tempDir("duo-msix-outra-"), "Local");
+    const work = join(profile, "AppData", "LocalLow", "duo", "probe");
+    const cache = join(local, "Packages", "one", "LocalCache");
+    mkdirSync(work, { recursive: true });
+    mkdirSync(join(cache, "LocalLow", "duo", "probe"), { recursive: true });
+    const config = join(cache, "codeium.yml");
+    writeFileSync(config, "");
+    assert.equal(agyConfigAbove(work, { platform: "win32", env: { USERPROFILE: profile, LOCALAPPDATA: local } }), config);
+  });
   it("LOCALAPPDATA recusado pela política (\\\\?\\D:) deixa a conferência dos gêmeos inconclusiva", () => {
     const profile = tempDir("duo-msix-unc-"), roaming = join(profile, "AppData", "Roaming");
     const work = join(roaming, "duo", "probe");
@@ -441,10 +451,10 @@ describe("F3: ancestrais físicos das sondas", () => {
     const r = agyConfigAbove(work, { platform: "win32", env: { USERPROFILE: profile, APPDATA: roaming, LOCALAPPDATA: "\\\\?\\D:\\Local" } });
     assert.ok(r && typeof r === "object" && /LOCALAPPDATA fora do formato/.test(r.reason), JSON.stringify(r));
   });
-  for (const kind of ["Local", "Roaming"]) it(`acha config em LocalCache pelo gêmeo ${kind}`, () => {
+  for (const kind of ["Local", "Roaming", "LocalLow"]) it(`acha config em LocalCache pelo gêmeo ${kind}`, () => {
     const base = tempDir("duo-msix-"), local = join(base, "Local"), roaming = join(base, "Roaming");
     const env = { LOCALAPPDATA: local, APPDATA: roaming };
-    const work = join(kind === "Local" ? local : roaming, "duo", "probe-123");
+    const work = join(kind === "Local" ? local : kind === "Roaming" ? roaming : join(base, "LocalLow"), "duo", "probe-123");
     mkdirSync(work, { recursive: true });
     const check = () => agyConfigAbove(work, { platform: "win32", env });
     assert.equal(check(), null);

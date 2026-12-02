@@ -84,7 +84,7 @@ export function noHooks(cwd: string): string[] {
 /** Recusa da conferência de hooks: não é "fora de um repositório" e nunca deve virar fallback de caminho. */
 export class HookPreflightError extends Error {}
 
-export function git(cwd: string, args: string[], timeoutMs = 60_000) {
+export function git(cwd: string, args: string[], timeoutMs = 60_000, input?: Buffer) {
   let off: string[];
   try { off = noHooks(cwd); }
   catch (error) {
@@ -95,7 +95,7 @@ export function git(cwd: string, args: string[], timeoutMs = 60_000) {
   // Valor vazio de diff.command/textconv não basta: a geração de diff deve ignorar ambos.
   if (args[0] === "diff") args = ["diff", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv", ...args.slice(1)];
   if (args[0] === "status") args = ["status", "--ignore-submodules=dirty", ...args.slice(1)];
-  return runQuick(gitBin(), [...off, ...args], { cwd, env: gitEnv(), timeoutMs });
+  return runQuick(gitBin(), [...off, ...args], { cwd, env: gitEnv(), timeoutMs, input });
 }
 
 export function repoRoot(cwd: string): string | null {
@@ -363,8 +363,9 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
       const off = noHooks(cwd);
       // Na worktree, só os .gitattributes do disco (estado depois do patch): um índice vazio inexistente impede o
       // git de cair na entrada antiga de um .gitattributes que o patch apagou; nada é gravado.
-      // Sem GIT_TRACE*: o rastreio do git vai para o stderr, que aqui só pode trazer aviso de atributo ilegível.
-      const base = Object.fromEntries(Object.entries(gitEnv()).filter(([key]) => !/^GIT_TRACE/i.test(key)));
+      // Sem rastreio: ele vai para o stderr, que aqui só pode trazer aviso de atributo ilegível. O Trace2 também
+      // liga pela config global/de sistema (trace2.*Target); a variável de ambiente vence a config.
+      const base = { ...Object.fromEntries(Object.entries(gitEnv()).filter(([key]) => !/^GIT_TRACE/i.test(key))), GIT_TRACE2: "0", GIT_TRACE2_EVENT: "0", GIT_TRACE2_PERF: "0" };
       const env = worktreeOnly ? { ...base, GIT_INDEX_FILE: join(tmpdir(), `duo-sem-indice-${process.pid}-${randomUUID()}`) } : base;
       // --all omite o atributo não especificado (um driver chamado "unspecified" não se confunde com ausência)
       const attrs = spawnSync(gitBin(), [...off, "check-attr", "-z", "--stdin", "--all"], {
@@ -431,7 +432,9 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
       if (emittedFiltered) return emittedFiltered;
       // Só a árvore de trabalho por enquanto: nada entra no banco de objetos compartilhado antes da conferência de
       // filtros da worktree; o índice (arquivos forçados, gitlinks) vem depois com `apply --cached`.
-      const applied = spawnSync(gitBin(), [...noHooks(wt), "apply", "--binary", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      // Sem o índice, o git compara o tipo pelo disco: link rastreado com core.symlinks=false é arquivo comum e daria
+      // "wrong type". Com fileMode=false, arquivo comum assume o modo antigo do patch (o conteúdo continua conferido).
+      const applied = spawnSync(gitBin(), [...noHooks(wt), "-c", "core.fileMode=false", "apply", "--binary", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
       if (applied.status !== 0 || applied.error) return { ok: false, error: applied.error?.message ?? applied.stderr };
       // Link rastreado (ex.: `git add` de um link novo) segue as regras dos não rastreados. Confere o que o patch
       // gravou na worktree (privada), não o projeto, que pode mudar entre o diff e a conferência; e antes de copiar

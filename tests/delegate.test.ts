@@ -909,6 +909,26 @@ describe("worktree e base desatualizada", () => {
     assert.equal(s.read("src/app.ts"), "export const app = 1;\n");
   });
 
+  it("patch que muda um gitlink é recusado inteiro antes de qualquer escrita", async () => {
+    const s = setup();
+    // submódulo real no projeto: com ele presente, o --check passa e o apply sem índice ignoraria o commit novo
+    const sub = ["-C", "sub", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
+    s.write("sub/x.txt", "1\n");
+    s.git("-C", "sub", "init", "-q"); s.git("-C", "sub", "add", "."); s.git(...sub, "commit", "-qm", "sub");
+    const a = s.git("-C", "sub", "rev-parse", "HEAD").trim(), b = "b".repeat(40);
+    s.git("add", "sub"); s.git("commit", "-qm", "gitlink");
+    const out = await run(s, baseRequest("claude", { isolation: "worktree" }), { FAKE_WRITE: APP_EDIT });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    const id = String(out.summary.taskId);
+    const patch = new Store(s.root).findTask(id)!.verification!.patchPath!;
+    writeFileSync(patch, readFileSync(patch, "utf8") + `diff --git a/sub b/sub\nindex ${a}..${b} 160000\n--- a/sub\n+++ b/sub\n@@ -1 +1 @@\n-Subproject commit ${a}\n+Subproject commit ${b}\n`);
+    const applied = applyTask(s.root, id);
+    assert.equal(applied.ok, false, applied.message);
+    assert.match(applied.message, /submódulo/);
+    assert.equal(s.read("src/app.ts"), "export const app = 1;\n");
+    assert.notEqual(new Store(s.root).findTask(id)!.applied, true);
+  });
+
   it("arquivo do escopo alterado pelo usuário após a base impede a integração", async () => {
     const s = setup();
     const out = await run(s, baseRequest("claude", { isolation: "worktree" }), { FAKE_WRITE: APP_EDIT });

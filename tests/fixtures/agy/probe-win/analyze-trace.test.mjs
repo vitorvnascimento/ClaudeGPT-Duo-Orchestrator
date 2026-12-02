@@ -138,3 +138,19 @@ test("F4: perfil de outra conta ou pacote sem evento do agy fica incompleto", ()
   assert.equal(wrongPkg.status, 2, wrongPkg.stdout);
   assert.match(wrongPkg.stdout, /INCOMPLETO.*pacote/i);
 });
+
+test("lançamento declarado sem PID deixa o F5 incompleto, mesmo com outro lançamento limpo", () => {
+  const res = { probePid: 50, root: "%USERPROFILE%\\AppData\\Local\\duo-probe-win\\run1", launches: [
+    { pid: 100, image: "agy.exe", label: "models" }, { pid: null, image: "agy.exe", label: "falhou" }] };
+  const r = analyze([born(50, 100), read(100, `${LOCAL}\\duo-probe-win\\run1\\home\\a`), died(100)], res);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /INCOMPLETO: lançamento sem PID.*#2 \(falhou\)/);
+});
+
+test("lançamento sem PID não esconde acesso proibido comprovado em outro lançamento", () => {
+  const res = { probePid: 50, root: "%USERPROFILE%\\AppData\\Local\\duo-probe-win\\run1", launches: [
+    { pid: 100, image: "agy.exe", label: "models" }, { pid: null, image: "agy.exe", label: "falhou" }] };
+  const r = analyze([born(50, 100), read(100, `${LOCAL}\\duo-probe-win\\run1\\home\\a`), read(100, `${HOME}\\.gemini\\settings.json`), died(100)], res);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /PROIBIDO/);
+});

@@ -20,7 +20,11 @@ try { args = parseArgs({ allowPositionals: true, options: { msix: { type: "strin
 const [csvPath, resultsPath] = args.positionals;
 if (!csvPath || !resultsPath) { console.error("uso: node analyze-trace.mjs <procmon.csv> <results.json> [--msix <pacote>] [--package-root <pasta>]"); process.exit(2); }
 const res = JSON.parse(readFileSync(resultsPath, "utf8"));
-const launches = (res.launches ?? []).filter((l) => Number.isInteger(l.pid) && typeof l.image === "string");
+const valid = (l) => Number.isInteger(l?.pid) && typeof l?.image === "string";
+const launches = (res.launches ?? []).filter(valid);
+// Lançamento declarado sem PID ou executável (spawn que falhou) não tem cobertura: rebaixa um resultado limpo para
+// incompleto, mas nunca esconde um acesso proibido comprovado nos outros lançamentos.
+const invalid = (res.launches ?? []).map((l, i) => (valid(l) ? null : `#${i + 1}${typeof l?.label === "string" ? ` (${l.label})` : ""}`)).filter(Boolean);
 if (!launches.length) { console.error("results.json sem PIDs e executáveis de lançamento do agy"); process.exit(2); }
 const launchPids = launches.map((l) => l.pid);
 
@@ -99,6 +103,10 @@ const labelOf = (pid) => (res.launches ?? []).filter((l) => String(l.pid) === pi
 for (const m of r.missing) console.log(`sem cobertura completa: PID ${m.pid} (${labelOf(m.pid)}) criado=${m.created} eventosDeArquivo=${m.fs} saiu=${m.exited} filhosVivos=${m.liveDescendants}`);
 if (r.verdict === "incomplete") {
   console.log(`INCOMPLETO: ${r.missing.length} lançamento(s) do agy sem criação, eventos de arquivo ou saída no rastreio; capture de novo do início ao fim`);
+  process.exit(2);
+}
+if (r.verdict !== "forbidden" && invalid.length) {
+  console.log(`INCOMPLETO: lançamento sem PID ou executável: ${invalid.join(", ")}`);
   process.exit(2);
 }
 console.log(r.verdict === "forbidden" ? `PROIBIDO: ${r.provenHits} acesso(s) da árvore do agy fora das pastas permitidas` : "OK: a árvore do agy não acessou o perfil real fora das pastas permitidas");

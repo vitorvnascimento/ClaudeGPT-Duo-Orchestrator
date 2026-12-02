@@ -260,6 +260,8 @@ function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string
       return;
     }
     let sig = `${st.isFile() ? "f" : st.isSymbolicLink() ? "l" : "o"}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+    // link/junção dentro de uma raiz de config: o destino não é seguido nem conferido, então nada prova que não mudou
+    if (st.isSymbolicLink() && opts.configBudget) { out.errors.push(`${abs}: link dentro da raiz de config não conferido`); sig += ":?"; }
     if (st.isFile() && st.size <= SMALL_FILE) {
       // sem orçamento de hash: só metadados (":?"), manifesto preservado e conferência incompleta
       if (st.size > budget.hashBytes) {
@@ -365,6 +367,8 @@ export function compareDrift(before: DriftSnapshot, after: DriftSnapshot, applie
       changed.add(abs(rel));
     }
     for (const rel of Object.keys(a)) if (b[rel] !== undefined && (a[rel]!.endsWith("?") || b[rel]!.endsWith("?")) && sameSig(a[rel], b[rel])) unverified.add(abs(rel));
+    // link de config não seguido: o destino nunca foi conferido, mude ou não o próprio link (criado, trocado, apagado)
+    for (const m of [a, b]) for (const [rel, sig] of Object.entries(m)) if (sig.startsWith("l:") && sig.endsWith(":?")) unverified.add(abs(rel));
   }
   const list = [...changed].sort();
   // o apply registra caminhos relativos ao checkout principal; ele não absolve o caminho (outro escritor pode ter mexido depois)

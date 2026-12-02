@@ -1,5 +1,5 @@
 // Comandos de controle determinísticos: cancelamento, integração de worktree, decisões e detecção de interrupção.
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, killPidTree } from "../adapters/process.js";
@@ -190,6 +190,12 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   }
   const patch = task.verification?.patchPath;
   if (!patch || !existsSync(patch)) return { ok: false, message: "patch da task não encontrado" };
+  // O apply sem índice (o índice do usuário fica intacto) ignora o commit de submódulo: recusa o patch inteiro.
+  // Lido uma vez: a conferência e os dois git apply usam os mesmos bytes (o arquivo pode ser trocado no meio).
+  const patchBytes = readFileSync(patch);
+  if (/^(?:index [0-9a-f]+\.\.[0-9a-f]+ 160000|(?:old|new|new file|deleted file) mode 160000)\r?$/m.test(patchBytes.toString("latin1"))) {
+    return { ok: false, message: `o patch muda um submódulo (gitlink), que o git apply sem índice ignoraria; nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
+  }
 
   const head = headCommit(projectRoot);
   if (head !== task.base?.head) return { ok: false, message: `base desatualizada: HEAD atual ${head?.slice(0, 12)} ≠ base ${task.base?.head?.slice(0, 12)}. Rejeitado; refaça a tarefa sobre a base atual.` };
@@ -205,9 +211,9 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
     .filter((rel) => inScope(rel, scope.entries) && !patchFiles.includes(rel) && hashPath(join(projectRoot, rel)) !== (hashes[rel] ?? null));
   const warning = otherDrift.length ? ` Aviso: o projeto mudou fora do patch desde o snapshot: ${otherDrift.join(", ")}.` : "";
 
-  const check = git(projectRoot, ["apply", "--check", patch]);
+  const check = git(projectRoot, ["apply", "--check", "-"], 60_000, patchBytes);
   if (!check.ok) return { ok: false, message: `git apply --check falhou: ${check.stderr.slice(0, 400)}` };
-  const applied = git(projectRoot, ["apply", patch]);
+  const applied = git(projectRoot, ["apply", "-"], 60_000, patchBytes);
   if (!applied.ok) return { ok: false, message: `git apply falhou: ${applied.stderr.slice(0, 400)}` };
   task.applied = true;
   task.appliedAt = new Date().toISOString();

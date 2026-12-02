@@ -463,9 +463,10 @@ function emptyResult(started: number, extra: Partial<RunResult>): RunResult {
 export function runQuick(
   command: string,
   args: string[],
-  opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; trace?: LaunchTrace } = {},
+  opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; trace?: LaunchTrace; input?: Buffer } = {},
 ): { ok: boolean; code: number | null; stdout: string; stderr: string; error?: string } {
   const r = spawnSync(command, args, {
+    ...(opts.input ? { input: opts.input } : {}),
     cwd: opts.cwd,
     env: opts.env ?? process.env,
     shell: false,
@@ -475,7 +476,7 @@ export function runQuick(
     killSignal: "SIGKILL",
     encoding: "utf8",
     maxBuffer: 4 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: [opts.input ? "pipe" : "ignore", "pipe", "pipe"],
   });
   traceLaunch(opts.trace, r.pid, command);
   if (!IS_WINDOWS && r.error && r.pid > 0) {

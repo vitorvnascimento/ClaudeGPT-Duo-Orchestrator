@@ -106,6 +106,9 @@ const SUCCESS = /^(SUCCESS|BUFFER OVERFLOW|NO MORE (FILES|ENTRIES)|END OF FILE)$
 /** Falhas conhecidas: a abertura não aconteceu. Qualquer outro resultado (vazio, REPARSE, desconhecido) é incerto. */
 const KNOWN_FAILURE = /^(ACCESS DENIED|SHARING VIOLATION|PRIVILEGE NOT HELD|IS DIRECTORY|FILE LOCKED WITH (ONLY )?READERS|FILE LOCKED WITH WRITERS|INVALID PARAMETER|DELETE PENDING|CANNOT DELETE|NOT REPARSE POINT|OPLOCK NOT GRANTED|INVALID DEVICE REQUEST|FAST IO DISALLOWED)$/i;
 
+// Famílias de operações de arquivo do Process Monitor que confirmam a presença na raiz.
+const ROOT_FS_OP = /^(?:(?:Create|Read|Write|Close|Flush|Lock|Unlock|Query|Set)\w*(?:File|Volume)\w*|QueryOpen|QueryDirectory|NotifyChangeDirectory|FileSystemControl|DeviceIoControl)$/;
+
 // Manter os nomes e a busca em AppData alinhados a src/orchestration/drift-check.ts.
 const CONFIG_DIR = /antigravity|gemini|codeium|windsurf/i;
 const HOME_CONFIG = /^\.(gemini|codeium|antigravity|windsurf)/i;
@@ -197,11 +200,15 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
   const cover = launches.map((l) => ({ pid: String(l.pid), image: imageOf(l.image), launcher: launcherOf(l), created: false, fs: 0, exited: false }));
   const isLauncher = (pid, image) => roots.some((r) => r.pid === pid && (!r.image || !image || r.image === imageOf(image)));
   const live = new Map(); // pid vivo → índice do lançamento de origem
-  const unseenRoots = new Set(evidenceRoots.map(p => win32.normalize(p).toLowerCase().replace(/\\+$/, "")));
+  const normalized = p => win32.normalize(p).toLowerCase().replace(/\\+$/, "");
+  const unseenRoots = new Map(evidenceRoots.map(entry => {
+    const { root, scope = root } = typeof entry === "string" ? { root: entry } : entry;
+    return [normalized(root), normalized(scope)];
+  }));
   const observeRoot = (pid, path) => {
     if (!unseenRoots.size || !path || cover[live.get(pid)]?.pid !== pid) return;
     const p = win32.normalize(path).toLowerCase();
-    for (const base of unseenRoots) if (p.startsWith(base + "\\")) unseenRoots.delete(base);
+    for (const base of unseenRoots.keys()) if (p.startsWith(base + "\\")) unseenRoots.delete(base);
   };
   const hits = [];
   const lookups = [];
@@ -231,10 +238,9 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
       const op = cells[idx.op];
       const detail = cells[idx.detail] ?? "";
       const path = (cells[idx.path] ?? "").replaceAll("/", "\\");
-      if (unseenRoots.size) observeRoot(pid, path);
+      const result = cells[resultCol] ?? "";
       const forbiddenHit = (origin) => {
         if (policy(path, origin) !== "forbidden") return;
-        const result = resultCol >= 0 ? cells[resultCol] ?? "" : "";
         const ev = { time: cells[idx.time], process: cells[idx.process], pid, op, path, result };
         (SUCCESS.test(result) ? hits : NOT_FOUND.test(result) ? lookups : KNOWN_FAILURE.test(result) ? failed : unknown).push(ev);
       };
@@ -250,7 +256,6 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
         // vários lançadores, só o Process Create do lançador certo (PID e executável) ancora o lançamento.
         if (!launchers && parent && isLauncher(parent, null) && !live.has(pid) && !live.has(parent)) startRoot(parent, pid, cells[idx.process]);
         else if (parent && live.has(parent) && !live.has(pid)) live.set(pid, live.get(parent));
-        if (unseenRoots.size) observeRoot(pid, path);
         return;
       }
       if (!live.has(pid)) return;
@@ -264,15 +269,22 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
       // Qualquer operação com caminho proibido é evidência (inclusive Load Image e o executável de um filho); só
       // operações de arquivo contam como cobertura de acesso a arquivos.
       forbiddenHit(origin);
-      if (!/^(Thread |Load Image|Reg|TCP|UDP|Profiling)/.test(op)) cover[origin].fs++;
+      // Cobertura por lançamento só com operação de arquivo reconhecida: outra operação com caminho não prova que o
+      // rastreio viu os acessos a arquivo daquele lançamento.
+      if (ROOT_FS_OP.test(op)) {
+        cover[origin].fs++;
+        if (unseenRoots.size && SUCCESS.test(result)) observeRoot(pid, path);
+      } else if (op === "Load Image" && unseenRoots.size && SUCCESS.test(result)) observeRoot(pid, path); // DLL carregada: o caminho existe
     },
     result() {
       // Ajudante ainda vivo no fim da captura: o que ele fez depois ficou de fora.
       const pendingCount = (i) => [...live.values()].filter((v) => v === i).length;
       const missing = cover.map((c, i) => ({ pid: c.pid, image: c.image, ...(launchers ? { launcher: c.launcher } : {}), created: c.created, fs: c.fs, exited: c.exited, liveDescendants: pendingCount(i) - (c.created && !c.exited ? 1 : 0) }))
         .filter((m, i) => !(m.created && m.fs > 0 && m.exited && pendingCount(i) === 0));
-      const verdict = unseenRoots.size ? "incomplete" : hits.length ? "forbidden" : !idx || resultCol < 0 || unknown.length || missing.length ? "incomplete" : "ok";
-      return { rows, hits, lookups, failed, unknown, missing, unseenRoots: [...unseenRoots], missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
+      // Perfil da captura não confirmado: as pastas permitidas vêm do perfil de quem analisa, então nenhum acesso é prova.
+      const provenHits = unseenRoots.size ? 0 : hits.length;
+      const verdict = provenHits ? "forbidden" : unseenRoots.size || !idx || resultCol < 0 || unknown.length || missing.length ? "incomplete" : "ok";
+      return { rows, hits, lookups, failed, unknown, missing, provenHits, unseenRoots: [...unseenRoots.keys()], missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
     },
   };
 }

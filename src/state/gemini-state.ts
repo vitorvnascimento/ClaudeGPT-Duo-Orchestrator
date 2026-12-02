@@ -25,9 +25,13 @@ const joinFor = (base: string, ...parts: string[]): string => (/^[A-Za-z]:[\\/]/
 /** Base confiável do estado no Windows (o LOCALAPPDATA do dono, validado). Só caminho local totalmente qualificado:
  * C:\x e C:/x valem; C:x (relativo à unidade), vazio e relativo não. Fora de um Windows real (simulação nos testes)
  * também vale um caminho POSIX absoluto. */
-function win32StateBase(env: NodeJS.ProcessEnv): string {
+function resolveWin32StateBase(env: NodeJS.ProcessEnv): string | null {
   const ok = (p: string | undefined): p is string => !!p && (/^[A-Za-z]:[\\/]/.test(p) || (process.platform !== "win32" && p.startsWith("/")));
-  const base = ok(env.LOCALAPPDATA) ? env.LOCALAPPDATA : ok(env.USERPROFILE) ? joinFor(env.USERPROFILE, "AppData", "Local") : null;
+  return ok(env.LOCALAPPDATA) ? env.LOCALAPPDATA : ok(env.USERPROFILE) ? joinFor(env.USERPROFILE, "AppData", "Local") : null;
+}
+
+function win32StateBase(env: NodeJS.ProcessEnv): string {
+  const base = resolveWin32StateBase(env);
   if (!base) throw new Error("LOCALAPPDATA/USERPROFILE ausente ou relativo: estado privado do gemini sem lugar seguro");
   return base;
 }
@@ -308,10 +312,12 @@ export function agyConfigAbove(startDir: string, opts: {
     try { starts.add((opts.realpath ?? realpathSync.native)(start)); } catch (e) { if (!absent(e)) throw e; }
     if (platform === "win32") {
       const env = opts.env ?? process.env;
-      const local = env.LOCALAPPDATA ?? (env.USERPROFILE && path.join(env.USERPROFILE, "AppData", "Local"));
+      const local = resolveWin32StateBase(env);
+      // LOCALAPPDATA recusado pela política do estado privado (ex.: \\?\D:\Local): o Packages real não foi conferido
+      if (env.LOCALAPPDATA && local !== env.LOCALAPPDATA) return { reason: "config do agy inconclusiva: LOCALAPPDATA fora do formato aceito; os gêmeos MSIX não foram conferidos" };
       const twins = new Set<string>();
       for (const [base, kind] of [[local, "Local"], [env.APPDATA, "Roaming"]] as const) {
-        if (!base || !local) continue;
+        if (!local || !base) continue;
         const rel = path.relative(base, start);
         if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
         let packages: string[];

@@ -271,6 +271,34 @@ const analyzeR = (lines, opts = {}) => {
   return a.result();
 };
 
+test("trace: lançamento só com operação não reconhecida fica incompleto, mesmo com outro lançamento completo", () => {
+  const r = analyze([
+    born(100), read(100, "C:\\Windows\\a"), died(100),
+    born(101), row("10:00:05", "agy.exe", "101", "Operação desconhecida", "C:\\Windows\\b", ""), died(101),
+  ], [100, 101]);
+  assert.equal(r.verdict, "incomplete");
+  assert.deepEqual(r.missingPids, ["101"]);
+});
+
+test("trace: só operação de arquivo reconhecida e bem-sucedida confirma o perfil", () => {
+  const opts = { evidenceRoots: ["C:\\Users\\v"] };
+  const event = (op, result) => rowR("10:00:01", "agy.exe", "100", op, "C:\\Users\\v\\item", result);
+  for (const op of ["Thread Create", "Operação desconhecida"]) {
+    assert.equal(analyzeR([event(op, "SUCCESS")], opts).verdict, "incomplete", op);
+  }
+  assert.equal(analyzeR([event("Load Image", "SUCCESS")], opts).verdict, "ok"); // DLL carregada prova o caminho
+  assert.equal(analyzeR([event("Load Image", "NAME NOT FOUND")], opts).verdict, "incomplete");
+  assert.equal(analyzeR([event("ReadFile", "END OF FILE")], opts).verdict, "ok");
+});
+
+test("trace: perfil não confirmado deixa todo acesso inconclusivo (replay em outra conta)", () => {
+  const r = analyzeR([rowR("10:00:01", "agy.exe", "100", "ReadFile", "C:\\outside\\codeium.yaml", "SUCCESS")], { evidenceRoots: ["C:\\Users\\v"] });
+  assert.equal(r.verdict, "incomplete");
+  assert.equal(r.provenHits, 0);
+  const dll = analyzeR([rowR("10:00:01", "agy.exe", "100", "Load Image", "C:\\Users\\v\\.gemini\\x.dll", "SUCCESS")], { evidenceRoots: ["C:\\Users\\v"] });
+  assert.equal(dll.verdict, "forbidden"); // a própria DLL confirma o perfil
+});
+
 test("trace: busca no PATH e subida de pastas fora da lista proibida não contam", () => {
   const r = analyzeR([
     rowR("10:00:01", "agy.exe", "100", "CreateFile", "C:\\Users\\v\\AppData\\Local\\Programs\\Python\\pwsh.exe", "NAME NOT FOUND"),

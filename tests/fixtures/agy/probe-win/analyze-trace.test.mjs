@@ -108,6 +108,24 @@ test("pacote do duo: o hook carrega o próprio código, mas arquivo de config de
   }
 });
 
+test("F4: perfil da captura não confirmado: INCOMPLETO só com contagens, sem caminhos", () => {
+  const res = { probePid: 50, root: "%USERPROFILE%\\probe", launches: [{ pid: 100, image: "agy.exe" }] };
+  const path = "C:\\Users\\alice\\probe\\codeium.yaml";
+  const r = analyze([born(50, 100), read(100, path), died(100)], res);
+  assert.equal(r.status, 2, r.stdout);
+  assert.match(r.stdout, /não comprovados\): 1[\s\S]*INCOMPLETO.*perfil/);
+  assert.doesNotMatch(r.stdout, /alice|codeium/);
+});
+
+test("F4: procura sem sucesso no pacote não confirma a raiz", () => {
+  const res = { probePid: 50, root: "%USERPROFILE%\\probe", launches: [{ pid: 100, image: "agy.exe" }] };
+  const path = `${LOCAL}\\Packages\\Claude_x\\ausente`;
+  const miss = ["09:00:01", "agy.exe", "100", "CreateFile", path, "NAME NOT FOUND", ""];
+  const r = analyze([born(50, 100), miss, died(100)], res, ["--msix", "Claude_x"]);
+  assert.equal(r.status, 2, r.stdout);
+  assert.match(r.stdout, /INCOMPLETO.*pacote/);
+});
+
 test("F4: perfil de outra conta ou pacote sem evento do agy fica incompleto", () => {
   const res = { probePid: 50, root: "%USERPROFILE%\\probe", launches: [{ pid: 100, image: "agy.exe" }] };
   const rows = [born(50, 100), read(999, `${HOME}\\ok`), read(100, `${HOME}2\\.gemini\\settings.json`), died(100), read(100, `${HOME}\\depois`)];

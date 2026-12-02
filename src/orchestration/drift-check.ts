@@ -7,7 +7,7 @@ import { isPidAlive } from "../adapters/process.js";
 import { duoDir } from "../paths.js";
 import { withFileLock, writeJsonAtomic, type Store } from "../state/store.js";
 import type { Task, TaskDrift } from "../state/types.js";
-import { compareDrift, takeDriftSnapshot, type DriftApply, type DriftSnapshot } from "./drift.js";
+import { compareDrift, redirectedAncestor, takeDriftSnapshot, type DriftApply, type DriftSnapshot } from "./drift.js";
 
 export const DRIFT_MARKER = "drift-pending.json";
 export const DRIFT_INCOMPLETE = "post-run check incomplete";
@@ -47,13 +47,19 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = []): {
     } catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); }
   }
   let remaining = 50_000;
-  const walk = (dir: string, depth: number, protectedParent = false, profile = false): void => {
-    if (!remaining) return;
+  const direct: Generator<void>[] = [], nested: { path: string; protectedPath: boolean }[] = [];
+  function* walk(dir: string, depth: number, protectedParent = false, profile = false): Generator<void> {
+    if (depth === 0) {
+      // base ou pasta acima dela (ex.: LocalLow, AppData) trocada por junção levaria a busca a outra pasta: não conferida
+      try { if (redirectedAncestor(dir)) { errors.push(`${dir}: base de config redirecionada`); return; } }
+      catch (e) { if (errCode(e) !== "ENOENT") errors.push(`${dir}: ${errCode(e)}`); return; }
+    }
     try {
       const entries = opendirSync(dir);
       try {
         for (let entry; remaining && (entry = entries.readSync());) {
           if (--remaining === 0) { errors.push(`${dir}: limite de entradas na busca de config`); break; }
+          if (depth === 0) yield; // intercala as bases, mesmo com milhares de entradas diretas em uma delas
           const path = join(dir, entry.name);
           const protectedPath = protectedParent || (profile ? F5_DOT : F5_APP).test(entry.name);
           if (profile && !protectedPath) continue;
@@ -65,29 +71,40 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = []): {
               containsOwn = parents.has(key);
             } catch (e) { errors.push(`${path}: ${errCode(e)}`); continue; }
           }
-          if (protectedPath && !containsOwn) { roots.add(path); continue; }
           if (entry.isSymbolicLink()) {
+            if (protectedPath) { roots.delete(path); errors.push(`${path}: raiz de config redirecionada`); continue; }
             try { if (statSync(path).isDirectory()) errors.push(`${path}: pasta redirecionada na busca de config`); }
             catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); }
-          } else if (entry.isDirectory()) {
+          } else if (protectedPath && !containsOwn) roots.add(path);
+          else if (entry.isDirectory()) {
             if (depth >= 12) errors.push(`${path}: limite de profundidade na busca de config`);
-            else walk(path, depth + 1, protectedPath);
+            else if (depth === 0) nested.push({ path, protectedPath });
+            else yield* walk(path, depth + 1, protectedPath);
           }
         }
       } finally { entries.closeSync(); }
     } catch (e) { if (errCode(e) !== "ENOENT") errors.push(`${dir}: ${errCode(e)}`); }
-  };
+  }
   if (env.USERPROFILE) {
     roots.add(join(env.USERPROFILE, ".gemini"));
-    walk(env.USERPROFILE, 0, false, true);
+    direct.push(walk(env.USERPROFILE, 0, false, true));
   } else errors.push("USERPROFILE ausente: o perfil real do Gemini não foi conferido");
   for (const [name, dir] of [["APPDATA", env.APPDATA], ["LOCALAPPDATA", env.LOCALAPPDATA]] as const) {
-    if (dir) walk(dir, 0); else errors.push(`${name} ausente: as configs de agente dali não foram conferidas`);
+    if (dir) direct.push(walk(dir, 0)); else errors.push(`${name} ausente: as configs de agente dali não foram conferidas`);
   }
   const low = new Set<string>();
   if (env.USERPROFILE) low.add(join(env.USERPROFILE, "AppData", "LocalLow"));
   if (env.LOCALAPPDATA) low.add(join(dirname(env.LOCALAPPDATA), "LocalLow"));
-  for (const dir of low) walk(dir, 0);
+  for (const dir of low) direct.push(walk(dir, 0));
+  let active = direct;
+  while (active.length) active = active.filter(scan => !scan.next().done);
+  for (const { path, protectedPath } of nested) {
+    if (!remaining) break;
+    // guardada pelo nome na primeira passada: ela ou um ancestral pode ter virado junção desde então
+    try { if (redirectedAncestor(path)) { errors.push(`${path}: pasta redirecionada na busca de config`); continue; } }
+    catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); continue; }
+    walk(path, 1, protectedPath).next(); // só o nível direto pausa entre entradas
+  }
   return { roots: [...roots].sort(), errors };
 }
 

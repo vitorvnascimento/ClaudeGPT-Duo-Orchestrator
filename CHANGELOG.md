@@ -14,10 +14,13 @@
 - Containment battery: Windows mode (`--model`, path probes, hook failure modes, interrupted bridge, Process Monitor trace for F5), `tests/fixtures/agy/schedule-wait.mjs`, and a guard that stops the run if `agy` changes. The test suite runs on native Windows (tests that need symlinks or simulate macOS skip only there).
 - Internal git calls disable Git config hooks (`hook.<name>.*`) by name, run without inherited repository variables (`GIT_DIR`, `GIT_WORK_TREE`, …) and fill new worktrees without overwriting anything; a config hook only inside a submodule is not seen.
 - Internal Git worktrees and patches disable external filters and diff drivers. LFS files stay as pointers. The Gemini drift check skips submodule contents, lists their paths as unverified and requires `--ack-drift` to apply.
+- Snapshots refuse changed files with a Git filter, checked in both the project and the private worktree.
 - Gemini replaces chain usage markers atomically, preserving files linked to those markers.
 - Windows probes check logical and physical ancestors for agy config and refuse ambiguous MSIX cache paths.
-- The F5 analyzer requires launch events under the expected profile and, with `--msix`, the named package.
-- The post-run check covers nested agent directories in AppData, including LocalLow. Incomplete discovery requires `--ack-drift`.
+- A clean F5 trace requires successful file operations by agy under the expected profile and, with `--msix`, the named package.
+- The post-run check covers nested agent directories in AppData, including LocalLow. Incomplete discovery requires `--ack-drift`. An AppData base, or a folder above it, replaced by a junction is not followed. A root past the hash budget keeps its file list (metadata only), and one past the entry budget still shows if it was created or removed; all leave the check incomplete.
+- Gemini models: `gemini-pro-orchestrator*` models are planners (they write only by handing work to another model, which the duo does not authorize). They are refused for write tasks and skipped by model selection and `duo recommend` for those tasks; read-only tasks may use them. Real runs on macOS (2026-12-02): the 11 `gemini-4-*` ids passed an implementation task and the 3 orchestrator ids passed a read-only review.
+- The Gemini report is read from `result.structured_output` when present; an invalid value there (including `null` or `false`) is an invalid report, never replaced by the text.
 
 ### Português
 
@@ -29,10 +32,13 @@
 - Bateria de contenção: modo Windows (`--model`, sondas de caminho, falhas do hook, ponte interrompida, rastreio do Process Monitor no F5), `tests/fixtures/agy/schedule-wait.mjs` e uma guarda que para a rodada se o `agy` mudar. A suíte de testes roda no Windows nativo (testes que precisam de symlink ou simulam o macOS só pulam lá).
 - As chamadas internas do git desligam hooks de config do Git (`hook.<nome>.*`) pelo nome, rodam sem as variáveis de repositório herdadas (`GIT_DIR`, `GIT_WORK_TREE`, …) e preenchem worktrees novas sem sobrescrever nada; um hook de config só dentro de um submódulo não é visto.
 - Worktrees e patches internos do Git desativam filtros e drivers de diff externos. Arquivos LFS permanecem como ponteiros. A conferência do Gemini pula o conteúdo dos submódulos, lista seus caminhos como não verificados e exige `--ack-drift` para aplicar.
+- O snapshot recusa arquivos alterados com filtro do Git, conferidos no projeto e na worktree privada.
 - O Gemini substitui atomicamente os marcadores de uso da cadeia, preservando os arquivos ligados a eles.
 - As sondas no Windows conferem os ancestrais lógicos e físicos à procura de config do agy e recusam caminhos MSIX ambíguos.
-- O analisador F5 exige eventos dos lançamentos no perfil esperado e, com `--msix`, no pacote indicado.
-- A conferência pós-tarefa cobre pastas de agentes aninhadas em AppData, inclusive LocalLow. Uma busca incompleta exige `--ack-drift`.
+- Um rastreio F5 limpo exige operações de arquivo bem-sucedidas do agy no perfil esperado e, com `--msix`, no pacote indicado.
+- A conferência pós-tarefa cobre pastas de agentes aninhadas em AppData, inclusive LocalLow. Uma busca incompleta exige `--ack-drift`. Uma base do AppData, ou pasta acima dela, trocada por junção não é seguida. Uma raiz que passa do orçamento de hash mantém a lista de arquivos (só metadados), e uma que passa do orçamento de entradas ainda mostra se foi criada ou apagada; todos deixam a conferência incompleta.
+- Modelos do Gemini: os `gemini-pro-orchestrator*` são planejadores (só gravam passando o trabalho a outro modelo, o que o duo não autoriza). São recusados em tarefas de escrita e pulados pela seleção de modelo e pelo `duo recommend` nessas tarefas; tarefas só de leitura podem usá-los. Execuções reais no macOS (02/12/2026): os 11 ids `gemini-4-*` passaram numa tarefa de implementação e os 3 orquestradores passaram numa revisão só de leitura.
+- O relatório do Gemini vem de `result.structured_output` quando presente; valor inválido ali (inclusive `null` ou `false`) é relatório inválido, nunca trocado pelo texto.
 
 ## 0.5.0 — 2026-11-22
 

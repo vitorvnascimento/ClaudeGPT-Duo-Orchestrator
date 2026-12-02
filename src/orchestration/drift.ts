@@ -2,14 +2,14 @@
 // Retrato antes/depois do checkout principal, das worktrees irmãs, do .git de cada uma e das raízes de config
 // reais do agy. Só detecta, não contém. Qualquer falha de leitura ou do git deixa a conferência incompleta, nunca limpa.
 import { spawnSync } from "node:child_process";
-import { lstatSync, opendirSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { lstatSync, opendirSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path";
 import { gitBin, gitEnv, hashPathStrict, HookPreflightError, noHooks } from "../git.js";
 
 type Dict = Record<string, string>;
 /** indexGaps: caminhos sujos cujo lote do `ls-files -s` falhou (índice não observado, não comparado) */
 /** target: pasta real atrás do caminho (junção/link redirecionado para outra worktree no mesmo commit também muda). */
-export type CheckoutSnap = { head: string | null; files: Dict; index: Dict; indexGaps: string[]; hidden: string[]; target?: string; targetId?: string };
+export type CheckoutSnap = { head: string | null; files: Dict; index: Dict; gitlinks?: Dict; indexGaps: string[]; hidden: string[]; target?: string; targetId?: string };
 export type DriftSnapshot = {
   checkouts: Record<string, CheckoutSnap>;
   roots: Record<string, Dict | "absent">;
@@ -76,7 +76,8 @@ type Checkouts = { reals: string[]; ids: Set<string> };
 const fileId = (p: string) => { const st = statSync(p, { bigint: true }); return `${st.dev}:${st.ino}`; };
 // teto da varredura da pasta de hooks: core.hooksPath no perfil ou na raiz do disco vira falha daquela raiz
 // (conferência incompleta), nunca uma varredura do disco; os pontos de entrada seguem conferidos à parte
-const HOOKS_DIR_BUDGET = 2000;
+const ROOT_ENTRIES = 2000;
+const ROOT_HASH_BYTES = 16 * 1024 * 1024;
 
 function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): void {
   const err = (what: string, r: { stderr: string; error?: string }) => out.errors.push(`${co}: git ${what}: ${(r.error ?? r.stderr).trim() || "falhou"}`);
@@ -134,18 +135,22 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
     }
   }
   const hidden: string[] = [];
+  let gitlinks: Dict | undefined;
   const tags = observe(co, ["ls-files", "-v", "--stage", "-z"]);
   if (!tags.ok) err("ls-files -v --stage", tags);
   else {
-    const submodules = new Set<string>();
+    gitlinks = dict();
     for (const entry of tags.stdout.split("\0")) {
       if (!entry) continue;
-      const path = entry.slice(entry.indexOf("\t") + 1);
-      if (entry.startsWith("160000 ", 2)) submodules.add(path);
+      const tab = entry.indexOf("\t"), path = entry.slice(tab + 1);
+      if (entry.startsWith("160000 ", 2)) {
+        const oidStage = entry.slice("H 160000 ".length, tab);
+        gitlinks[path] = gitlinks[path] ? `${gitlinks[path]},${oidStage}` : oidStage;
+      }
       // minúscula = assume-unchanged; S = skip-worktree: o status omite esses caminhos
       if (entry[0] === "S" || entry[0] !== entry[0]!.toUpperCase()) hidden.push(path);
     }
-    for (const path of submodules) {
+    for (const path of Object.keys(gitlinks)) {
       (out.uncheckedSubmodules ??= []).push(join(co, path));
       out.errors.push(`${co}: submódulo não conferido: ${path}`);
     }
@@ -157,7 +162,7 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
   let targetId: string | undefined;
   // Sem identidade a continuidade não se prova pelo nome (outro checkout pode ocupar o caminho): retrato incompleto.
   try { if (target) targetId = fileId(target); } catch (e) { out.errors.push(`${co}: identidade do checkout ilegível (${(e as NodeJS.ErrnoException).code ?? "erro"})`); }
-  out.checkouts[co] = { head: head.ok ? head.stdout.trim() : null, files, index, indexGaps, hidden, ...(target ? { target } : {}), ...(targetId ? { targetId } : {}) };
+  out.checkouts[co] = { head: head.ok ? head.stdout.trim() : null, files, index, gitlinks, indexGaps, hidden, ...(target ? { target } : {}), ...(targetId ? { targetId } : {}) };
   // .git fica fora do status: config, config.worktree (também do checkout principal), info/exclude e o diretório
   // de hooks que o git usa de fato (core.hooksPath) entram como raízes
   const dirs = observe(co, ["rev-parse", "--git-dir", "--git-common-dir", "--git-path", "hooks", "--git-path", "info/sparse-checkout"], true);
@@ -179,7 +184,7 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
   const commonReal = (() => { try { return realpathSync(common!); } catch { return null; } })();
   const walkHooks = !!hooksReal && ((!!commonReal && inside(commonReal, hooksReal)) || !checkouts.reals.some((c) => inside(c, hooksReal!)));
   for (const p of new Set([join(common!, "config"), join(common!, "info"), join(gitDir!, "config.worktree"), sparse!, ...(walkHooks ? [hooks!] : []), ...HOOK_NAMES.map((n) => join(hooks!, n))])) {
-    if (!(p in out.roots) && !out.failed.includes(p)) snapRoot(p, out, { skipIds: checkouts.ids, budget: HOOKS_DIR_BUDGET }); // ponto de entrada que é pasta também tem teto
+    if (!(p in out.roots) && !out.failed.includes(p)) snapRoot(p, out, { skipIds: checkouts.ids }); // ponto de entrada que é pasta também tem teto
   }
 }
 
@@ -187,6 +192,17 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
 function inside(base: string, p: string): boolean {
   const rel = relative(base, p);
   return !(rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel));
+}
+
+/** Primeiro link/junção no caminho, desde a raiz do volume. lstat não segue só o último componente: com
+ * `AppData` (ou `D:\Profiles`) trocada por junção, `AppData\Local` parece pasta comum. Lança ENOENT. */
+export function redirectedAncestor(path: string): string | null {
+  let cur = parse(path).root;
+  for (const part of relative(cur, path).split(sep).filter(Boolean)) {
+    cur = join(cur, part);
+    if (lstatSync(cur).isSymbolicLink()) return cur;
+  }
+  return null;
 }
 
 function listUpTo(dir: string, max: number): string[] {
@@ -197,11 +213,16 @@ function listUpTo(dir: string, max: number): string[] {
   return names;
 }
 
-function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string>; budget?: number } = {}): void {
+function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string>; configBudget?: { entries: number; hashBytes: number } } = {}): void {
   const code = (error: unknown) => (error as NodeJS.ErrnoException).code ?? (error as Error).message;
   let real: string;
-  try { real = realpathSync(root); }
-  catch (error) {
+  try {
+    if (opts.configBudget) {
+      // Uma raiz salva pode ter ganhado uma junção no caminho desde o primeiro retrato, inclusive acima da base.
+      if (redirectedAncestor(root)) throw new Error("raiz de config redirecionada");
+      real = root;
+    } else real = realpathSync(root); // os pontos de entrada do Git seguem o alvo
+  } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes(code(error))) { out.roots[root] = "absent"; return; }
     out.errors.push(`${root}: ${code(error)}`);
     out.failed.push(root);
@@ -210,9 +231,10 @@ function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string
   // diretório só pelo tipo (o conteúdo aparece nas entradas); arquivo por tipo, tamanho, mtime, ctime e,
   // se pequeno, conteúdo (mtime e tamanho iguais não bastam: o mtime volta com utimes)
   const manifest = dict();
+  const budget = opts.configBudget ?? { entries: ROOT_ENTRIES, hashBytes: ROOT_HASH_BYTES };
+  let limitError = "", hashLimited = false;
   const walk = (abs: string, rel: string) => {
     let st;
-    if (opts.budget !== undefined && ++seen > opts.budget) { truncated = true; return; }
     // listado mas sem metadados legíveis: desconhecido ("?"), nunca removido
     try { st = lstatSync(abs); }
     catch (error) { out.errors.push(`${abs}: ${code(error)}`); manifest[rel] = "?"; return; }
@@ -223,23 +245,39 @@ function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string
       let names: string[];
       // listagem que falhou marca "d?": o que havia embaixo no outro retrato não conta como apagado
       // Com teto, lê as entradas aos poucos e para ao passar dele (pasta enorme não é listada inteira).
-      try { names = opts.budget === undefined ? readdirSync(abs) : listUpTo(abs, opts.budget - seen + 1); }
+      // O orçamento é de nomes guardados (cada um vira uma entrada do manifesto): a listagem desconta o que guarda.
+      // Uma entrada a mais que o orçamento prova o corte: a pasta vira "d?" e os nomes não guardados ficam de fora,
+      // sem contar como apagados; listagem inteira (mesmo do tamanho exato do orçamento) prova adição e remoção.
+      try { names = listUpTo(abs, budget.entries + 1); }
       catch (error) { out.errors.push(`${abs}: ${code(error)}`); manifest[rel] = "d?"; return; }
-      for (const n of names) { if (truncated) return; walk(join(abs, n), rel === "." ? n : `${rel}/${n}`); }
+      if (names.length > budget.entries) {
+        names = names.slice(0, budget.entries);
+        manifest[rel] = "d?";
+        limitError = `mais de ${ROOT_ENTRIES} entradas no manifesto`;
+      }
+      budget.entries -= names.length;
+      for (const n of names) walk(join(abs, n), rel === "." ? n : `${rel}/${n}`);
       return;
     }
     let sig = `${st.isFile() ? "f" : st.isSymbolicLink() ? "l" : "o"}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
     if (st.isFile() && st.size <= SMALL_FILE) {
-      const h = hashPathStrict(abs);
-      // conteúdo ilegível (arquivo travado no Windows) marca "?": compara só os metadados, e errors deixa incompleto
-      if ("error" in h) { out.errors.push(h.error); sig += ":?"; }
-      else if ("hash" in h) sig += `:${h.hash}`;
+      // sem orçamento de hash: só metadados (":?"), manifesto preservado e conferência incompleta
+      if (st.size > budget.hashBytes) {
+        if (!hashLimited) out.errors.push(`${root}: limite de bytes de hash no manifesto`);
+        hashLimited = true;
+        sig += ":?";
+      } else {
+        budget.hashBytes -= st.size;
+        const h = hashPathStrict(abs, st.size);
+        // conteúdo ilegível (arquivo travado no Windows) marca "?": compara só os metadados, e errors deixa incompleto
+        if ("error" in h) { out.errors.push(h.error); sig += ":?"; }
+        else if ("hash" in h) sig += `:${h.hash}`;
+      }
     }
     manifest[rel] = sig;
   };
-  let seen = 0, truncated = false;
   walk(real, ".");
-  if (truncated) { out.errors.push(`${root}: mais de ${opts.budget} entradas; só os pontos de entrada foram conferidos`); out.failed.push(root); return; }
+  if (limitError) out.errors.push(`${root}: ${limitError}`);
   out.roots[root] = manifest;
 }
 
@@ -250,7 +288,11 @@ export function takeDriftSnapshot(opts: { checkouts: string[]; configRoots: stri
   const checkouts: Checkouts = { reals: [], ids: new Set() };
   for (const co of opts.checkouts) { try { checkouts.reals.push(realpathSync(co)); checkouts.ids.add(fileId(co)); } catch { /* o snapCheckout registra a falha */ } }
   for (const co of opts.checkouts) snapCheckout(co, out, checkouts);
-  for (const root of opts.configRoots) if (!(root in out.roots) && !out.failed.includes(root)) snapRoot(root, out);
+  const configBudget = { entries: ROOT_ENTRIES, hashBytes: ROOT_HASH_BYTES };
+  const failed = new Set(out.failed);
+  for (const root of new Set(opts.configRoots)) {
+    if (!(root in out.roots) && !failed.has(root)) snapRoot(root, out, { configBudget });
+  }
   // Só raiz de arquivo é observada de novo (config, config.worktree, sparse-checkout, ponto de entrada de hook). Pasta
   // que a regra de escopo de agora não percorreu (ex.: hooks dentro do checkout) fica sem comparação, nunca percorrida.
   for (const root of opts.recheck ?? []) {
@@ -261,7 +303,7 @@ export function takeDriftSnapshot(opts: { checkouts: string[]; configRoots: stri
     try { dir = statSync(root).isDirectory(); } catch { /* ausente: snapRoot registra */ }
     // Pasta que a regra de agora não percorre: registra só o tipo (troca arquivo->pasta aparece) e a cobertura perdida.
     if (dir) { const m = dict(); m["."] = "d?"; out.roots[root] = m; out.errors.push(`${root}: pasta não percorrida na reconferência`); }
-    else snapRoot(root, out, { skipIds: checkouts.ids, budget: HOOKS_DIR_BUDGET });
+    else snapRoot(root, out, { skipIds: checkouts.ids });
   }
   return out;
 }
@@ -294,6 +336,9 @@ export function compareDrift(before: DriftSnapshot, after: DriftSnapshot, applie
     // ausente de um lado = igual ao HEAD daquele retrato; aparecer, sumir ou mudar de hash conta
     const gaps = new Set([...a.indexGaps, ...b.indexGaps]); // índice não observado num lado: só o hash do arquivo conta
     for (const rel of [...diffMaps(a.files, b.files), ...diffMaps(a.index, b.index).filter((rel) => !gaps.has(rel))]) changed.add(join(co, rel));
+    if (a.gitlinks && b.gitlinks) {
+      for (const rel of diffMaps(a.gitlinks, b.gitlinks)) changed.add(join(co, rel));
+    }
     for (const rel of [...a.hidden, ...b.hidden]) hidden.add(join(co, rel));
   }
   for (const root of new Set([...Object.keys(before.roots), ...Object.keys(after.roots)])) {
@@ -303,10 +348,15 @@ export function compareDrift(before: DriftSnapshot, after: DriftSnapshot, applie
     const a = before.roots[root] ?? "absent", b = after.roots[root] ?? "absent";
     if (a === "absent" || b === "absent") { if (a !== b) changed.add(root); continue; }
     const abs = (rel: string) => (rel === "." ? root : join(root, rel));
-    // só os ancestrais do caminho: comparação linear mesmo com milhares de adições
+    // Decide o ancestral presente mais próximo: pasta listada por inteiro ("d") prova adição e remoção embaixo dela,
+    // mesmo com outra parte da raiz não listada ("d?" acima). Só os ancestrais: linear mesmo com milhares de adições.
     const unlisted = (m: Dict, rel: string) => {
-      if (m["."] === "d?") return true;
-      for (let i = rel.indexOf("/"); i > 0; i = rel.indexOf("/", i + 1)) { const v = m[rel.slice(0, i)]; if (v === "d?" || v === "?") return true; }
+      for (let p = rel; p !== ".";) {
+        const i = p.lastIndexOf("/");
+        p = i < 0 ? "." : p.slice(0, i);
+        const v = m[p];
+        if (v !== undefined) return v === "d?" || v === "?";
+      }
       return false;
     };
     for (const rel of diffMaps(a, b, sameSig)) {

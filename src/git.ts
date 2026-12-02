@@ -1,9 +1,10 @@
 // Operações Git não destrutivas. Este módulo nunca executa reset, clean, stash, checkout de arquivos
 // ou qualquer comando que descarte alterações do usuário.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { accessSync, closeSync, constants as fsConstants, copyFileSync, openSync, readSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync, statSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, relative, sep, resolve, win32 as winPath, posix as posixPath } from "node:path";
+import { tmpdir } from "node:os";
 import { isDenied, normalizeRel } from "./permissions/scope.js";
 import { runQuick } from "./adapters/process.js";
 
@@ -156,7 +157,7 @@ export function hashPath(abs: string): string | null {
 const HASH_CHUNK = Buffer.allocUnsafe(1024 * 1024);
 
 /** Como hashPath, mas erro de leitura (arquivo travado, sem permissão) nunca se confunde com ausência. */
-export function hashPathStrict(abs: string): { hash: string } | { missing: true } | { error: string } {
+export function hashPathStrict(abs: string, maxBytes = Infinity): { hash: string } | { missing: true } | { error: string } {
   try {
     const st = lstatSync(abs);
     if (st.isSymbolicLink()) return { hash: `link:${readlinkSync(abs)}` };
@@ -165,8 +166,13 @@ export function hashPathStrict(abs: string): { hash: string } | { missing: true 
     // leitura em blocos: um arquivo enorme não vira um buffer do mesmo tamanho
     const h = createHash("sha256");
     const fd = openSync(abs, "r");
-    try { for (let n; (n = readSync(fd, HASH_CHUNK, 0, HASH_CHUNK.length, null)) > 0;) h.update(HASH_CHUNK.subarray(0, n)); }
-    finally { closeSync(fd); }
+    try {
+      for (let n; (n = readSync(fd, HASH_CHUNK, 0, Math.min(HASH_CHUNK.length, maxBytes + 1), null)) > 0;) {
+        if (n > maxBytes) return { error: `${abs}: limite de bytes de hash excedido` };
+        h.update(HASH_CHUNK.subarray(0, n));
+        maxBytes -= n;
+      }
+    } finally { closeSync(fd); }
     return { hash: h.digest("hex") };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -348,7 +354,37 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
   let copiedBytes = 0;
   try {
     // Conta tudo antes de aplicar até mesmo o diff rastreado: limite excedido nunca deixa cópia parcial executável.
-    for (const rel of [...trackedFiles.filter(allowed), ...newFiles]) {
+    const allowedTracked = trackedFiles.filter(allowed);
+    const paths = [...allowedTracked, ...newFiles];
+    // Atributos efetivos dos dois lados: a origem decide o que mudou, a worktree (com os .gitattributes copiados)
+    // decide o que o `git add` sem filtros gravaria; um .gitattributes ignorado só existe na origem.
+    const filtered = (cwd: string, list: string[], worktreeOnly = false): { ok: false; error: string } | null => {
+      if (!list.length) return null;
+      const off = noHooks(cwd);
+      // Na worktree, só os .gitattributes do disco (estado depois do patch): um índice vazio inexistente impede o
+      // git de cair na entrada antiga de um .gitattributes que o patch apagou; nada é gravado.
+      // Sem GIT_TRACE*: o rastreio do git vai para o stderr, que aqui só pode trazer aviso de atributo ilegível.
+      const base = Object.fromEntries(Object.entries(gitEnv()).filter(([key]) => !/^GIT_TRACE/i.test(key)));
+      const env = worktreeOnly ? { ...base, GIT_INDEX_FILE: join(tmpdir(), `duo-sem-indice-${process.pid}-${randomUUID()}`) } : base;
+      // --all omite o atributo não especificado (um driver chamado "unspecified" não se confunde com ausência)
+      const attrs = spawnSync(gitBin(), [...off, "check-attr", "-z", "--stdin", "--all"], {
+        cwd, env, input: list.join("\0") + "\0", encoding: "utf8", timeout: 60_000, windowsHide: true,
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      // Arquivo de atributos ilegível só gera aviso com saída 0: a regra de filtro dele pode estar faltando.
+      if (attrs.status !== 0 || attrs.error || attrs.stderr.trim()) return { ok: false, error: `não foi possível conferir os atributos de filtro: ${attrs.error?.message ?? attrs.stderr.trim()}` };
+      const fields = attrs.stdout.split("\0");
+      for (let i = 0; i + 2 < fields.length; i += 3) {
+        if (fields[i + 1] !== "filter") continue;
+        const filter = fields[i + 2];
+        // -filter sai "unset", igual a filter=unset: com driver "unset" na config, recusa (o git não distingue)
+        if (filter !== "unset" || off.includes("filter.unset.clean=")) return { ok: false, error: `arquivo com filtro do git (filter=${filter}) alterado no checkout: ${fields[i]}; commite ou descarte antes de delegar` };
+      }
+      return null;
+    };
+    const sourceFiltered = filtered(root, paths);
+    if (sourceFiltered) return sourceFiltered;
+    for (const rel of paths) {
       try { copiedBytes += lstatSync(join(root, rel)).size; }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     }
@@ -361,7 +397,6 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     }
     const excludes = [".duo", ...excluded, ...trackedFiles.filter((rel) => !allowed(rel))].map((rel) => `:(exclude,literal)${rel}`);
     // Diff só da lista permitida já enumerada: um arquivo negado que mude depois da enumeração nunca entra.
-    const allowedTracked = trackedFiles.filter(allowed);
     let patch = "";
     const deferredLinks: string[] = [];
     const refuseLinks = (bad: string[]) => {
@@ -389,7 +424,14 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
       const emitted = listed.stdout.split("\0").filter(Boolean).map((entry) => entry.split("\t").slice(2).join("\t"));
       const forbidden = emitted.filter((rel) => !allowed(rel));
       if (forbidden.length) return { ok: false, error: `snapshot recusado: o diff traria caminhos negados ou de .duo/ (${forbidden.length})` };
-      const applied = spawnSync(gitBin(), [...noHooks(wt), "apply", "--index", "--binary", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      // pathspec literal casa descendentes não enumerados (arquivo que virou pasta): também passam pelos filtros
+      const known = new Set(paths);
+      for (const rel of emitted) if (!known.has(rel)) { known.add(rel); paths.push(rel); }
+      const emittedFiltered = filtered(root, paths);
+      if (emittedFiltered) return emittedFiltered;
+      // Só a árvore de trabalho por enquanto: nada entra no banco de objetos compartilhado antes da conferência de
+      // filtros da worktree; o índice (arquivos forçados, gitlinks) vem depois com `apply --cached`.
+      const applied = spawnSync(gitBin(), [...noHooks(wt), "apply", "--binary", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
       if (applied.status !== 0 || applied.error) return { ok: false, error: applied.error?.message ?? applied.stderr };
       // Link rastreado (ex.: `git add` de um link novo) segue as regras dos não rastreados. Confere o que o patch
       // gravou na worktree (privada), não o projeto, que pode mudar entre o diff e a conferência; e antes de copiar
@@ -431,6 +473,12 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     }
     const lateBad = deferredLinks.filter((rel) => unsafeLink(wt, rel, allowed));
     if (lateBad.length) return refuseLinks(lateBad);
+    const destFiltered = filtered(wt, paths, true);
+    if (destFiltered) return destFiltered;
+    if (patch) {
+      const indexed = spawnSync(gitBin(), [...noHooks(wt), "apply", "--cached", "--binary", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      if (indexed.status !== 0 || indexed.error) return { ok: false, error: indexed.error?.message ?? indexed.stderr };
+    }
     const add = git(wt, ["add", "-A", "--", ".", ...excludes]);
     if (!add.ok) return { ok: false, error: add.stderr };
     const changed = git(wt, ["diff", "--cached", "--name-only", "-z"]);

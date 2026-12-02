@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { Dir, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -58,6 +58,24 @@ describe("drift snapshot", () => {
     writeFileSync(join(r, "a.txt"), "dirty\n");
     const out = compareDrift(snap([r]), snap([r]), []);
     assert.deepEqual(out, { changed: [], appliedNotes: [], hiddenUnchecked: [], unverified: [], incomplete: false });
+  });
+
+  it("troca de OID do gitlink aparece na conferência do índice", () => {
+    const root = repo(), path = join(root, "vendor");
+    const one = g(root, "rev-parse", "HEAD").trim();
+    g(root, "commit", "--allow-empty", "-qm", "segundo");
+    const two = g(root, "rev-parse", "HEAD").trim();
+    g(root, "update-index", "--add", "--cacheinfo", `160000,${one},vendor`);
+    g(root, "commit", "-qm", "gitlink");
+    const before = snap([root]);
+    g(root, "update-index", "--cacheinfo", `160000,${two},vendor`);
+    const after = snap([root]);
+    const result = compareDrift(before, after, []);
+    delete before.checkouts[root]!.gitlinks; // marcador antigo
+    assert.deepEqual(compareDrift(before, after, []).changed, []);
+    assert.deepEqual(result.changed, [path]);
+    assert.deepEqual(result.unverified, [path]);
+    assert.equal(result.incomplete, true);
   });
 
   it("F1: submódulo fica fora dos dois retratos e torna a conferência incompleta", () => {
@@ -563,7 +581,9 @@ describe("drift snapshot", () => {
     writeFileSync(join(ext, "f1"), "changed but not a hook");
     writeFileSync(join(ext, "pre-commit"), "#!/bin/sh\n");
     const out = compareDrift(before, snap([r]), []);
-    assert.deepEqual(out.changed, [join(ext, "pre-commit")]);
+    // f1 só aparece se foi visto antes do limite nos dois retratos (mudança real); os não listados nunca
+    assert.ok(out.changed.includes(join(ext, "pre-commit")));
+    assert.ok(out.changed.every(p => p === join(ext, "pre-commit") || p === join(ext, "f1")), JSON.stringify(out.changed));
     assert.equal(out.incomplete, true);
   });
 
@@ -630,6 +650,225 @@ it("F5: a cadeia atual permite seu home e confere as raízes irmãs", () => {
   const { roots, errors } = geminiConfigRoots(env, [home]);
   assert.deepEqual(errors, []);
   assert.deepEqual(roots, [join(profile, ".gemini"), owner, sibling].sort());
+});
+
+it("F5: junção aninhada com nome de agente não vira raiz percorrida", () => {
+  const profile = tmp("duo-link-"), local = join(profile, "Local");
+  const parent = join(local, "Editor"), target = tmp("duo-alvo-");
+  mkdirSync(parent, { recursive: true });
+  writeFileSync(join(target, "settings"), "x");
+  const link = join(parent, "Windsurf");
+  symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+  const found = geminiConfigRoots({ USERPROFILE: profile, LOCALAPPDATA: local, APPDATA: join(profile, "Roaming") });
+  assert.ok(!found.roots.includes(link));
+  assert.ok(found.errors.some(e => e.includes(link)));
+  const saved = snap([], [link]); // raiz salva pela tentativa antes de virar junção
+  assert.equal(saved.roots[link], undefined);
+  assert.equal(compareDrift(saved, saved, []).incomplete, true);
+});
+
+it("F5: manifesto de config com mais de 2000 entradas fica incompleto", () => {
+  const root = tmp("duo-manifesto-");
+  for (let i = 0; i < 2001; i++) writeFileSync(join(root, `f${i}`), "");
+  const result = snap([], [root]);
+  assert.equal((result.roots[root] as Record<string, string>)["."], "d?");
+  assert.equal(compareDrift(result, result, []).incomplete, true);
+});
+
+it("F5: raiz criada depois que outra esgotou o orçamento de entradas aparece como mudança", () => {
+  const big = tmp("duo-orcamento-"), other = join(tmp("duo-depois-"), "Gemini");
+  for (let i = 0; i < 2001; i++) writeFileSync(join(big, `f${i}`), "");
+  const before = snap([], [big, other]);
+  writeFileSync(other, "criada");
+  const result = compareDrift(before, snap([], [big, other]), []);
+  assert.ok(result.changed.includes(other));
+  assert.equal(result.incomplete, true);
+});
+
+it("F5: APPDATA fora do perfil sob pasta redirecionada é conferida desde a raiz do volume", () => {
+  const profile = tmp("duo-perfil-"), target = tmp("duo-outro-disco-"), link = join(tmp("duo-volume-"), "Profiles");
+  mkdirSync(join(target, "Roaming", "Gemini"), { recursive: true });
+  symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+  const appData = join(link, "Roaming");
+  const found = geminiConfigRoots({ USERPROFILE: profile, APPDATA: appData, LOCALAPPDATA: join(profile, "Local") });
+  assert.ok(!found.roots.some(r => r.startsWith(link)));
+  assert.ok(found.errors.some(e => e.includes(appData) && e.includes("redirecionada")));
+  const root = join(appData, "Gemini");
+  assert.ok(snap([], [root]).failed.includes(root));
+});
+
+it("F5: raiz que esgota o orçamento mantém o que já viu e ainda acusa mudança nele", (t) => {
+  const root = tmp("duo-parcial-"), settings = join(root, "settings.json");
+  writeFileSync(settings, "a");
+  const read = Dir.prototype.readSync;
+  let count = 0;
+  t.mock.method(Dir.prototype, "readSync", function (this: Dir) {
+    const entry = read.call(this);
+    if (this.path !== root || entry) return entry;
+    // depois das entradas reais, mais nomes do que o orçamento (sem criar milhares de arquivos)
+    return ++count <= 2100 ? { name: `f${count}` } : null;
+  });
+  const before = snap([], [root]);
+  count = 0;
+  writeFileSync(settings, "b");
+  const result = compareDrift(before, snap([], [root]), []);
+  assert.ok(result.changed.includes(settings), JSON.stringify(result.changed.slice(0, 5)));
+  assert.ok(!result.changed.some(p => /f\d+$/.test(p)));
+  assert.equal(result.incomplete, true);
+});
+
+it("F5: pasta listada por inteiro antes do limite ainda prova remoção embaixo dela", (t) => {
+  const root = tmp("duo-irma-"), settings = join(root, "settings"), cache = join(root, "cache");
+  mkdirSync(settings); mkdirSync(cache);
+  writeFileSync(join(settings, "a"), "a"); writeFileSync(join(settings, "b"), "b");
+  const read = Dir.prototype.readSync;
+  const queues = new Map<string, string[]>();
+  let count = 0;
+  t.mock.method(Dir.prototype, "readSync", function (this: Dir) {
+    // ordem fixa na raiz (settings antes de cache) e um cache maior que o orçamento, sem criar milhares de arquivos
+    if (this.path === root) { const q = queues.get(root) ?? ["settings", "cache"]; queues.set(root, q); const n = q.shift(); return n ? { name: n } : null; }
+    if (this.path === cache) return ++count <= 2100 ? { name: `f${count}` } : null;
+    return read.call(this);
+  });
+  const before = snap([], [root]);
+  queues.clear(); count = 0;
+  rmSync(join(settings, "a"));
+  const result = compareDrift(before, snap([], [root]), []);
+  assert.ok(result.changed.includes(join(settings, "a")), JSON.stringify(result.changed.slice(0, 5)));
+  assert.equal(result.incomplete, true);
+});
+
+it("F5: listagem inteira da raiz prova a remoção mesmo com um filho cortado pelo orçamento", (t) => {
+  const root = tmp("duo-pai-"), cache = join(root, "cache"), settings = join(root, "settings.json");
+  mkdirSync(cache); writeFileSync(settings, "a");
+  const read = Dir.prototype.readSync;
+  let names = ["settings.json", "cache"], count = 0;
+  t.mock.method(Dir.prototype, "readSync", function (this: Dir) {
+    if (this.path === root) { const n = names.shift(); return n ? { name: n } : null; }
+    if (this.path === cache) return ++count <= 2100 ? { name: `f${count}` } : null;
+    return read.call(this);
+  });
+  const before = snap([], [root]);
+  rmSync(settings); names = ["cache"]; count = 0;
+  const result = compareDrift(before, snap([], [root]), []);
+  assert.deepEqual(result.changed, [settings]);
+  assert.equal(result.incomplete, true);
+});
+
+it("F5: pasta guardada na primeira passada e trocada por junção antes da segunda não é seguida", (t) => {
+  const profile = tmp("duo-adiada-"), target = tmp("duo-adiada-alvo-");
+  const env = { USERPROFILE: profile, APPDATA: join(profile, "Roaming"), LOCALAPPDATA: join(profile, "Local") };
+  const code = join(env.APPDATA, "Code");
+  mkdirSync(code, { recursive: true }); mkdirSync(env.LOCALAPPDATA);
+  mkdirSync(join(target, "Gemini"));
+  const read = Dir.prototype.readSync;
+  let swapped = false;
+  t.mock.method(Dir.prototype, "readSync", function (this: Dir) {
+    const entry = read.call(this);
+    // fim da listagem direta de Roaming: troca a pasta já enfileirada por uma junção
+    if (!entry && this.path === env.APPDATA && !swapped) {
+      swapped = true;
+      rmSync(code, { recursive: true });
+      symlinkSync(target, code, process.platform === "win32" ? "junction" : "dir");
+    }
+    return entry;
+  });
+  const found = geminiConfigRoots(env);
+  assert.ok(swapped);
+  assert.ok(!found.roots.some(r => r.startsWith(code)), JSON.stringify(found.roots));
+  assert.ok(found.errors.some(e => e.includes(code) && e.includes("redirecionada")));
+});
+
+it("F5: pasta com exatamente o orçamento de nomes é listagem inteira e prova remoção", () => {
+  const root = tmp("duo-exato-");
+  for (let i = 0; i < 2001; i++) writeFileSync(join(root, `f${i}`), "");
+  const before = snap([], [root]);
+  const gone = Object.keys(before.roots[root] as Record<string, string>).find(k => k !== ".")!;
+  rmSync(join(root, gone));
+  const after = snap([], [root]);
+  assert.equal((after.roots[root] as Record<string, string>)["."], "d");
+  assert.ok(compareDrift(before, after, []).changed.includes(join(root, gone)));
+});
+
+it("F5: árvore funda e larga não passa do orçamento de entradas no manifesto", (t) => {
+  const root = tmp("duo-funda-");
+  const levels = [root];
+  for (let i = 0; i < 10; i++) { levels.push(join(levels[i]!, "sub")); mkdirSync(levels[i + 1]!); }
+  const read = Dir.prototype.readSync;
+  const served = new Map<string, number>();
+  t.mock.method(Dir.prototype, "readSync", function (this: Dir) {
+    if (!levels.includes(this.path)) return read.call(this);
+    // "sub" primeiro e 500 nomes depois em cada nível, sem criar 5 mil arquivos
+    const n = served.get(this.path) ?? 0; served.set(this.path, n + 1);
+    if (n === 0 && this.path !== levels[10]) return { name: "sub" };
+    return n <= 500 ? { name: `f${n}` } : null;
+  });
+  const result = snap([], [root]);
+  assert.ok(Object.keys(result.roots[root] as Record<string, string>).length <= 2001);
+  assert.equal(compareDrift(result, result, []).incomplete, true);
+});
+
+it("F5: junção acima das bases (AppData) não é percorrida e deixa a conferência incompleta", () => {
+  const profile = tmp("duo-appdata-"), target = tmp("duo-appdata-alvo-"), app = join(profile, "AppData");
+  for (const d of ["Local", "Roaming", join("LocalLow", "Gemini")]) mkdirSync(join(target, d), { recursive: true });
+  symlinkSync(target, app, process.platform === "win32" ? "junction" : "dir");
+  const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+  const found = geminiConfigRoots(env);
+  assert.ok(!found.roots.some(r => r.startsWith(app)));
+  assert.ok(found.errors.some(e => e.includes(join(app, "LocalLow")) && e.includes("redirecionada")));
+  const root = join(app, "LocalLow", "Gemini");
+  const saved = snap([], [root]);
+  assert.ok(saved.failed.includes(root));
+});
+
+it("F5: manifesto de config limita os bytes de hash", () => {
+  const root = tmp("duo-hash-"), data = Buffer.alloc(256 * 1024);
+  for (let i = 0; i < 65; i++) writeFileSync(join(root, `f${i}`), data);
+  const result = snap([], [root]);
+  assert.ok(result.errors.some(e => e.includes(root) && e.includes("hash")));
+  assert.equal(compareDrift(result, result, []).incomplete, true);
+  // o manifesto continua: o que passou do orçamento fica só com metadados, e mudança ainda aparece
+  assert.ok(!result.failed.includes(root));
+  const manifest = result.roots[root];
+  assert.ok(manifest && manifest !== "absent");
+  assert.equal(Object.values(manifest).filter(sig => sig.endsWith(":?")).length, 1);
+  writeFileSync(join(root, "f64"), Buffer.alloc(1));
+  assert.ok(compareDrift(result, snap([], [root]), []).changed.some(p => p.endsWith("f64")));
+});
+
+it("F5: base de config trocada por junção não é percorrida e deixa a conferência incompleta", () => {
+  const profile = tmp("duo-base-"), app = join(profile, "AppData"), target = tmp("duo-base-alvo-");
+  const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+  mkdirSync(join(target, "Gemini"), { recursive: true });
+  mkdirSync(app, { recursive: true });
+  const low = join(app, "LocalLow");
+  symlinkSync(target, low, process.platform === "win32" ? "junction" : "dir");
+  const found = geminiConfigRoots(env);
+  assert.ok(!found.roots.some(r => r.startsWith(low)));
+  assert.ok(found.errors.some(e => e.includes(low) && e.includes("redirecionada")));
+  // raiz salva sob a base antes da troca: a própria base entra na conferência do caminho
+  const saved = snap([], [join(low, "Gemini")]);
+  assert.ok(saved.failed.includes(join(low, "Gemini")));
+  assert.equal(compareDrift(saved, saved, []).incomplete, true);
+});
+
+it("F5: cache grande em Roaming preserva as raízes diretas de Local e LocalLow", (t) => {
+  const profile = tmp("duo-roaming-"), app = join(profile, "AppData");
+  const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+  const cache = join(env.APPDATA, "cache");
+  const roots = [join(env.LOCALAPPDATA, "Windsurf"), join(app, "LocalLow", "Gemini")];
+  for (const path of [cache, ...roots]) mkdirSync(path, { recursive: true });
+  const read = Dir.prototype.readSync;
+  let count = 0;
+  t.mock.method(Dir.prototype, "readSync", function (this: Dir) {
+    if (this.path !== cache) return read.call(this);
+    // Um cache de 50 mil entradas sem criar 50 mil arquivos na suíte.
+    if (++count <= 50_001) return { name: `f${count}`, isDirectory: (): boolean => false, isSymbolicLink: (): boolean => false };
+    return null;
+  });
+  const found = geminiConfigRoots(env);
+  for (const root of roots) assert.ok(found.roots.includes(root), root);
+  assert.ok(found.errors.some(e => e.includes("limite de entradas")));
 });
 
 it("F5: limite de profundidade ou pasta que não lista deixam a busca incompleta", () => {

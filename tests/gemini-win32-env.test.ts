@@ -423,6 +423,24 @@ describe("limpeza de perfil de sonda redirecionado e base na raiz da unidade", (
 });
 
 describe("F3: ancestrais físicos das sondas", () => {
+  it("acha o gêmeo da sonda com LOCALAPPDATA vazio ou ausente", () => {
+    const profile = tempDir("duo-msix-base-"), local = join(profile, "AppData", "Local");
+    const work = join(local, "duo", "probe"), cache = join(local, "Packages", "one", "LocalCache");
+    mkdirSync(work, { recursive: true });
+    mkdirSync(join(cache, "Local", "duo", "probe"), { recursive: true });
+    const config = join(cache, "codeium.yml");
+    writeFileSync(config, "");
+    for (const env of [{ USERPROFILE: profile }, { USERPROFILE: profile, LOCALAPPDATA: "" }]) {
+      assert.equal(agyConfigAbove(work, { platform: "win32", env }), config);
+    }
+  });
+  it("LOCALAPPDATA recusado pela política (\\\\?\\D:) deixa a conferência dos gêmeos inconclusiva", () => {
+    const profile = tempDir("duo-msix-unc-"), roaming = join(profile, "AppData", "Roaming");
+    const work = join(roaming, "duo", "probe");
+    mkdirSync(work, { recursive: true });
+    const r = agyConfigAbove(work, { platform: "win32", env: { USERPROFILE: profile, APPDATA: roaming, LOCALAPPDATA: "\\\\?\\D:\\Local" } });
+    assert.ok(r && typeof r === "object" && /LOCALAPPDATA fora do formato/.test(r.reason), JSON.stringify(r));
+  });
   for (const kind of ["Local", "Roaming"]) it(`acha config em LocalCache pelo gêmeo ${kind}`, () => {
     const base = tempDir("duo-msix-"), local = join(base, "Local"), roaming = join(base, "Roaming");
     const env = { LOCALAPPDATA: local, APPDATA: roaming };

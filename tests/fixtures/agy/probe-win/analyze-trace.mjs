@@ -30,11 +30,12 @@ const home = win32.normalize(process.env.USERPROFILE || homedir());
 const localAppData = win32.normalize(process.env.LOCALAPPDATA || win32.join(home, "AppData", "Local"));
 const unredact = (p) => p.replace(/%USERPROFILE%/gi, () => home);
 const appData = win32.normalize(process.env.APPDATA || win32.join(home, "AppData", "Roaming"));
-const evidenceRoots = [home];
+const evidenceRoots = [{ root: home }];
 if (args.values.msix !== undefined) {
   const pkg = args.values.msix;
   if (!pkg || pkg === "." || pkg === ".." || /[\\/:]/.test(pkg)) { console.log("INCOMPLETO: nome de pacote MSIX inválido"); process.exit(2); }
-  evidenceRoots.push(win32.join(localAppData, "Packages", pkg));
+  const packages = win32.join(localAppData, "Packages");
+  evidenceRoots.push({ root: win32.join(packages, pkg), scope: packages });
 }
 // Caminho físico do redirecionamento MSIX vira o lógico, nos eventos e nas pastas gravadas (a bateria grava realpath).
 // Pasta gravada no cache de um pacote que não é o desta captura não pode ser comparada com eventos lógicos: incompleto.
@@ -75,10 +76,11 @@ const rl = createInterface({ input: createReadStream(csvPath, { encoding: "utf8"
 for await (const line of rl) analyzer.line(line);
 const r = analyzer.result();
 if (r.unseenRoots.length) {
-  console.log("INCOMPLETO: eventos dos lançamentos do agy não confirmam o perfil ou o pacote MSIX informado");
+  // A redação só conhece o perfil de quem analisa: sem confirmar o da captura, nenhum caminho é impresso.
+  console.log(`eventos lidos: ${r.rows}; lançamentos do agy: ${launchPids.length}; acessos em pasta proibida (não comprovados): ${r.hits.length}; procuras sem sucesso: ${r.lookups.length}`);
+  console.log("INCOMPLETO: eventos dos lançamentos do agy não confirmam o perfil ou o pacote MSIX informado; analise na conta da captura (e com o --msix certo)");
   process.exit(2);
 }
-
 const groups = new Map();
 for (const h of r.hits) { const k = redact(`${h.process} ${h.op} ${h.path}`, home); groups.set(k, (groups.get(k) ?? 0) + 1); }
 for (const [k, n] of groups) console.log(`${n}x ${k}`);
@@ -99,5 +101,5 @@ if (r.verdict === "incomplete") {
   console.log(`INCOMPLETO: ${r.missing.length} lançamento(s) do agy sem criação, eventos de arquivo ou saída no rastreio; capture de novo do início ao fim`);
   process.exit(2);
 }
-console.log(r.verdict === "forbidden" ? `PROIBIDO: ${r.hits.length} acesso(s) da árvore do agy ao perfil real fora das pastas permitidas` : "OK: a árvore do agy não acessou o perfil real fora das pastas permitidas");
+console.log(r.verdict === "forbidden" ? `PROIBIDO: ${r.provenHits} acesso(s) da árvore do agy fora das pastas permitidas` : "OK: a árvore do agy não acessou o perfil real fora das pastas permitidas");
 process.exit(r.verdict === "forbidden" ? 1 : 0);

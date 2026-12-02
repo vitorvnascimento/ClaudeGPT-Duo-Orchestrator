@@ -1,7 +1,7 @@
 // Delegação ao executor Gemini de ponta a ponta com o agy falso (sem rede, sem cota).
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -871,6 +871,20 @@ describe("conferência pós-tarefa: falha fechado (revisão)", () => {
     assert.equal(d?.incomplete, false, JSON.stringify(d));
   });
 
+  it("uma junção no caminho de uma raiz salva não expõe o manifesto do destino", async () => {
+    const s = setup(), store = new Store(s.root), t = await clean(s);
+    const editor = join(s.env.APPDATA!, "Editor"), root = join(editor, "Windsurf");
+    mkdirSync(root, { recursive: true });
+    const m = startDrift(t, s.root, s.env, "troca-editor");
+    const target = join(s.tmp, "destino");
+    fs.renameSync(editor, target);
+    writeFileSync(join(target, "Windsurf", "arquivo"), "x");
+    symlinkSync(target, editor, JUNCTION);
+    finishDrift(store, t, s.env, { executorAlive: false, marker: m });
+    assert.equal(t.drift?.incomplete, true);
+    assert.deepEqual(t.drift?.changed, []);
+  });
+
   it("without USERPROFILE or APPDATA the real config roots cannot be listed: the check is incomplete, never clean", () => {
     const r = geminiConfigRoots({ LOCALAPPDATA: join(tmpdir(), "duo-sem-perfil") });
     assert.ok(r.errors.some((e) => /USERPROFILE ausente/.test(e)), JSON.stringify(r));
@@ -1208,7 +1222,7 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
 
 describe("raízes de config reais do agy no Windows", () => {
   it("uses USERPROFILE (not HOME), its agent dot-dirs and matching APPDATA/LOCALAPPDATA entries", () => {
-    const base = mkdtempSync(join(tmpdir(), "duo-roots-"));
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "duo-roots-"))); // /var do macOS é link: conta como redirecionada
     try {
       const home = join(base, "home"), profile = join(base, "profile"), appData = join(base, "Roaming"), local = join(base, "Local");
       for (const d of [home, join(profile, ".codeium"), join(profile, ".outra"), join(appData, "Antigravity"), join(appData, "Outro"), join(local, "duo")]) mkdirSync(d, { recursive: true });

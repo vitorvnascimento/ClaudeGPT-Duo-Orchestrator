@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import childProcess = require("node:child_process");
 import { syncBuiltinESMExports } from "node:module";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 const lexists = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -334,6 +334,159 @@ describe("snapshot de worktree", () => {
       assert.equal(s.git("rev-parse", "HEAD").trim(), head);
     } finally { s.cleanup(); }
   });
+  it("snapshot recusa arquivo com filtro alterado e aceita o ponteiro intacto", () => {
+    const s = makeSandbox();
+    try {
+      const rel = "arte final.bin", wt = join(s.tmp, "wt");
+      s.write(".gitattributes", "*.bin filter=lfs\n");
+      const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${"0".repeat(64)}\nsize 4\n`;
+      s.git("config", "filter.lfs.process", "");
+      s.git("config", "filter.lfs.clean", "cat");
+      s.write(rel, pointer);
+      s.git("add", ".gitattributes", rel); s.git("commit", "-qm", "ponteiro");
+      assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+      const snapshot = () => worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1024 });
+      assert.equal(snapshot().ok, true);
+      writeFileSync(join(s.root, rel), Buffer.from([0, 1, 2, 3]));
+      const result = snapshot();
+      assert.ok(!result.ok);
+      assert.match(result.error, /filter=lfs.*arte final\.bin/);
+      assert.equal(readFileSync(join(wt, rel), "utf8"), pointer);
+    } finally { s.cleanup(); }
+  });
+  it("snapshot recusa filter=unset quando a config define um driver com esse nome", () => {
+    const s = makeSandbox();
+    try {
+      const wt = join(s.tmp, "wt");
+      s.write(".gitattributes", "*.bin filter=unset\n");
+      s.git("config", "filter.unset.clean", "cat");
+      s.write("a.bin", "ponteiro\n");
+      s.git("add", "."); s.git("commit", "-qm", "base");
+      assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+      assert.equal(worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1024 }).ok, true);
+      s.write("a.bin", "conteudo bruto\n");
+      const result = worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1024 });
+      assert.ok(!result.ok);
+      assert.match(result.error, /filter=unset.*a\.bin/);
+    } finally { s.cleanup(); }
+  });
+  it("snapshot confere os atributos da worktree: .gitattributes ignorado na origem não libera arquivo LFS", () => {
+    const s = makeSandbox();
+    try {
+      const wt = join(s.tmp, "wt");
+      s.write(".gitattributes", "*.bin filter=lfs\n");
+      s.write(".gitignore", "sub/.gitattributes\n");
+      s.git("config", "filter.lfs.process", ""); // o process do usuário venceria o clean
+      s.git("config", "filter.lfs.clean", "cat");
+      s.git("add", "."); s.git("commit", "-qm", "base");
+      assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+      s.write("sub/.gitattributes", "*.bin -filter\n"); // só na origem: ignorado, não é copiado
+      s.write("sub/novo.bin", "conteudo bruto\n");
+      const result = worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1024 });
+      assert.ok(!result.ok);
+      assert.match(result.error, /filter=lfs.*sub\/novo\.bin/);
+    } finally { s.cleanup(); }
+  });
+  it("snapshot recusado pelos atributos da worktree não grava o conteúdo bruto rastreado no banco de objetos", () => {
+    const s = makeSandbox();
+    try {
+      const wt = join(s.tmp, "wt");
+      s.write(".gitattributes", "*.bin filter=lfs\n");
+      s.write(".gitignore", "sub/.gitattributes\n");
+      s.write("sub/a.bin", "ponteiro\n");
+      s.git("config", "filter.lfs.process", ""); // o process do usuário venceria o clean
+      s.git("config", "filter.lfs.clean", "cat");
+      s.git("add", "."); s.git("commit", "-qm", "base");
+      assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+      s.write("sub/.gitattributes", "*.bin -filter\n");
+      const raw = "conteudo bruto unico 7f3a\n";
+      s.write("sub/a.bin", raw);
+      const result = worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1024 });
+      assert.ok(!result.ok);
+      assert.match(result.error, /filter=lfs.*sub\/a\.bin/);
+      const oid = childProcess.spawnSync("git", ["hash-object", "--no-filters", "--stdin"], { cwd: s.root, input: raw, encoding: "utf8" }).stdout.trim();
+      assert.match(oid, /^[0-9a-f]{40,64}$/);
+      assert.notEqual(childProcess.spawnSync("git", ["cat-file", "-e", oid], { cwd: s.root }).status, 0);
+    } finally { s.cleanup(); }
+  });
+  it("driver chamado unspecified não bloqueia arquivo sem atributo de filtro", () => {
+    const s = makeSandbox();
+    try {
+      const wt = join(s.tmp, "wt");
+      s.git("config", "filter.unspecified.clean", "cat");
+      s.write("README.md", "a\n"); s.git("add", "."); s.git("commit", "-qm", "base");
+      assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+      s.write("README.md", "editado\n");
+      assert.equal(worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1024 }).ok, true);
+    } finally { s.cleanup(); }
+  });
+  it("snapshot preserva gitlink só no índice", () => {
+    const s = makeSandbox();
+    try {
+      // repositório aninhado com commit: o diff da árvore traz "Subproject commit", que só o índice registra
+      const inner = join(s.root, "vendor"); mkdirSync(inner);
+      const gi = (...a: string[]) => {
+        const r = childProcess.spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { cwd: inner, encoding: "utf8" });
+        assert.equal(r.status, 0, r.stderr);
+        return r.stdout;
+      };
+      gi("init", "-q"); writeFileSync(join(inner, "x"), "x\n"); gi("add", "x"); gi("commit", "-qm", "x");
+      const head = gi("rev-parse", "HEAD").trim();
+      s.git("add", "vendor");
+      const wt = join(s.tmp, "wt"); assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+      const snap = worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1 << 20 });
+      assert.ok(snap.ok && snap.snapshot, JSON.stringify(snap));
+      assert.match(git(wt, ["ls-files", "-s", "vendor"]).stdout, new RegExp(`^160000 ${head} `));
+    } finally { s.cleanup(); }
+  });
+  it("snapshot usa os atributos depois do patch: .gitattributes apagado no índice não deixa filtro antigo", () => {
+    const s = makeSandbox();
+    try {
+      const wt = join(s.tmp, "wt");
+      s.write(".gitattributes", "*.bin filter=lfs\n"); s.write("a.bin", "ponteiro\n");
+      s.git("config", "filter.lfs.process", ""); // o process do usuário venceria o clean
+      s.git("config", "filter.lfs.clean", "cat");
+      s.git("add", "."); s.git("commit", "-qm", "base");
+      assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+      s.git("rm", "-q", ".gitattributes");
+      s.write("a.bin", "conteudo comum\n");
+      const snap = worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1024 });
+      assert.ok(snap.ok && snap.snapshot, JSON.stringify(snap));
+      assert.equal(readFileSync(join(wt, "a.bin"), "utf8"), "conteudo comum\n");
+    } finally { s.cleanup(); }
+  });
+  it("snapshot recusa quando o git não consegue ler um arquivo de atributos", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+    const s = makeSandbox();
+    try {
+      const wt = join(s.tmp, "wt"), attrs = join(s.tmp, "atributos");
+      writeFileSync(attrs, "*.bin filter=lfs\n");
+      s.git("config", "core.attributesFile", attrs);
+      s.git("config", "filter.lfs.process", ""); // o process do usuário venceria o clean
+      s.git("config", "filter.lfs.clean", "cat");
+      s.write("a.bin", "x\n"); s.git("add", "."); s.git("commit", "-qm", "base");
+      assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+      chmodSync(attrs, 0);
+      s.write("a.bin", "conteudo bruto\n");
+      const result = worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1024 });
+      assert.ok(!result.ok);
+      assert.match(result.error, /atributos de filtro/);
+    } finally { s.cleanup(); }
+  });
+  it("snapshot funciona com GIT_TRACE ligado (rastreio no stderr não é aviso de atributo)", () => {
+    const s = makeSandbox();
+    const prev = process.env.GIT_TRACE;
+    try {
+      const wt = join(s.tmp, "wt");
+      assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+      s.write("comum.txt", "novo\n");
+      process.env.GIT_TRACE = "1";
+      const snap = worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1024 });
+      assert.ok(snap.ok && snap.snapshot, JSON.stringify(snap));
+    } finally {
+      if (prev === undefined) delete process.env.GIT_TRACE; else process.env.GIT_TRACE = prev;
+      s.cleanup();
+    }
+  });
   it("worktreeSnapshot acima de maxBytes falha sem copiar", () => {
     const s = makeSandbox();
     try {
@@ -372,7 +525,7 @@ describe("snapshot de worktree", () => {
       const wt = join(s.tmp, "wt"); assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
       const snap = worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1 << 20 });
       assert.equal(snap.ok, true, JSON.stringify(snap));
-      if (!snap.ok || !snap.snapshot) return;
+      assert.ok(snap.ok && snap.snapshot, "o arquivo forçado entra no snapshot");
       assert.equal(git(wt, ["ls-files", "forcado.log"]).stdout.trim(), "forcado.log");
       writeFileSync(join(wt, "forcado.log"), "v2\n");
       assert.deepEqual(worktreePatch(wt, snap.snapshot).files, ["forcado.log"]);

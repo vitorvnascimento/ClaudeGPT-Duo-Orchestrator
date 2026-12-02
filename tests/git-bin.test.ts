@@ -205,5 +205,21 @@ describe("resolução do git", () => {
     const env = { Git_Config: "vazio.cfg", git_dir: "x", PATH: "p" };
     assert.deepEqual(gitEnv(env, "win32"), { PATH: "p" });
     assert.deepEqual(gitEnv(env, "darwin"), env);
+    // Integração: o GIT_CONFIG herdado (com a caixa que a plataforma aceita) não esconde o hook do repositório.
+    const key = process.platform === "win32" ? "Git_Config" : "GIT_CONFIG";
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-cfgcase-")));
+    const saved = process.env.GIT_CONFIG;
+    try {
+      const root = join(d, "repo"); mkdirSync(root);
+      assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
+      assert.equal(spawnSync("git", ["config", "hook.w.command", "x"], { cwd: root }).status, 0);
+      const empty = join(d, "vazio.cfg"); writeFileSync(empty, "");
+      process.env[key] = empty;
+      assert.ok(noHooks(root).includes("hook.w.enabled=false"));
+    } finally {
+      delete process.env[key];
+      if (saved !== undefined) process.env.GIT_CONFIG = saved;
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 });

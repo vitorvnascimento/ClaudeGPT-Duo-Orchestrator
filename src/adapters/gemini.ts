@@ -23,7 +23,7 @@ export function geminiPlatformSupported(p: NodeJS.Platform): boolean {
 }
 
 // 1.5.17/darwin: bateria de 02/12/2026 (G1-G9, sondas; P-browser dispensado pelo dono, navegador não exposto no headless).
-export const GEMINI_VERIFIED: readonly VerifiedAgy[] = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }];
+export const GEMINI_VERIFIED: readonly VerifiedAgy[] = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }];
 /** Mensagens de ferramenta negada pela contenção (hook do duo, regras da sessão ou sandbox do SO). */
 const DENIAL = /denied by pre-tool hook|JSON hook .* failed|failed to unmarshal result from hook|permission check failed|Matches user-configured deny rule|operation not permitted/i;
 

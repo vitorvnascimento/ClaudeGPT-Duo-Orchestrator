@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { requiresSymlink } from "./helpers.js";
-import { attemptTmpDir, chainStateDir, createPrivateHome, geminiStateRoot, launcherIdentity, listGeminiStates, pruneGeminiStates, sweepStaleAttempts, type ChainClass } from "../src/state/gemini-state.js";
+import { assertNoPrivateMcp, attemptTmpDir, chainStateDir, createPrivateHome, geminiStateRoot, launcherIdentity, listGeminiStates, pruneGeminiStates, sweepStaleAttempts, type ChainClass } from "../src/state/gemini-state.js";
 
 const dirLinkType = process.platform === "win32" ? "junction" : "dir";
 let dirs: string[] = [];
@@ -107,6 +107,20 @@ describe("estado retomado com link: nada é apagado nem gravado fora da cadeia",
     assert.throws(() => createPrivateHome(dir, env, "win32"), (e: Error) => /inválido/.test(e.message) && !e.message.includes("segredo"));
     writeFileSync(join(dir, "home", ".gemini", "config", "mcp_config.json"), ""); // vazio, como o agy cria: aceito
     assert.doesNotThrow(() => createPrivateHome(dir, env, "win32"));
+  });
+
+  it("a checagem do spawn não cria nada: sem config.json ou com .gemini/config trocado por link, recusa", () => {
+    const env = fakeEnv();
+    const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
+    const { home } = createPrivateHome(dir, env, "win32");
+    assert.doesNotThrow(() => assertNoPrivateMcp(home));
+    rmSync(join(home, ".gemini", "config", "config.json"));
+    assert.throws(() => assertNoPrivateMcp(home));
+    const outside = tmp("duo-gs-fora-");
+    writeFileSync(join(outside, "config.json"), "{}");
+    rmSync(join(home, ".gemini", "config"), { recursive: true, force: true });
+    symlinkSync(outside, join(home, ".gemini", "config"), dirLinkType);
+    assert.throws(() => assertNoPrivateMcp(home), /redirecionada/);
   });
 
   it("config.json do perfil retomado com hard link para fora é recusado", () => {

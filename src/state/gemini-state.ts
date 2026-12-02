@@ -97,7 +97,12 @@ function linkKeychains(home: string, env: NodeJS.ProcessEnv): void {
 /** Servidor MCP no perfil da cadeia: o agy executaria o comando dele ao carregar a config (o gate só vê chamadas).
  * Conferido na montagem e de novo no limite do spawn. Erro de leitura vira mensagem fixa (sem trecho do arquivo). */
 export function assertNoPrivateMcp(home: string): void {
-  const file = join(home, ".gemini", "config", "mcp_config.json");
+  // Perfil conferido sem criar nada: .gemini e .gemini/config ainda pastas reais da cadeia, config.json presente e
+  // comum. ENOENT só vale como "sem MCP" para o próprio mcp_config.json.
+  const cfgDir = safeDirChain(home, [".gemini", "config"], false);
+  const cfg = lstatSync(join(cfgDir, "config.json"));
+  if (cfg.isSymbolicLink() || !cfg.isFile() || cfg.nlink > 1) throw new Error("pasta de estado do gemini redirecionada (config.json não é arquivo comum)");
+  const file = join(cfgDir, "mcp_config.json");
   let raw: string;
   // Um só descritor, sem seguir link e sem bloquear (um FIFO travaria a ponte segurando a vaga); tipo e tamanho
   // conferidos nele, e a leitura limitada a 64 KiB mesmo que o arquivo cresça.
@@ -130,9 +135,9 @@ function seedConfig(home: string): void {
     try { const st = lstatSync(join(cfgDir, name)); if (st.isSymbolicLink() || !st.isFile() || st.nlink > 1) throw new Error(`pasta de estado do gemini redirecionada (${name} não é arquivo comum)`); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
   }
-  assertNoPrivateMcp(home);
   // O plugin embutido "swarm" vem ligado por padrão num HOME novo (observado no agy 1.5.3).
   if (!existsSync(cfg)) writeOnce(cfg, `${JSON.stringify({ plugins: { swarm: { enabled: false } } }, null, 2)}\n`);
+  assertNoPrivateMcp(home); // depois do config.json existir: a mesma checagem do spawn
 }
 
 /** O updater embutido do agy regrava o binário compartilhado no meio do uso (e a versão nova fica recusada até a

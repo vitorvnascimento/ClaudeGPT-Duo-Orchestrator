@@ -279,6 +279,11 @@ function runGates(
   // execução na worktree usam exatamente o mesmo.
   const resolved = req.executor === "gemini" ? { ...found, ...launcherFor(found, projectRoot) } : found;
   const { env: probeEnv } = childEnv(env);
+  // Só lançador que dá para fixar: o executável e, no máximo, arquivos absolutos existentes (o script do node). Opção
+  // do node (--require=..., -r) ou caminho relativo carregaria código que a identidade não cobre.
+  if (req.executor === "gemini" && resolved.prefixArgs.some((a) => !isAbsolute(a) || !existsSync(a) || !statSync(a).isFile())) {
+    return { ok: false, reason: "lançador do agy com argumentos que não são arquivos absolutos; configure o executável do agy diretamente" };
+  }
   const agyBefore = req.executor === "gemini" ? launcherIdentity(resolved) : undefined;
   const caps = req.executor === "claude" ? probe(resolved, ["--help"], CLAUDE_FLAGS, probeEnv)
     : req.executor === "gemini" ? probeAgy(resolved, env, gem.platform ?? process.platform, projectRoot)

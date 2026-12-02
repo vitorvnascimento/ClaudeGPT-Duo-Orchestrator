@@ -227,6 +227,31 @@ describe("delegação ao gemini", () => {
     assert.equal(agyRuns(s).length, 0);
   });
 
+  it("win32: a gate file removed during the login check blocks before the spawn", async () => {
+    const s = setup();
+    const out = await run(s, req(), { FAKE_AGY_MODELS_RM_ALLOWLIST: "1" }, { verified: [{ version: "1.5.3", platform: "win32" }], platform: "win32", gate: WIN_GATE });
+    assert.equal(out.summary.state, "blocked", JSON.stringify(out.summary));
+    assert.match(String(out.summary.outcome), /gate do gemini ausente antes do início \(allowlist\.json\)/);
+    assert.equal(agyRuns(s).length, 0);
+  });
+
+  it("a resume whose saved worktree now points at the main checkout blocks without touching it", async () => {
+    const s = setup();
+    const first = await run(s, req(), { FAKE_AGY_AUTH: "apikey" }); // bloqueada no login: worktree criada, retomável
+    assert.equal(first.summary.state, "blocked", JSON.stringify(first.summary));
+    const t = task(s, first.summary.taskId);
+    const wt = String(t.worktree);
+    rmSync(wt, { recursive: true, force: true });
+    symlinkSync(s.root, wt, JUNCTION);
+    const index = readFileSync(join(s.root, ".git", "index"));
+    const out = await resume(s, String(t.taskId), {});
+    assert.equal(out.summary.state, "blocked", JSON.stringify(out.summary));
+    assert.match(String(out.summary.outcome), /não é mais uma worktree registrada/);
+    assert.equal(existsSync(join(s.root, ".agents")), false);
+    assert.deepEqual(readFileSync(join(s.root, ".git", "index")), index);
+    rmSync(wt);
+  });
+
   it("win32: a refused probe profile blocks with its own reason, not as an unverified version", async () => {
     const s = setup();
     const local = join(s.home, "AppData", "Local");

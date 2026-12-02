@@ -1,7 +1,7 @@
 // Fluxo determinístico de uma delegação: valida, aplica restrições, aciona a CLI do executor,
 // verifica o resultado de forma independente e registra estado e métricas. Não é um segundo cérebro.
 import { createHash, randomBytes } from "node:crypto";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AGY_FLAGS, CODEX_EXEC_FLAGS, CLAUDE_FLAGS, probe, probeAgy, type Capabilities } from "../adapters/capabilities.js";
 import { findModel, loadCatalog, modelKey, reportedMatchesRequested, sameBaseModel, sameModelIdentity, type Catalog, type ModelInfo } from "../adapters/catalog.js";
@@ -20,7 +20,7 @@ import { buildProfile, probeSandbox, unsupportedDenyGlob } from "../adapters/san
 import { geminiAuthPreflight, geminiParentEnvProblem } from "../permissions/gemini-auth.js";
 import { agyConfigAbove, attemptTmpDir, chainStateDir, claimChainState, CODEIUM_CONFIG_NAMES, assertNoPrivateMcp, createPrivateHome, launcherFor, launcherIdentity, replaceFile, sweepStaleAttempts } from "../state/gemini-state.js";
 import { ConfigError, loadConfig, type DuoConfig, type Provider } from "../config.js";
-import { captureState, diffAgainstSnapshot, diffStates, dirtyPaths, git, hashPath, headCommit, linkIntoWorktree, worktreeSnapshot, repoRoot, snapshotFiles, worktreeAdd, worktreePatch, type TreeState } from "../git.js";
+import { captureState, diffAgainstSnapshot, diffStates, dirtyPaths, git, hashPath, headCommit, linkIntoWorktree, worktreeSnapshot, repoRoot, snapshotFiles, isLinkedWorktree, worktreeAdd, worktreePatch, type TreeState } from "../git.js";
 import { duoDir } from "../paths.js";
 import { readEffectiveCodexConfig } from "../permissions/codex-effective-config.js";
 import { computerUseBlockReason } from "../permissions/computer-use.js";
@@ -946,6 +946,8 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
       if (links.failed.length) task.limitations.push(`links indisponíveis na worktree: ${links.failed.join(", ")}`);
     } else if (!task.worktree) {
       return block(`worktree com snapshot incompleto: ${wt}; remova a cópia antes de retomar`);
+    } else if (!isLinkedWorktree(projectRoot, wt)) {
+      return block(`a worktree salva não é mais uma worktree registrada deste repositório (link ou outro checkout?): ${wt}`);
     } else if (ctx.resuming && !computerUse) {
       alreadyModified = worktreePatch(wt, (task.base.snapshot ?? task.base.head) as string, task.worktreeLinks).files;
     }
@@ -954,7 +956,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   }
 
   let releaseClaim: (() => void) | null = null;
-  let gemPrep: { home: string; attempt: ReturnType<typeof attemptTmpDir>; logPath: string; profilePath: string | null } | null = null;
+  let gemPrep: { home: string; chainDir: string; attempt: ReturnType<typeof attemptTmpDir>; logPath: string; profilePath: string | null; gateFiles: { path: string; text: string }[] } | null = null;
   if (task.executor === "gemini") {
     // Windows: o agy carrega codeium.yaml e variantes da própria pasta de trabalho e de todas acima, até a raiz do disco
     // (fatos da Fase 0). Recusa antes do HOME privado e do gate; a mensagem traz só o nome e a distância, não o caminho.
@@ -1003,7 +1005,9 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
       profilePath = join(home, "duo-gate", "profile.sb");
       replaceFile(profilePath, prof.profile, 0o644);
     }
-    gemPrep = { home, attempt, logPath: files.logPath, profilePath };
+    // Conteúdo do hook e da allowlist guardado: no Windows o hook é a única trava, conferida de novo no spawn.
+    const gateFiles = [files.hooksPath, files.allowlistPath].map((p) => ({ path: p, text: readFileSync(p, "utf8") }));
+    gemPrep = { home, chainDir, attempt, logPath: files.logPath, profilePath, gateFiles };
   }
 
   const promptTask = computerUse ? { ...task, objective: req.objective, constraints: req.constraints ?? [], acceptanceCriteria: req.acceptance.criteria, acceptanceCommands: [] } : task;
@@ -1178,7 +1182,21 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   // fica cobrada (os contadores do store só sobem): o caso exige trocar o binário numa janela de milissegundos e
   // gastar uma invocação é o lado seguro.
   const privateMcp = (home: string): string | null => { try { assertNoPrivateMcp(home); return null; } catch (e) { return (e as Error).message; } };
+  // Pasta da cadeia revalidada desde a raiz do estado (sem link no caminho) e hook/allowlist intactos.
+  const chainMoved = (g: NonNullable<typeof gemPrep>): string | null => {
+    try { return chainStateDir(projectRoot, ctx.chainId, env) === g.chainDir ? null : "pasta de estado do gemini mudou desde a preparação"; }
+    catch (e) { return `estado privado do gemini: ${(e as Error).message}`; }
+  };
+  const gateChanged = (g: NonNullable<typeof gemPrep>): string | null => {
+    for (const f of g.gateFiles) {
+      try { if (!lstatSync(f.path).isFile() || readFileSync(f.path, "utf8") !== f.text) return `gate do gemini alterado antes do início (${basename(f.path)})`; }
+      catch { return `gate do gemini ausente antes do início (${basename(f.path)})`; }
+    }
+    return null;
+  };
   const lastLook = gemPrep ? (((ctx.gemini?.platform ?? process.platform) === "win32" ? agyWorktreeConfigProblem(plan.cwd) : null)
+    ?? chainMoved(gemPrep)
+    ?? gateChanged(gemPrep)
     ?? privateMcp(gemPrep.home)
     ?? (ctx.agyId && launcherIdentity(ctx.resolved) !== ctx.agyId ? "o executável do agy mudou desde a verificação da versão (atualização externa?); rode de novo para verificar a versão nova" : null)) : null;
   if (lastLook) {

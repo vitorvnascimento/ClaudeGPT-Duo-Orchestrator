@@ -23,6 +23,20 @@ describe("resolução do git", () => {
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
 
+  it("POSIX: git sem permissão de execução é pulado; win32: pasta só com raiz (\\bin) não entra", () => {
+    const d = mkdtempSync(join(tmpdir(), "duo-gitbin-"));
+    try {
+      if (process.platform !== "win32") {
+        const bad = join(d, "bad"), good = join(d, "good");
+        mkdirSync(bad); mkdirSync(good);
+        writeFileSync(join(bad, "git"), "", { mode: 0o644 });
+        writeFileSync(join(good, "git"), "", { mode: 0o755 });
+        assert.equal(findGit({ PATH: `${bad}:${good}` }), join(good, "git"));
+      }
+      assert.equal(findGit({ PATH: "\\bin;\\usr\\bin" }, "win32"), null);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
   it("no ambiente real acha um git absoluto", () => {
     const g = findGit();
     assert.ok(g && isAbsolute(g), String(g));

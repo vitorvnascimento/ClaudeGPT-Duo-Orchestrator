@@ -25,6 +25,8 @@ if (args[0] === "models") {
   // Testes de corrida: cria um arquivo durante a checagem de login da delegação (a que roda na pasta da tentativa).
   if (process.env.FAKE_AGY_MODELS_TOUCH && /attempt-/.test(process.cwd())) writeFileSync(process.env.FAKE_AGY_MODELS_TOUCH, "");
   // Troca do executável no meio da delegação: o link do lançador passa a apontar para outro arquivo.
+  // Allowlist do gate removida durante o login (attempt fica em <home>/tmp/attempt-*).
+  if (process.env.FAKE_AGY_MODELS_RM_ALLOWLIST && /attempt-/.test(process.cwd())) rmSync(join(dirname(dirname(process.cwd())), "duo-gate", "allowlist.json"));
   if (process.env.FAKE_AGY_MODELS_SWAP && /attempt-/.test(process.cwd())) { const [link, target] = JSON.parse(process.env.FAKE_AGY_MODELS_SWAP); rmSync(link); symlinkSync(target, link); }
   if (process.env.HOME) {
     const d = join(process.env.HOME, ".gemini", "antigravity-cli", "log");

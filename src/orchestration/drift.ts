@@ -142,7 +142,7 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
   const commonReal = (() => { try { return realpathSync(common!); } catch { return null; } })();
   const walkHooks = !!hooksReal && ((!!commonReal && inside(commonReal, hooksReal)) || !checkouts.reals.some((c) => inside(c, hooksReal!)));
   for (const p of new Set([join(common!, "config"), join(common!, "info"), join(gitDir!, "config.worktree"), sparse!, ...(walkHooks ? [hooks!] : []), ...HOOK_NAMES.map((n) => join(hooks!, n))])) {
-    if (!(p in out.roots) && !out.failed.includes(p)) snapRoot(p, out, p === hooks ? { skipIds: checkouts.ids, budget: HOOKS_DIR_BUDGET } : {});
+    if (!(p in out.roots) && !out.failed.includes(p)) snapRoot(p, out, { skipIds: checkouts.ids, budget: HOOKS_DIR_BUDGET }); // ponto de entrada que é pasta também tem teto
   }
 }
 

@@ -263,6 +263,15 @@ describe("drift snapshot", () => {
     assert.equal(out.incomplete, true);
   });
 
+  it("a hook entry point that is a directory is walked with the same cap", () => {
+    const r = repo();
+    mkdirSync(join(r, "hk", "pre-commit"), { recursive: true });
+    g(r, "config", "core.hooksPath", "hk"); // dentro do checkout: só os pontos de entrada
+    for (let i = 0; i < 2001; i++) writeFileSync(join(r, "hk", "pre-commit", `f${i}`), "");
+    const s = snap([r]);
+    assert.ok(s.errors.some((e) => e.includes(join("hk", "pre-commit")) && /mais de 2000 entradas/.test(e)), JSON.stringify(s.errors));
+  });
+
   it("the hook directory set by core.hooksPath is observed", () => {
     const r = repo();
     mkdirSync(join(r, ".git", "custom-hooks"));

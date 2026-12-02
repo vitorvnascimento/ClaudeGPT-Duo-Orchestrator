@@ -2,7 +2,7 @@
 // ou qualquer comando que descarte alterações do usuário.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, constants as fsConstants, copyFileSync, openSync, readSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync, statSync, rmSync } from "node:fs";
+import { accessSync, closeSync, constants as fsConstants, copyFileSync, openSync, readSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync, statSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, relative, sep, resolve, win32 as winPath, posix as posixPath } from "node:path";
 import { isDenied, normalizeRel } from "./permissions/scope.js";
 import { runQuick } from "./adapters/process.js";
@@ -12,9 +12,14 @@ import { runQuick } from "./adapters/process.js";
 export function findGit(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | null {
   const p = platform === "win32" ? winPath : posixPath;
   const names = platform === "win32" ? ["git.exe"] : ["git"];
+  // Windows: só unidade ou UNC (\\x depende da unidade atual). POSIX: arquivo executável (sem X_OK, o próximo).
+  const qualified = (d: string) => platform === "win32" ? /^[A-Za-z]:[\\/]|^\\\\[^\\]/.test(d) : p.isAbsolute(d);
   for (const dir of (env.PATH ?? env.Path ?? "").split(p.delimiter)) {
-    if (!dir || !p.isAbsolute(dir)) continue;
-    for (const n of names) { const f = p.join(dir, n); try { if (statSync(f).isFile()) return f; } catch { /* próximo */ } }
+    if (!dir || !qualified(dir)) continue;
+    for (const n of names) {
+      const f = p.join(dir, n);
+      try { if (statSync(f).isFile() && (platform === "win32" || (accessSync(f, fsConstants.X_OK), true))) return f; } catch { /* próximo */ }
+    }
   }
   return null;
 }
@@ -195,6 +200,19 @@ export function diffAgainstSnapshot(root: string, snapshotDir: string, rels: str
     );
   }
   return chunks.length ? `${chunks.join("\n")}\n` : "";
+}
+
+/** A pasta é uma worktree ligada registrada neste repositório (não a principal, sem link no último componente).
+ * Retomada usa o caminho salvo: se ele passou a apontar para outro checkout, a ponte não escreve lá. */
+export function isLinkedWorktree(root: string, path: string): boolean {
+  try {
+    if (lstatSync(path).isSymbolicLink()) return false;
+    const r = git(root, ["worktree", "list", "--porcelain"]);
+    if (!r.ok) return false;
+    const listed = r.stdout.split(/\r?\n/).filter((l) => l.startsWith("worktree ")).map((l) => { try { return realpathSync.native(l.slice(9)); } catch { return null; } });
+    const real = realpathSync.native(path);
+    return listed.slice(1).includes(real) && listed[0] !== real;
+  } catch { return false; }
 }
 
 export function worktreeAdd(root: string, path: string, commit: string) {

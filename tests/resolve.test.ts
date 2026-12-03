@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join, relative } from "node:path";
 import { describe, it } from "node:test";
 import { resolveExecutable } from "../src/adapters/resolve.js";
 
@@ -17,6 +17,20 @@ function npmPrefix(files: Record<string, string>): string {
   }
   return dir;
 }
+
+describe("resolveExecutable ignora entradas relativas do PATH", () => {
+  for (const [platform, file] of [["win32", "agy.exe"], [process.platform === "win32" ? "linux" : process.platform, "agy"]] as const) {
+    it(`${platform}: um agy numa pasta relativa (checkout) nunca é escolhido; o da instalação absoluta é`, () => {
+      const planted = npmPrefix({ [file]: "" });
+      const official = npmPrefix({ [file]: "" });
+      const rel = relative(process.cwd(), planted);
+      const r = resolveExecutable("agy", null, { PATH: [rel, official].join(delimiter) }, platform);
+      assert.ok(r.ok, JSON.stringify(r));
+      assert.equal((r as { command: string }).command, join(official, file));
+      assert.equal(resolveExecutable("agy", null, { PATH: rel }, platform).ok, false);
+    });
+  }
+});
 
 describe("resolveExecutable no Windows (shims do npm)", () => {
   it("shim .cmd de bin .js executa o script com este node, sem shell", () => {

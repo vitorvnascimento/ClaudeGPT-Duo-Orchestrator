@@ -1,5 +1,5 @@
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
-import { delimiter, extname, isAbsolute, join, resolve, sep } from "node:path";
+import { delimiter, extname, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
 
 export type Resolved =
   | { ok: true; command: string; prefixArgs: string[]; source: "path" | "config" }
@@ -54,7 +54,10 @@ export function resolveExecutable(name: string, configured?: string[] | null, en
     if (!isExecutableFile(command)) return { ok: false, reason: `comando configurado não encontrado ou não executável: ${command}` };
     return { ok: true, command, prefixArgs: rest, source: "config" };
   }
-  const dirs = (env.PATH ?? env.Path ?? "").split(delimiter).filter(Boolean);
+  // Entrada relativa do PATH (".", "bin") vale para a pasta atual, que pode ser um checkout com um binário plantado:
+  // nunca entra na busca (nem na primeira sonda de versão).
+  const absolute = platform === "win32" ? win32.isAbsolute : posix.isAbsolute;
+  const dirs = (env.PATH ?? env.Path ?? "").split(delimiter).filter((d) => d && absolute(d));
   if (platform === "win32") {
     const exts = [".exe", ".com"];
     let shim: string | undefined;

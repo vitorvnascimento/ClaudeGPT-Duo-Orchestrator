@@ -1,7 +1,7 @@
 // O git é resolvido por caminho absoluto: a conferência roda dentro de worktrees que o agente escreve, e no Windows
 // a busca padrão olha a pasta atual antes do PATH (um git.exe plantado ali seria executado pela ponte).
 import { strict as assert } from "node:assert";
-import { appendFileSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -739,6 +739,82 @@ it("um filtro só na config herdada por ambiente (GIT_CONFIG_COUNT/GIT_CONFIG_PA
     assert.match(p.error ?? "", /filter=crypt.*segredo\.txt/);
   } finally {
     for (const k of keys) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("config herdada por ambiente: macro só nela com a regra só na base, driver unset e hook dela não escapam da conferência", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-envcfg2-")));
+  const keys = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2", "GIT_CONFIG_KEY_3", "GIT_CONFIG_VALUE_3", "GIT_CONFIG_PARAMETERS"];
+  const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  const clear = () => { for (const k of keys) delete process.env[k]; };
+  try {
+    clear();
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    plain("init", "-q");
+    writeFileSync(join(repo, ".gitattributes"), "segredo.txt privado\n");
+    writeFileSync(join(repo, "segredo.txt"), "s0\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const attrs = join(dir, "attrs");
+    writeFileSync(attrs, "[attr]privado filter=crypt\n");
+    // macro definido só no attributesFile do ambiente; a regra que o usa só na base (a worktree apagou o .gitattributes)
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    rmSync(join(wt, ".gitattributes"));
+    writeFileSync(join(wt, "segredo.txt"), "texto-sentinela-envcfg-macro\n");
+    Object.assign(process.env, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.attributesFile", GIT_CONFIG_VALUE_0: attrs });
+    const p = worktreePatch(wt, "HEAD");
+    assert.equal(p.ok, false, "macro do ambiente com regra da base");
+    assert.match(p.error ?? "", /filter=crypt.*segredo\.txt/);
+    clear();
+    // driver "unset" só no ambiente: -filter sai "unset" e o git não distingue
+    writeFileSync(join(wt, ".gitattributes"), "segredo.txt -filter\n");
+    process.env.GIT_CONFIG_PARAMETERS = `'filter.unset.clean'='cat'`;
+    const u = worktreePatch(wt, "HEAD");
+    assert.equal(u.ok, false, "driver unset do ambiente");
+    assert.match(u.error ?? "", /filter=unset.*segredo\.txt/);
+    clear();
+    // hook da config do ambiente não roda na sonda (attr.tree força o read-tree num índice temporário)
+    const marker = join(dir, "hook-rodou");
+    rmSync(join(wt, ".gitattributes"));
+    Object.assign(process.env, { GIT_CONFIG_COUNT: "4", GIT_CONFIG_KEY_0: "attr.tree", GIT_CONFIG_VALUE_0: "HEAD",
+      GIT_CONFIG_KEY_1: "hook.duoprobe.event", GIT_CONFIG_VALUE_1: "post-index-change",
+      GIT_CONFIG_KEY_2: "hook.duoprobe.command", GIT_CONFIG_VALUE_2: `touch '${marker}'`,
+      GIT_CONFIG_KEY_3: "core.attributesFile", GIT_CONFIG_VALUE_3: attrs });
+    worktreePatch(wt, "HEAD");
+    assert.equal(existsSync(marker), false, "hook do ambiente rodou na sonda");
+  } finally {
+    for (const k of keys) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("o snapshot recusa um arquivo rastreado alterado mais fechado do que o git o recriaria, sem gravar os bytes locais", { skip: process.platform === "win32" }, () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-snapmode-")));
+  const prev = process.umask(0o022);
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    plain("init", "-q");
+    writeFileSync(join(repo, "priv.txt"), "p0\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    writeFileSync(join(repo, "priv.txt"), "texto-sentinela-snapmode\n");
+    chmodSync(join(repo, "priv.txt"), 0o600);
+    const snap = worktreeSnapshot(repo, wt, { deny: [], maxBytes: 1024 * 1024 });
+    assert.equal(snap.ok, false);
+    assert.match("error" in snap ? snap.error : "", /mais fechado do que o git o recriaria na worktree: priv\.txt/);
+    assert.equal(readFileSync(join(wt, "priv.txt"), "utf8"), "p0\n");
+    const local = spawnSync("git", ["hash-object", "--no-filters", join(repo, "priv.txt")], { cwd: repo, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", local], { cwd: repo }).status, 0);
+  } finally {
+    process.umask(prev);
     rmSync(dir, { recursive: true, force: true });
   }
 });

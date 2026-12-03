@@ -409,10 +409,26 @@ function resolveAttrTree(cwd: string, value: string, label: string): { tree: str
 }
 
 /** Config herdada por ambiente (GIT_CONFIG_COUNT/KEY_n/VALUE_n, GIT_CONFIG_PARAMETERS). O gitEnv a remove de toda
- * chamada interna, mas o git do usuário a lê: um core.attributesFile ou attr.tree dela tem de entrar na conferência. */
-function inheritedConfigEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv | null {
-  const hits = Object.entries(env).filter(([k]) => /^GIT_CONFIG_(PARAMETERS|COUNT|KEY_\d+|VALUE_\d+)$/.test(platform === "win32" ? k.toUpperCase() : k));
-  return hits.some(([k, v]) => v && /^GIT_CONFIG_(PARAMETERS|COUNT)$/.test(platform === "win32" ? k.toUpperCase() : k)) ? Object.fromEntries(hits) : null;
+ * chamada interna, mas o git do usuário a lê. Volta para a conferência só o que muda a leitura de atributos
+ * (core.attributesFile, attr.tree), como GIT_CONFIG_COUNT: hooks, fsmonitor e drivers dela não entram. */
+type Inherited = { env: NodeJS.ProcessEnv; unsetDriver: boolean };
+function inheritedAttrConfig(cwd: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Inherited | { error: string } | null {
+  const name = (k: string) => platform === "win32" ? k.toUpperCase() : k;
+  const raw = Object.entries(env).filter(([k]) => /^GIT_CONFIG_(PARAMETERS|COUNT|KEY_\d+|VALUE_\d+)$/.test(name(k)));
+  if (!raw.some(([k, v]) => v && /^GIT_CONFIG_(PARAMETERS|COUNT)$/.test(name(k)))) return null;
+  const r = spawnSync(gitBin(), ["config", "--list", "-z", "--show-scope"], { cwd, env: { ...gitEnv(), ...Object.fromEntries(raw) }, encoding: "utf8", timeout: 60_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0 || r.error) return { error: `não foi possível ler a config herdada por ambiente: ${r.error?.message ?? r.stderr.trim()}` };
+  const keep: [string, string][] = [];
+  let unsetDriver = false;
+  const parts = r.stdout.split("\0");
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    if (parts[i] !== "command") continue;
+    const entry = parts[i + 1]!, nl = entry.indexOf("\n");
+    const key = nl < 0 ? entry : entry.slice(0, nl), value = nl < 0 ? "" : entry.slice(nl + 1);
+    if (/^(core\.attributesfile|attr\.tree)$/i.test(key)) keep.push([key, value]);
+    if (/^filter\.unset\./i.test(key)) unsetDriver = true;
+  }
+  return { env: keep.length ? Object.fromEntries([["GIT_CONFIG_COUNT", String(keep.length)], ...keep.flatMap(([k, v], i) => [[`GIT_CONFIG_KEY_${i}`, k], [`GIT_CONFIG_VALUE_${i}`, v]])]) : {}, unsetDriver };
 }
 
 function configuredAttrTree(cwd: string, extra: NodeJS.ProcessEnv = {}): { tree?: string } | { error: string } {
@@ -429,18 +445,23 @@ function configuredAttrTree(cwd: string, extra: NodeJS.ProcessEnv = {}): { tree?
   return resolveAttrTree(cwd, value, "attr.tree da config");
 }
 
-export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTree?: string, cached = false, extra?: NodeJS.ProcessEnv): { path: string; filter: string } | { error: string } | null {
+export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTree?: string, cached = false, inherited?: Inherited): { path: string; filter: string } | { error: string } | null {
   if (!list.length) return null;
+  // Com config herdada por ambiente, cada sonda (disco, índice, base) roda com os atributos dela e sem eles: só com
+  // ela, um attributesFile da config de arquivo que ela trocou sumiria; sem ela, um macro definido nela sumiria.
+  if (!inherited) {
+    const found = inheritedAttrConfig(cwd);
+    if (found && "error" in found) return found;
+    if (found && Object.keys(found.env).length) { const hit = gitFilterHit(cwd, list, worktreeOnly, baseTree, cached, found); if (hit) return hit; }
+    return gitFilterHit(cwd, list, worktreeOnly, baseTree, cached, { env: {}, unsetDriver: found?.unsetDriver ?? false });
+  }
+  const extra = inherited.env;
   // As sondas de disco/índice ignoram o attr.tree (ele esconderia o .gitattributes); a árvore configurada do próprio
   // checkout vira uma sonda à parte. Qualquer das fontes recusa o arquivo.
   if (!baseTree && !cached) {
-    // Com config herdada por ambiente, a mesma conferência roda também com ela (sem ela, um attributesFile dela
-    // sumiria; com ela só, um da config de arquivo que ela trocou sumiria).
-    const envConfig = extra ? null : inheritedConfigEnv();
-    if (envConfig) { const hit = gitFilterHit(cwd, list, worktreeOnly, undefined, false, envConfig); if (hit) return hit; }
     const configured = configuredAttrTree(cwd, extra);
     if ("error" in configured) return configured;
-    if (configured.tree) { const hit = gitFilterHit(cwd, list, false, configured.tree, false, extra); if (hit) return hit; }
+    if (configured.tree) { const hit = gitFilterHit(cwd, list, false, configured.tree, false, inherited); if (hit) return hit; }
     const source = inheritedAttrSource();
     if (source) {
       // Resolve no próprio checkout; numa worktree destacada do duo (.duo/worktrees/<id>) uma expressão do checkout
@@ -448,9 +469,9 @@ export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, 
       const own = resolveAttrTree(cwd, source, "GIT_ATTR_SOURCE herdado");
       const origin = "error" in own && /[\\/]\.duo[\\/]worktrees[\\/][^\\/]+[\\/]?$/.test(cwd) ? resolve(cwd, "..", "..", "..") : null;
       const fallback = origin ? resolveAttrTree(origin, source, "GIT_ATTR_SOURCE herdado") : null;
-      const inherited = fallback && !("error" in fallback) ? fallback : own;
-      if ("error" in inherited) return inherited;
-      const hit = gitFilterHit(cwd, list, false, inherited.tree, false, extra); if (hit) return hit;
+      const sourced = fallback && !("error" in fallback) ? fallback : own;
+      if ("error" in sourced) return sourced;
+      const hit = gitFilterHit(cwd, list, false, sourced.tree, false, inherited); if (hit) return hit;
     }
   }
   const off = [...noHooks(cwd), "-c", "attr.tree="];
@@ -487,9 +508,14 @@ export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, 
     if (fields[i + 1] !== "filter") continue;
     const filter = fields[i + 2]!;
     // -filter sai "unset", igual a filter=unset: com driver "unset" na config, recusa (o git não distingue)
-    if (filter !== "unset" || off.includes("filter.unset.clean=")) return { path: fields[i]!, filter };
+    if (filter !== "unset" || off.includes("filter.unset.clean=") || inherited.unsetDriver) return { path: fields[i]!, filter };
   }
   return null;
+}
+
+/** O git decide a execução pelo bit do dono (100755 vs 100644) e recria com 0777 ou 0666 menos o umask. */
+export function widens(mode: number, mask: number): boolean {
+  return ((((mode & 0o100) ? 0o777 : 0o666) & ~mask) & ~mode & 0o777) !== 0;
 }
 
 export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[]; maxBytes: number; excludePaths?: readonly string[] }): { ok: true; snapshot: string | null; copiedBytes: number } | { ok: false; error: string } {
@@ -524,10 +550,15 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     if (sourceFiltered) return sourceFiltered;
     // Hard link: outro nome do mesmo arquivo pode ser um caminho negado; a cópia viraria arquivo comum legível.
     const sizes = new Map<string, number>();
+    const trackedSet = new Set(allowedTracked);
+    const mask = process.platform === "win32" ? null : (() => { const m = process.umask(0o022); process.umask(m); return m; })();
     const hardLinked = (rel: string): { ok: false; error: string } | number => {
       try {
         const st = lstatSync(join(root, rel));
         sizes.set(rel, st.size);
+        // Um rastreado alterado vai para a worktree e para o banco de objetos como o git o cria (0666/0777 menos o
+        // umask): os bytes locais de um arquivo mais fechado que isso ficariam abertos.
+        if (mask !== null && st.isFile() && trackedSet.has(rel) && widens(st.mode & 0o7777, mask)) return { ok: false, error: `arquivo rastreado alterado mais fechado do que o git o recriaria na worktree: ${rel}; commite, descarte ou integre à mão` };
         return st.isFile() && st.nlink > 1 ? { ok: false, error: `arquivo com mais de um link (hard link) no checkout: ${rel}; o snapshot é recusado` } : st.size;
       } catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code !== "ENOENT" && code !== "ENOTDIR") throw error; return 0; }
     };

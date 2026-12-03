@@ -710,7 +710,7 @@ describe("delegação ao gemini", () => {
     try {
       const r = applyTask(s.root, String(out.summary.taskId), s.env);
       assert.equal(r.ok, false, r.message);
-      assert.match(r.message, /recriaria a pasta cofre com acesso além do de agora/);
+      assert.match(r.message, /pode remover e recriar a pasta cofre com acesso além do de agora/);
       assert.equal(s.read("cofre/a.txt"), "a0\n");
       assert.equal(statSync(join(s.root, "cofre")).mode & 0o777, 0o700);
     } finally { process.umask(prev); }
@@ -734,6 +734,19 @@ describe("delegação ao gemini", () => {
       assert.equal(s.read("g.txt"), "g0\n");
       assert.equal(statSync(join(s.root, "g.txt")).gid, other);
     } finally { process.umask(prev); }
+    // pasta de outro grupo que a de cima: recriada, ganharia o grupo de cima (arquivo e pasta do mesmo grupo)
+    s.write("d/f.txt", "f0\n"); s.git("add", "d/f.txt"); s.git("commit", "-qm", "pasta");
+    chownSync(join(s.root, "d"), process.getuid!(), other); chmodSync(join(s.root, "d"), 0o750);
+    chownSync(join(s.root, "d/f.txt"), process.getuid!(), other); chmodSync(join(s.root, "d/f.txt"), 0o640);
+    const mv = await run(s, req({ scope: { allowedPaths: ["d/f.txt", "d/g.txt"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "d/f.txt": null, "d/g.txt": "f0\n" }) });
+    assert.equal(mv.summary.state, "succeeded", JSON.stringify(mv.summary));
+    const prev2 = process.umask(0o027);
+    try {
+      const r = applyTask(s.root, String(mv.summary.taskId), s.env);
+      assert.equal(r.ok, false, r.message);
+      assert.match(r.message, /pode remover e recriar a pasta d /);
+      assert.equal(statSync(join(s.root, "d")).gid, other);
+    } finally { process.umask(prev2); }
   });
 
   it("with apply.whitespace=error a patch that removes trailing spaces is applied", requiresSymlink, async () => {

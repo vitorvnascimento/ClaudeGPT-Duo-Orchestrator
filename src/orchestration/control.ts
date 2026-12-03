@@ -1,12 +1,12 @@
 // Comandos de controle determinísticos: cancelamento, integração de worktree, decisões e detecção de interrupção.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, fchmodSync, fchownSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fchownSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, isPidTreeAlive, killPidTree, runQuick } from "../adapters/process.js";
 import { loadConfig } from "../config.js";
-import { captureState, componentsAreReal, git, gitBin, gitEnv, gitFilterHit, patchTouchesLink, hashPath, headCommit, patchPaths, repoRoot } from "../git.js";
+import { captureState, componentsAreReal, git, gitBin, gitEnv, gitFilterHit, patchTouchesLink, widens, hashPath, headCommit, patchPaths, repoRoot } from "../git.js";
 import { redact } from "../redact.js";
 import { inScope, isDenied, validateScope } from "../permissions/scope.js";
 import { TRANSITIONS, canTransition, isTerminal, transition } from "../state/machine.js";
@@ -560,12 +560,17 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   const early = mask === null ? [] : modeWidening(existing, mask);
   if (early.length) return { ok: false, message: refusal(early) };
   if (mask !== null) {
+    // Uma exclusão ou renomeação pode esvaziar uma pasta, que o git remove e recria com 0777 menos o umask, sem bit
+    // especial e com o grupo que a pasta de cima dá. Sem prever se esvazia (caixa, Unicode, subpastas): toda pasta
+    // acima de um caminho do patch tem de voltar igual, ou recusa.
     const dirs = parentModes(projectRoot, patchFiles);
-    const inPatch = new Set(patchFiles);
-    const narrow = [...dirs].filter(([sub, d]) => ((0o777 & ~mask) & ~d.mode & 0o777) !== 0 && mayEmpty(projectRoot, sub, inPatch)).map(([sub]) => sub);
-    if (narrow.length) return { ok: false, message: `o git apply recriaria a pasta ${redact(narrow.join(", "))} com acesso além do de agora (umask ${mask.toString(8).padStart(3, "0")}): o patch pode esvaziá-la; nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
     const top = lstatSync(projectRoot);
-    const moved = existing.filter((f) => regroups(f, dirs.get(f.rel.split("/").slice(0, -1).join("/")) ?? top, mask)).map((f) => f.rel);
+    const above = (rel: string) => dirs.get(rel.split("/").slice(0, -1).join("/")) ?? top;
+    const odd = [...dirs].filter(([sub, d]) => (d.mode & 0o1000) !== 0 || widens(d.mode | 0o100, mask)
+      || (process.platform === "linux" && ((d.mode ^ above(sub).mode) & 0o2000) !== 0)
+      || regroups({ mode: d.mode | 0o100, gid: d.gid }, above(sub), mask)).map(([sub]) => sub);
+    if (odd.length) return { ok: false, message: `o git apply pode remover e recriar a pasta ${redact(odd.join(", "))} com acesso além do de agora (modo, bit especial ou grupo; umask ${mask.toString(8).padStart(3, "0")}); nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
+    const moved = existing.filter((f) => regroups(f, above(f.rel), mask)).map((f) => f.rel);
     if (moved.length) return { ok: false, message: `o git apply recriaria ${redact(moved.join(", "))} com outro grupo, que passaria a ler o arquivo; nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
   }
   // Estado anterior de cada caminho no banco de objetos do repositório (fica fora dos artefatos da task, sem cópia extra).
@@ -637,10 +642,6 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
 export function modeWidening(files: { rel: string; mode: number }[], mask: number): string[] {
   return files.filter(({ mode }) => widens(mode, mask)).map(({ rel }) => rel);
 }
-/** O git decide a execução pelo bit do dono (100755 vs 100644) e recria com 0777 ou 0666 menos o umask. */
-export function widens(mode: number, mask: number): boolean {
-  return ((((mode & 0o100) ? 0o777 : 0o666) & ~mask) & ~mode & 0o777) !== 0;
-}
 
 /** O arquivo recriado (o git apaga e cria de novo) ganha o grupo da pasta (BSD/macOS, ou setgid) ou o egid (Linux;
  * lá conta também o da pasta, pela opção de montagem grpid). Recusa quando o grupo novo leria além dos outros. */
@@ -650,19 +651,6 @@ export function regroups(st: { mode: number; gid: number }, dir: { mode: number;
   if (!((next >> 3) & ~next & 7)) return false;
   const gids = (dir.mode & 0o2000) || platform !== "linux" ? [dir.gid] : [egid, dir.gid];
   return gids.some((g) => g !== st.gid);
-}
-
-/** A pasta pode ficar vazia (todo arquivo dela está no patch)? O git apply remove a pasta vazia de uma exclusão e a
- * recria, numa criação, com 0777 menos o umask. Erro de leitura conta como sim. */
-export function mayEmpty(root: string, dir: string, patch: ReadonlySet<string>): boolean {
-  let any = false;
-  const walk = (rel: string): boolean => readdirSync(join(root, rel), { withFileTypes: true }).every((e) => {
-    const r = `${rel}/${e.name}`;
-    if (e.isDirectory()) return walk(r);
-    any ||= patch.has(r);
-    return patch.has(r);
-  });
-  try { return walk(dir) && any; } catch { return true; }
 }
 
 export function acceptTask(projectRoot: string, taskId: string, accepted: boolean, note: string, env: NodeJS.ProcessEnv = process.env): { ok: boolean; message: string } {

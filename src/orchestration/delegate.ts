@@ -1357,7 +1357,8 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   }
   // Saída do executor observada (código ou sinal): gravada antes da verificação e do aceite, que podem demorar. Sem
   // essa prova (o runProcess desistiu de esperar), o PID continua sinalizável.
-  if (task.pids.child && (result.exitCode !== null || result.signal !== null)) recordChildExit(store, task, task.pids.child);
+  // O código de saída é do líder: no POSIX só grava com o grupo parado (descendente vivo deixa a conferência pendente).
+  if (task.pids.child && (result.exitCode !== null || result.signal !== null) && !isPidTreeAlive(task.pids.child)) recordChildExit(store, task, task.pids.child);
   if (!computerUse && result.stderrTail) writeFileSync(join(task.artifactsDir, "stderr.txt"), redact(result.stderrTail));
   const lastMessage = plan.lastMessagePath && existsSync(plan.lastMessagePath) ? readFileSync(plan.lastMessagePath, "utf8") : null;
   const outcome = parser.finish(lastMessage, result.stderrTail);

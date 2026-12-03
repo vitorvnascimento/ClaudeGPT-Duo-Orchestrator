@@ -515,6 +515,7 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
       return { ok: false as const, error: `snapshot recusado: link simbólico rastreado que sai do projeto, aponta para diretório ou para caminho negado (${bad.join(", ")})` };
     };
     // Lotes de até 200 caminhos e, no Windows, cabendo na linha de comando (32.767 caracteres, com as exclusões).
+    let diffBytes = 0;
     for (let i = 0; i < allowedTracked.length;) {
       // Relido por lote: cada git relê a config, e as anulações de filtro têm de cobrir a config da hora.
       const args = [...noHooks(root), "diff", baseCommit, "--binary", "--no-color", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--"];
@@ -532,6 +533,9 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
       });
       if (diff.status !== 0 || diff.error) return { ok: false, error: diff.error?.message ?? diff.stderr.toString("utf8") };
       chunks.push(diff.stdout);
+      // Teto somado dos lotes (o mesmo de um diff só): remoções contam o texto antigo, que a cota de cópia não vê.
+      diffBytes += diff.stdout.length;
+      if (diffBytes > Math.max(4 * 1024 * 1024, opts.maxBytes * 4)) return { ok: false, error: "snapshot recusado: o diff das alterações locais passa do limite" };
     }
     const patch = Buffer.concat(chunks);
     if (patch.length) {

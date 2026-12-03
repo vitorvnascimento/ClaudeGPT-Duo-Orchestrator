@@ -593,6 +593,8 @@ export function chainStatePath(projectRoot: string, chainId: string, env: NodeJS
 function validChainDir(dir: string, projectRoot: string, chainId: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string | null {
   try {
     const expected = chainStatePath(projectRoot, chainId, env, platform);
+    // Windows: cada nível desde o LOCALAPPDATA sem link/junção (duo ou gemini-state redirecionados apontariam para um backup).
+    if (platform === "win32") chainStateDir(projectRoot, chainId, env, platform, false);
     // Nenhum nível pode ser link: nem a cadeia, nem a pasta do projeto (hash), que tem de ser filha real da raiz confiável.
     const projDir = projectStateDir(projectRoot, env, platform);
     if (!lstatSync(projDir).isDirectory() || dirname(realpathSync(projDir)) !== realpathSync(geminiStateRoot(env, platform))) return null;

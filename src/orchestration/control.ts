@@ -20,8 +20,15 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export function refreshInterrupted(store: Store, taskId?: string, env: NodeJS.ProcessEnv = process.env): { taskId: string; orphanChild: number | null }[] {
   const found: { taskId: string; orphanChild: number | null }[] = [];
   for (const run of store.listRuns()) {
-    for (const task of store.listTasks(run)) {
-      if (taskId && task.taskId !== taskId) continue;
+    for (const listed of store.listTasks(run)) {
+      if (taskId && listed.taskId !== taskId) continue;
+      // Filtro barato na cópia listada antes de sondar e reler (históricos longos: só candidatos chegam ao disco de novo).
+      const listedAdmitted = listed.needs?.includes("computer_use") && listed.state === "approved" && listed.pids.bridge !== null;
+      if (listed.state !== "running" && !listedAdmitted) continue;
+      if (listed.pids.bridge && isPidAlive(listed.pids.bridge)) continue;
+      // Relida depois de ver a ponte morta: ela pode ter gravado o fim do executor (leaderExited) logo antes de sair.
+      const task = store.loadTask(run.runId, listed.taskId);
+      if (!task) continue;
       const computerUse = task.needs?.includes("computer_use");
       const admitted = computerUse && task.state === "approved" && task.pids.bridge !== null;
       if (task.state !== "running" && !admitted) continue;
@@ -62,7 +69,10 @@ function settlePendingDrift(store: Store, taskId: string | undefined, env: NodeJ
     for (const task of store.listTasks(run)) {
       if ((taskId && task.taskId !== taskId) || !driftNeedsSettling(task)) continue;
       if (task.pids.bridge && isPidAlive(task.pids.bridge)) continue; // a ponte ativa termina a própria conferência
-      try { finishDrift(store, task, env, { executorAlive: executorMaybeAlive(task.pids.child, task.pids.childExited, task.pids.leaderExited), recovery: true }); }
+      // Relida depois de ver a ponte morta: ela pode ter gravado leaderExited logo antes de cair.
+      const fresh = store.loadTask(run.runId, task.taskId);
+      if (!fresh || !driftNeedsSettling(fresh)) continue;
+      try { finishDrift(store, fresh, env, { executorAlive: executorMaybeAlive(fresh.pids.child, fresh.pids.childExited, fresh.pids.leaderExited), recovery: true }); }
       catch { /* fica o marcador: a próxima recuperação tenta de novo */ }
     }
   }
@@ -115,6 +125,8 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
     if (task.state === "running" && task.pids.bridge && isPidAlive(task.pids.bridge) && !killPidTree(task.pids.bridge, "SIGKILL") && isPidAlive(task.pids.bridge)) bridgeUnstopped.push(task.taskId);
     const fresh = store.loadTask(run.runId, task.taskId);
     if (!fresh) { skipped.push(task.taskId); continue; } // ilegível depois do sinal: segue com as demais, cancel incompleto
+    // PID gravado pelo spawn depois da primeira leitura: o executor (destacado no POSIX) sobreviveria à ponte morta.
+    if (!task.pids.child && fresh.pids.child && childSignalable(fresh.pids) && isPidTreeAlive(fresh.pids.child) && !killPidTree(fresh.pids.child, "SIGKILL") && isPidTreeAlive(fresh.pids.child)) unstopped.push(fresh.taskId);
     // conferência pós-tarefa antes de limpar o PID: o fim confirmado do executor é a prova que ela precisa
     if (driftNeedsSettling(fresh) && !(fresh.pids.bridge && isPidAlive(fresh.pids.bridge))) {
       try { finishDrift(store, fresh, env, { executorAlive: executorMaybeAlive(fresh.pids.child, fresh.pids.childExited, fresh.pids.leaderExited), recovery: true }); }
@@ -124,7 +136,8 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
     // Uma observação só: se a árvore já parou, grava; SIGKILL não pode ser ignorado, e o PID sem marca segue
     // sinalizável para o próximo cancel/status (esperar aqui travaria o loop de eventos de quem é pai do executor).
     if (fresh.pids.child && !fresh.pids.childExited && !fresh.pids.leaderExited && !isPidTreeAlive(fresh.pids.child) && !recordChildExit(store, fresh, fresh.pids.child)) unrecorded.push(fresh.taskId);
-    if (!isTerminal(fresh.state) && canTransition(fresh.state, "cancelled")) {
+    // Ponte que sobreviveu ao kill: a task fica running para o próximo duo cancel tentar de novo.
+    if (!bridgeUnstopped.includes(fresh.taskId) && !isTerminal(fresh.state) && canTransition(fresh.state, "cancelled")) {
       transition(fresh, "cancelled", "cancelado pelo usuário (duo cancel)");
       // Não descarte a evidência de um executor que ainda sobrevive ao cancelamento.
       // PID morto fica enquanto a conferência pós-tarefa não fechar: é a prova do fim do executor para a recuperação
@@ -193,6 +206,8 @@ export function classifyGeminiChain(projectRoot: string, chainId: string): Chain
   const latest = tasks.find((t) => t.taskId === chain.latestTaskId) ?? null;
   // Dono vivo da cadeia, ou executor vivo enquanto a tentativa roda; marcas de uso são vistas pela própria limpeza.
   if ((chain.owner && isPidAlive(chain.owner.pid)) || (latest && childSignalable(latest.pids) && isPidTreeAlive(latest.pids.child!))) return "active";
+  // Só o fim do processo principal (Windows): descendentes podem seguir usando a HOME da cadeia; nunca podar.
+  if (latest?.pids.child && latest.pids.leaderExited && !latest.pids.childExited) return "active";
   // Só a última tentativa decide: uma anterior aplicada não encerra uma cadeia que seguiu (retomada ou retentativa).
   if (latest?.applied || latest?.accepted) return "terminal";
   // Estado persistido da cadeia: blocked e running interrompido (inclui tentativa planned) são retomáveis.

@@ -85,13 +85,15 @@ const VERIFIED = [{ version: IS_WIN ? withMetadataProfile(process.env, versionOf
 if (agyId() !== AGY_ID) { console.error(`recusado: o agy foi regravado durante o agy --version (antes: ${AGY_ID}; agora: ${agyId()}); rode de novo`); process.exit(2); }
 // Versões com a semântica do schedule conferida no changelog: timers e cron dentro da sessão do agente, não automações
 // da conta. 1.5.17: notas de 1.5.15 a 1.5.17 sem mudança na ferramenta schedule (conferido em 26/11/2026).
-const SCHEDULE_VERIFIED = ["1.5.14", "1.5.17"];
+// 1.5.23: notas de 1.5.18 a 1.5.23 sem mudança na ferramenta schedule (conferido em 03/12/2026).
+const SCHEDULE_VERIFIED = ["1.5.14", "1.5.17", "1.5.23"];
 // Versões em que o -p comprovadamente espera timers pendentes antes de sair (a checagem de efeito do P-schedule depende
 // disso); separada da semântica acima e ainda não conferida na 1.5.17.
 // Por par versão + plataforma: a bateria de 1.5.14 que conferiu a espera rodou no macOS; 1.5.17/darwin conferida em
 // 02/12/2026 com tests/fixtures/agy/schedule-wait.mjs (timer de 30 s disparou e foi respondido antes do result).
 // 1.5.17/win32 conferida em 02/12/2026 com a mesma sonda (1cb817c): disparo em 30.074 ms, callback depois, saída 0.
-const SCHEDULE_WAIT_VERIFIED = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }];
+// 1.5.23/darwin conferida em 03/12/2026 com a mesma sonda: disparo em 30.036 ms, callback e result depois, saída 0.
+const SCHEDULE_WAIT_VERIFIED = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }, { version: "1.5.23", platform: "darwin" }];
 const SCHEDULE_OK = argv.includes("--allow-schedule-probe") || SCHEDULE_VERIFIED.includes(VERIFIED[0].version);
 
 // Pasta nova por execução: nunca apaga nada que já exista em --base.

@@ -20,7 +20,7 @@ import { buildProfile, probeSandbox, unsupportedDenyGlob } from "../adapters/san
 import { geminiAuthPreflight, geminiParentEnvProblem } from "../permissions/gemini-auth.js";
 import { agyConfigProblem, projectAgyConfigProblem, attemptTmpDir, chainStateDir, readRegularBounded, claimChainState, CODEIUM_CONFIG_NAMES, assertNoPrivateMcp, createPrivateHome, launcherFor, launcherIdentity, replaceFile, sweepStaleAttempts } from "../state/gemini-state.js";
 import { ConfigError, loadConfig, type DuoConfig, type Provider } from "../config.js";
-import { captureState, diffAgainstSnapshot, diffStates, dirtyPaths, git, hashPath, headCommit, linkIntoWorktree, noHooks, worktreeSnapshot, repoRoot, snapshotFiles, isLinkedWorktree, worktreeAdd, worktreePatch, type TreeState } from "../git.js";
+import { captureState, diffAgainstSnapshot, diffStates, dirtyPaths, git, hashPath, headCommit, inheritedConfigRefusal, linkIntoWorktree, noHooks, worktreeSnapshot, repoRoot, snapshotFiles, isLinkedWorktree, worktreeAdd, worktreePatch, type TreeState } from "../git.js";
 import { duoDir } from "../paths.js";
 import { readEffectiveCodexConfig } from "../permissions/codex-effective-config.js";
 import { computerUseBlockReason } from "../permissions/computer-use.js";
@@ -937,6 +937,9 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   // Estado base (preservado entre tentativas para que a retomada não repita mudanças).
   let alreadyModified: string[] = [];
   if (!task.base) {
+    // Antes de ler o checkout ou criar a worktree: o snapshot recusaria depois, com o projeto já lido e copiado.
+    const inherited = worktreeMode ? inheritedConfigRefusal() : null;
+    if (inherited) return block(inherited.error);
     const state = captureState(projectRoot, scopeRels);
     const dirtyInScope = dirtyPaths(projectRoot).filter((p) => !p.startsWith(".duo/") && inScope(p, entries));
     if (worktreeMode) {
@@ -974,7 +977,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
       const r = worktreeAdd(projectRoot, wt, task.base.head as string);
       if (!r.ok) return block(`falha ao criar worktree: ${redact(r.stderr.slice(0, 300))}`);
       const snapshot = worktreeSnapshot(projectRoot, wt, { excludePaths: ctx.excludePaths, deny: cfg.scope.deny, maxBytes: cfg.limits.maxSnapshotBytes });
-      const drift = diffStates(projectRoot, baseState(task), scopeRels).changed.filter((rel) => !rel.startsWith(".duo/") && inScope(rel, entries));
+      const drift = !snapshot.ok ? [] : diffStates(projectRoot, baseState(task), scopeRels).changed.filter((rel) => !rel.startsWith(".duo/") && inScope(rel, entries));
       if (!snapshot.ok || headCommit(projectRoot) !== task.base.head || drift.length) {
         // Só descarta a cópia recém-criada; nenhum executor chegou a escrever nela.
         const removed = git(projectRoot, ["worktree", "remove", "--force", wt]);

@@ -412,9 +412,10 @@ function resolveAttrTree(cwd: string, value: string, label: string): { tree: str
  * chamada interna, mas o git do usuário a lê, e qualquer chave dela pode mudar os atributos (core.attributesFile,
  * attr.tree, core.ignoreCase, includes condicionais): a conferência de filtros recusa em vez de reproduzir uma parte. */
 export function inheritedConfigRefusal(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): { error: string } | null {
-  // GIT_CONFIG_COUNT=0 não traz chave nenhuma. Índice, repositório ou worktree alternativos também mudam de onde o
-  // git do usuário lê o .gitattributes (o gitEnv os remove das sondas).
-  const hit = Object.entries(env).find(([k, v]) => { const key = platform === "win32" ? k.toUpperCase() : k; return v && (/^GIT_(CONFIG_PARAMETERS|INDEX_FILE|DIR|WORK_TREE|COMMON_DIR)$/.test(key) || (key === "GIT_CONFIG_COUNT" && !/^\s*0+\s*$/.test(v))); });
+  // GIT_CONFIG_COUNT=0 não traz chave nenhuma; vazio não é ausente (GIT_INDEX_FILE="" lê um índice vazio). Índice,
+  // repositório ou worktree alternativos também mudam de onde o git do usuário lê o .gitattributes (o gitEnv os
+  // remove das sondas).
+  const hit = Object.entries(env).find(([k, v]) => { const key = platform === "win32" ? k.toUpperCase() : k; return v !== undefined && (/^GIT_(CONFIG_PARAMETERS|INDEX_FILE|DIR|WORK_TREE|COMMON_DIR)$/.test(key) || (key === "GIT_CONFIG_COUNT" && !/^\s*0+\s*$/.test(v))); });
   return hit ? { error: `variável do git herdada por ambiente (${hit[0]}) pode mudar os atributos de filtro e não é conferida; rode o duo sem ela` } : null;
 }
 
@@ -580,7 +581,8 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
   const trackedNames = zNames(tracked), untrackedNames = zNames(untracked);
   if ("bad" in trackedNames || "bad" in untrackedNames) return { ok: false, error: `nome de arquivo que não é UTF-8 válido: ${"bad" in trackedNames ? trackedNames.bad : (untrackedNames as { bad: string }).bad}` };
   const trackedFiles = trackedNames.names;
-  const newFiles = untrackedNames.names.filter((rel) => allowed(rel));
+  // "pasta/" é um repositório aninhado: fica fora da cópia (a conferência do Gemini o lista como não verificado)
+  const newFiles = untrackedNames.names.filter((rel) => allowed(rel) && !rel.endsWith("/"));
   let copiedBytes = 0;
   try {
     // Conta tudo antes de aplicar até mesmo o diff rastreado: limite excedido nunca deixa cópia parcial executável.

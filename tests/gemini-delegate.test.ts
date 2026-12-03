@@ -735,6 +735,18 @@ describe("delegação ao gemini", () => {
     assert.equal(statSync(outside).mode & 0o777, 0o755);
   });
 
+  it("an inherited git index (even empty) is refused before the base is read or a worktree is created", async () => {
+    const s = setup();
+    const prev = process.env.GIT_INDEX_FILE;
+    process.env.GIT_INDEX_FILE = ""; // o git distingue vazio de ausente
+    let out;
+    try { out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) }); }
+    finally { if (prev === undefined) delete process.env.GIT_INDEX_FILE; else process.env.GIT_INDEX_FILE = prev; }
+    assert.notEqual(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    assert.match(JSON.stringify(out.summary), /variável do git herdada por ambiente \(GIT_INDEX_FILE\)/);
+    assert.equal(existsSync(join(s.root, ".duo", "worktrees")), false);
+  });
+
   it("an edit that would move group access to another group is refused before anything is written", { skip: process.platform !== "darwin" }, async (t) => {
     const s = setup();
     s.write("g.txt", "g0\n"); s.git("add", "g.txt"); s.git("commit", "-qm", "grupo");

@@ -742,6 +742,9 @@ it("um filtro só na config herdada por ambiente (GIT_CONFIG_COUNT/GIT_CONFIG_PA
     process.env.GIT_WORK_TREE = join(dir, "outra-arvore");
     try { const c = worktreeSnapshot(repo, clean, { deny: [], maxBytes: 1024 }); assert.match("error" in c ? c.error : "", /\(GIT_WORK_TREE\)/); }
     finally { if (prevWt === undefined) delete process.env.GIT_WORK_TREE; else process.env.GIT_WORK_TREE = prevWt; }
+    process.env.GIT_INDEX_FILE = ""; // vazio não é ausente: o git do usuário lê um índice vazio
+    try { const c = worktreeSnapshot(repo, clean, { deny: [], maxBytes: 1024 }); assert.match("error" in c ? c.error : "", /\(GIT_INDEX_FILE\)/); }
+    finally { delete process.env.GIT_INDEX_FILE; }
     const prevIndex = process.env.GIT_INDEX_FILE;
     process.env.GIT_INDEX_FILE = join(dir, "indice-alternativo"); // regra de filtro só num índice alternativo
     try { assert.match(worktreePatch(wt2, "HEAD").error ?? "", /variável do git herdada por ambiente \(GIT_INDEX_FILE\)/); }
@@ -754,6 +757,25 @@ it("um filtro só na config herdada por ambiente (GIT_CONFIG_COUNT/GIT_CONFIG_PA
     for (const k of keys) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("repositório aninhado não rastreado fica fora da cópia do snapshot em vez de recusá-lo", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-nested-")));
+  try {
+    const repo = join(dir, "p");
+    mkdirSync(repo);
+    const g = (cwd: string, ...a: string[]) => assert.equal(spawnSync("git", a, { cwd, encoding: "utf8" }).status, 0, a.join(" "));
+    g(repo, "init", "-q"); writeFileSync(join(repo, "a.txt"), "a\n"); g(repo, "add", "a.txt");
+    g(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "i");
+    mkdirSync(join(repo, "sub")); g(join(repo, "sub"), "init", "-q"); writeFileSync(join(repo, "sub", "x.txt"), "x\n");
+    writeFileSync(join(repo, "novo.txt"), "n\n");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    const snap = worktreeSnapshot(repo, wt, { deny: [], maxBytes: 1024 * 1024 });
+    assert.equal(snap.ok, true, "error" in snap ? snap.error : "");
+    assert.equal(readFileSync(join(wt, "novo.txt"), "utf8"), "n\n");
+    assert.equal(existsSync(join(wt, "sub", "x.txt")), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 it("config herdada por ambiente recusa a conferência (macro, driver unset) sem rodar hook dela", () => {

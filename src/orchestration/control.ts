@@ -346,8 +346,10 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   if (createHash("sha256").update(patchBytes).digest("hex") !== digest) return { ok: false, message: "o patch não é o que a verificação conferiu (digest diferente); nada foi aplicado. Rode a tarefa de novo." };
   // Destino de link conferido na verificação: uma pasta atravessada que virou link no checkout desde então o levaria para fora.
   const linkComps = task.verification?.patchLinkComponents;
-  // A gravação da task passa pela redação: um componente alterado por ela (marcador <redacted>) não prova nada; recusa.
-  if (linkComps === undefined ? patchTouchesLink(patchBytes) : linkComps.some((c) => typeof c !== "string" || c.includes("<redacted>")) || !componentsAreReal(projectRoot, linkComps)) {
+  // A gravação da task passa pela redação: um componente alterado por ela (<redacted>, <redacted:env>) não prova nada;
+  // registro sem a forma de uma lista de textos também recusa.
+  const unproven = (v: unknown) => !Array.isArray(v) || v.some((c) => typeof c !== "string" || c.includes("<redacted"));
+  if (linkComps === undefined ? patchTouchesLink(patchBytes) : unproven(linkComps) || !componentsAreReal(projectRoot, linkComps)) {
     return { ok: false, message: "o destino de um link simbólico do patch atravessa uma pasta que não é mais comum no checkout (ou o registro dessa conferência está ausente ou incompleto); nada foi aplicado. Rode a tarefa de novo." };
   }
   if (patchChangesGitlink(patchBytes)) {

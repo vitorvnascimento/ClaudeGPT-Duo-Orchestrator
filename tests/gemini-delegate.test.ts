@@ -467,6 +467,13 @@ describe("delegação ao gemini", () => {
     store.saveTask(t);
     assert.match(String(store.readTask(t.runId, t.taskId)?.verification?.patchLinkComponents?.[0]), /<redacted>/);
     assert.match(applyTask(s.root, t.taskId, s.env).message, /destino de um link simbólico/);
+    // valor de variável secreta trocado pela redação, e registro sem a forma de lista: também recusam, sem lançar
+    for (const bad of [["pasta<redacted:env>"], null, "fora", { 0: "fora" }]) {
+      const raw = JSON.parse(readFileSync(join(store.taskDir(t.runId, t.taskId), "task.json"), "utf8"));
+      raw.verification.patchLinkComponents = bad;
+      writeFileSync(join(store.taskDir(t.runId, t.taskId), "task.json"), JSON.stringify(raw));
+      assert.match(applyTask(s.root, t.taskId, s.env).message, /destino de um link simbólico/, JSON.stringify(bad));
+    }
     t.verification!.patchLinkComponents = [];
     store.saveTask(t);
     const ok = applyTask(s.root, t.taskId, s.env);

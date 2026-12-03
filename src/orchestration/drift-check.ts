@@ -130,11 +130,10 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
   const stack = nested.map(n => ({ ...n, first: true })).reverse();
   while (stack.length && remaining) {
     const { path, protectedPath, first } = stack.pop()!;
-    // guardada pelo nome na primeira passada: ela ou um ancestral pode ter virado junção desde então
-    if (first) {
-      try { if (redirectedAncestor(path)) { errors.push(`${path}: pasta redirecionada na busca de config`); continue; } }
-      catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); continue; }
-    }
+    // Guardada na pilha depois de listada: ela (ou, na primeira passada, um ancestral) pode ter virado junção desde
+    // então, e o opendir seguiria a junção sem conferir o destino.
+    try { if (first ? redirectedAncestor(path) : lstatSync(path).isSymbolicLink()) { errors.push(`${path}: pasta redirecionada na busca de config`); continue; } }
+    catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); continue; }
     const subs: Pending[] = [];
     walk(path, 1, protectedPath, false, subs).next(); // fora da base não há pausa: uma chamada lista a pasta inteira
     for (const sub of subs.reverse()) stack.push({ ...sub, first: false });
@@ -170,8 +169,10 @@ function snapshot(task: Task, checkouts: string[], configRoots: string[], env: N
   const snap = takeDriftSnapshot({ checkouts, configRoots: roots, recheck });
   snap.errors.push(...extraErrors);
   // descoberta de raízes que falhou: as que faltarem neste retrato não contam como criadas nem removidas
-  // junções só valem como prova com a busca inteira; busca incompleta já deixa a conferência incompleta
-  if (found.errors.length) { snap.errors.push(...found.errors); snap.blind = true; } else snap.configLinks = found.links;
+  // Destinos vistos valem mesmo com a busca parcial; criação/remoção de junção só com a busca inteira nos dois retratos.
+  snap.configLinks = found.links;
+  snap.configComplete = !found.errors.length;
+  if (found.errors.length) { snap.errors.push(...found.errors); snap.blind = true; }
   return { snap, roots };
 }
 
@@ -361,9 +362,9 @@ export function finishDrift(store: Store, task: Task, env: NodeJS.ProcessEnv, op
   const fresh = [...(sameRoot || !foundRoot ? [] : [foundRoot]), ...foundSiblings.filter((c) => !known.has(resolve(c)))];
   const checkouts = marker.siblingErrors ? marker.checkouts : [...new Set([...marker.checkouts, ...fresh])];
   const { snap: after } = snapshot(task, checkouts, marker.configRoots, env, found.errors, Object.keys(marker.before.roots));
-  // "Antes" gravado por uma versão sem o registro de junções (busca completa grava ao menos {}): junções e raízes que
-  // só a busca nova acha não são comparáveis; nem limpas, nem criadas.
-  if (!marker.before.configLinks && !marker.before.errors.length) {
+  // "Antes" gravado por uma versão sem o registro de junções: junções e raízes que só a busca nova acha não são
+  // comparáveis; nem limpas, nem criadas.
+  if (!marker.before.configLinks) {
     marker.before.blind = true;
     after.errors.push("retrato \"antes\" de uma versão anterior do duo: junções e raízes fundas da busca de config não comparadas");
   }

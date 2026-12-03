@@ -1079,11 +1079,35 @@ it("F5: junção para dentro de uma pasta própria (HOME privado) deixa a busca 
   assert.ok(errors.some(e => e.includes(j) && e.includes("redirecionada")), JSON.stringify(errors));
 });
 
+it("F5: pasta funda trocada por junção depois de listada e antes de percorrida deixa a busca incompleta", (t) => {
+  const profile = realpathSync(tmp("duo-troca-")), app = join(profile, "AppData");
+  const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+  const a = join(env.APPDATA, "A"), b = join(a, "B"), outside = tmp("duo-troca-fora-");
+  mkdirSync(join(b, "C"), { recursive: true });
+  mkdirSync(join(outside, "Gemini"));
+  const read = Dir.prototype.readSync;
+  t.mock.method(Dir.prototype, "readSync", function (this: Dir) {
+    const entry = read.call(this);
+    if (!entry && this.path === a && !existsSync(join(b, "C"))) return entry;
+    if (!entry && this.path === a) { rmSync(b, { recursive: true }); symlinkSync(outside, b, process.platform === "win32" ? "junction" : "dir"); }
+    return entry;
+  });
+  const { errors, roots } = geminiConfigRoots(env);
+  assert.ok(errors.some(e => e.includes(b) && e.includes("redirecionada")), JSON.stringify(errors));
+  assert.ok(!roots.some(r => r.startsWith(b)));
+});
+
 it("F5: junção criada aparece no drift mesmo com checkout cego no retrato antes", () => {
   const before = takeDriftSnapshot({ checkouts: [], configRoots: [] }), after = takeDriftSnapshot({ checkouts: [], configRoots: [] });
   before.blind = true; // falha de git num checkout, não da busca de config
   before.configLinks = Object.create(null) as Record<string, string>;
   after.configLinks = Object.assign(Object.create(null) as Record<string, string>, { "/p/AppData/Roaming/J": "/p/AppData/Local/A" });
+  before.configComplete = after.configComplete = true;
+  assert.ok(compareDrift(before, after, []).changed.includes("/p/AppData/Roaming/J (alvo)"));
+  // busca parcial: criação não é prova; destino trocado visto nos dois retratos é
+  after.configComplete = false;
+  assert.deepEqual(compareDrift(before, after, []).changed, []);
+  before.configLinks = Object.assign(Object.create(null) as Record<string, string>, { "/p/AppData/Roaming/J": "/p/AppData/Local/B" });
   assert.ok(compareDrift(before, after, []).changed.includes("/p/AppData/Roaming/J (alvo)"));
 });
 

@@ -567,6 +567,17 @@ describe("delegação ao gemini", () => {
     assert.equal(s.read("link"), "outro.txt");
   });
 
+  it("a patch file changed since the base is refused before its bytes reach the object database", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 3;\n" }) });
+    s.write("src/app.ts", "segredo-local-nao-versionado\n");
+    const r = applyTask(s.root, String(out.summary.taskId), s.env);
+    assert.equal(r.ok, false);
+    assert.match(r.message, /mudaram desde a base/);
+    const id = spawnSync("git", ["hash-object", "--stdin"], { cwd: s.root, input: "segredo-local-nao-versionado\n", encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", id], { cwd: s.root }).status, 0);
+  });
+
   // Arquivo que não se substitui (aberto sem compartilhar exclusão no Windows; imutável no macOS): o git apply já removeu
   // os outros originais quando falha, e o duo devolve o estado anterior de cada caminho do patch.
   it("a git apply that fails midway restores the other files of the patch", { skip: process.platform !== "darwin" }, async () => {

@@ -1,6 +1,6 @@
 // Depois de um git apply que falhou no meio: só volta o que sumiu; nada é apagado nem sobrescrito.
 import { strict as assert } from "node:assert";
-import { chmodSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readlinkSync, statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -81,6 +81,16 @@ describe("rollback do apply", () => {
     const root = repo(), fora = mkdtempSync(join(tmpdir(), "duo-fora-"));
     writeFileSync(join(fora, "segredo.txt"), "s\n"); symlinkSync(fora, join(root, "d"));
     assert.match(JSON.stringify(pathStates(root, ["d/segredo.txt"], true)), /pasta acima é link/);
+  });
+
+  it("a link whose target is not UTF-8 comes back with the same bytes", { skip: process.platform !== "linux" && process.platform !== "darwin" }, () => {
+    const root = repo();
+    const target = Buffer.from([0x61, 0xff, 0x62]);
+    try { symlinkSync(target, join(root, "l")); } catch { return; } // sistema de arquivos que não aceita esses bytes
+    const p = plan(root, ["l"]);
+    rmSync(join(root, "l"));
+    assert.deepEqual(rollbackApply(root, p).restored, ["l"]);
+    assert.ok(readlinkSync(join(root, "l"), { encoding: "buffer" }).equals(target));
   });
 
   it("names with a newline or a leading quote are hashed as themselves", posix, () => {

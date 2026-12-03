@@ -311,7 +311,7 @@ export function patchChangesGitlink(patch: Buffer): boolean {
 }
 
 /** Estado de um caminho: ausente, pasta, ou o blob dos bytes crus (link: o destino) com o modo. */
-export type PathState = null | "dir" | { id: string; mode: number; link?: string };
+export type PathState = null | "dir" | { id: string; mode: number; link?: Buffer };
 export type Planned = { rel: string; abs: string; before: PathState };
 
 /**
@@ -332,8 +332,8 @@ export function pathStates(root: string, rels: string[], write: boolean): PathSt
       const st = lstatSync(abs);
       if (st.isDirectory()) { out.push("dir"); continue; }
       if (st.isSymbolicLink()) {
-        const link = readlinkSync(abs);
-        const h = git(root, ["hash-object", ...(write ? ["-w"] : []), "--no-filters", "--stdin"], 60_000, Buffer.from(link));
+        const link = readlinkSync(abs, { encoding: "buffer" }); // bytes: um destino fora do UTF-8 volta igual
+        const h = git(root, ["hash-object", ...(write ? ["-w"] : []), "--no-filters", "--stdin"], 60_000, link);
         if (!h.ok) return { error: `${rel}: ${h.stderr.trim()}` };
         out.push({ id: h.stdout.trim(), mode: 0o120000, link });
         continue;
@@ -357,6 +357,13 @@ export function pathStates(root: string, rels: string[], write: boolean): PathSt
     batch.forEach((i, j) => { (out[i] as { id: string }).id = ids[j]!; });
   }
   return out;
+}
+
+/** Mesmo estado: conteúdo, tipo e todos os bits de permissão (um arquivo privado que ficou legível por outros conta). */
+function samePath(x: PathState, b: PathState): boolean {
+  if (x === null || x === "dir" || b === null || b === "dir") return x === b;
+  if (x.id !== b.id || (x.link === undefined) !== (b.link === undefined)) return false;
+  return x.link && b.link ? x.link.equals(b.link) : (x.mode & 0o7777) === (b.mode & 0o7777);
 }
 
 /** Pastas acima de `rel`: todas reais, alguma ausente ou arquivo (o caminho não existe), ou alguma é link. */
@@ -402,8 +409,7 @@ export function rollbackApply(root: string, plan: Planned[]): { restored: string
     const cur = "error" in now ? undefined : now[0];
     const b = p.before;
     // todos os bits de permissão: um arquivo privado que ficou legível por outros é relatado
-    const same = (x: PathState | undefined) => x === b || (!!x && x !== "dir" && !!b && b !== "dir" && x.id === b.id && x.link === b.link && (b.link !== undefined || (x.mode & 0o7777) === (b.mode & 0o7777)));
-    if (same(cur)) continue;
+    if (cur !== undefined && samePath(cur, b)) continue;
     if (cur !== null || b === null || b === "dir") { changed.push(p.rel); continue; }
     try {
       const dir = realParent(root, p.rel);
@@ -484,13 +490,16 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   // A política vale na hora do apply: um caminho que saiu do escopo ou passou a ser negado recusa o patch inteiro.
   const unauthorized = patchFiles.filter((rel) => !inScope(rel, scope.entries) || isDenied(rel, cfg.scope.deny) !== null);
   if (unauthorized.length) return { ok: false, message: `o patch mexe em caminhos que a política atual não autoriza (fora do escopo ou negados): ${redact(unauthorized.join(", "))}; nada foi aplicado` };
+  const driftOf = () => patchFiles.filter((rel) => hashPath(join(projectRoot, rel)) !== (hashes[rel] ?? null));
+  const drift = driftOf();
+  if (drift.length) return { ok: false, message: `arquivos do patch mudaram desde a base: ${redact(drift.join(", "))}. Rejeitado para não sobrescrever alterações.` };
   // Estado anterior de cada caminho no banco de objetos do repositório (fica fora dos artefatos da task, sem cópia extra).
-  // Guardado antes da conferência de drift: ela vale também para os bytes guardados.
+  // Só depois da conferência (um conteúdo local que mudou não vai para lá), que se repete para valer também para o guardado.
   const before = pathStates(projectRoot, patchFiles, true);
   if ("error" in before) return { ok: false, message: `não foi possível guardar o estado anterior dos arquivos do patch: ${redact(before.error)}; nada foi aplicado` };
   const plan: Planned[] = patchFiles.map((rel, i) => ({ rel, abs: join(projectRoot, rel), before: before[i]! }));
-  const drift = patchFiles.filter((rel) => hashPath(join(projectRoot, rel)) !== (hashes[rel] ?? null));
-  if (drift.length) return { ok: false, message: `arquivos do patch mudaram desde a base: ${redact(drift.join(", "))}. Rejeitado para não sobrescrever alterações.` };
+  const late = driftOf();
+  if (late.length) return { ok: false, message: `arquivos do patch mudaram desde a base: ${redact(late.join(", "))}. Rejeitado para não sobrescrever alterações.` };
   const current = captureState(projectRoot, scope.entries.map((entry) => entry.rel));
   const otherDrift = [...new Set([...Object.keys(hashes), ...Object.keys(current.hashes)])]
     .filter((rel) => inScope(rel, scope.entries) && !patchFiles.includes(rel) && hashPath(join(projectRoot, rel)) !== (hashes[rel] ?? null));
@@ -509,6 +518,10 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   const modeArgs = symlinks.stdout.trim() === "false" ? ["-c", "core.fileMode=false"] : [];
   const check = git(projectRoot, [...modeArgs, "apply", "--check", ...wsArgs, "-"], 60_000, patchBytes);
   if (!check.ok) return { ok: false, message: `git apply --check falhou: ${check.stderr.slice(0, 400)}` };
+  // Logo antes de escrever: o guardado tem de ser o disco de agora (senão o rollback devolveria um conteúdo velho).
+  const again = pathStates(projectRoot, patchFiles, false);
+  const moved = "error" in again ? patchFiles : plan.filter((p, i) => !samePath(again[i]!, p.before)).map((p) => p.rel);
+  if (moved.length) return { ok: false, message: `arquivos do patch mudaram durante a integração: ${redact(moved.join(", "))}; nada foi aplicado` };
   const applied = git(projectRoot, [...modeArgs, "apply", ...wsArgs, "-"], 60_000, patchBytes);
   if (!applied.ok) {
     const back = rollbackApply(projectRoot, plan);

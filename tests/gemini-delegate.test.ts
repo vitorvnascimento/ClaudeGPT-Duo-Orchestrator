@@ -617,6 +617,11 @@ describe("classe da cadeia para o prune", () => {
     assert.equal(classifyGeminiChain(s.root, chainId), "terminal");
     store.updateChain(t.runId, chainId, (c) => { c.latestTaskId = "task-later"; c.status = "blocked"; });
     assert.equal(classifyGeminiChain(s.root, chainId), "resumable");
+    // O run perdeu o registro: a Chain e as tasks continuam na pasta dele; nunca órfã.
+    rmSync(join(store.runDir(t.runId), "run.json"), { force: true });
+    rmSync(join(store.runDir(t.runId), "run.d"), { recursive: true, force: true });
+    assert.equal(store.loadRun(t.runId), null);
+    assert.equal(classifyGeminiChain(s.root, chainId), "active");
   });
 });
 
@@ -1424,6 +1429,44 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
       await Promise.race([exited, new Promise((_, no) => setTimeout(() => no(new Error("executor ainda vivo")), 5000))]);
       assert.equal(store.readTask(t.runId, t.taskId)?.state, "cancelled");
     } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* já saiu */ } }
+  });
+
+  it("cancel goes on past a task record without PIDs and stops the next task's executor", { skip: process.platform === "win32" }, async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", detached: true });
+    const exited = new Promise((r) => child.once("exit", r));
+    try {
+      t.state = "blocked";
+      t.pids = { bridge: null, child: child.pid! };
+      store.saveTask(t);
+      const bad = "task-semforma1";
+      mkdirSync(store.taskDir(t.runId, bad), { recursive: true });
+      writeFileSync(join(store.taskDir(t.runId, bad), "task.json"), JSON.stringify({ ...t, taskId: bad, state: "running", pids: null, selection: undefined }));
+      store.updateRun(t.runId, (r) => { r.taskIds.unshift(bad); });
+      const r = await cancelRun(s.root, t.runId, 0, s.env);
+      assert.equal(r.ok, false);
+      assert.match(r.message, new RegExp(bad));
+      await Promise.race([exited, new Promise((_, no) => setTimeout(() => no(new Error("executor ainda vivo")), 5000))]);
+      assert.equal(store.readTask(t.runId, t.taskId)?.state, "cancelled");
+    } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* já saiu */ } }
+  });
+
+  it("recovery goes on with other runs when a run has an unreadable Chain", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const a = await clean(s);
+    const broken = join(store.runDir(a.runId), "chains", "task-broken3.d");
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(join(broken, "000000000001.json"), "{");
+    const b = await clean(s);
+    assert.notEqual(a.runId, b.runId);
+    b.state = "running";
+    b.pids = { bridge: deadPid(), child: null };
+    store.saveTask(b);
+    refreshInterrupted(store, undefined, s.env);
+    assert.equal(task(s, b.taskId).state, "blocked");
   });
 
   it("cancel goes on with the run's tasks when the chains folder cannot be listed", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {

@@ -420,6 +420,11 @@ export class Store {
     }
     return null;
   }
+  /** Ids das pastas de run, legível ou não o registro delas. */
+  runIds(): string[] {
+    const dir = join(this.base, "runs");
+    return existsSync(dir) ? readdirSync(dir).filter((id) => /^run-[a-z0-9-]{6,64}$/.test(id)) : [];
+  }
   listRuns(): Run[] {
     const dir = join(this.base, "runs");
     if (!existsSync(dir)) return [];

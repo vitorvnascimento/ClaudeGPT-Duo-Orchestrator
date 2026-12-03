@@ -663,26 +663,27 @@ export function linkIntoWorktree(root: string, wt: string, rels: string[], exclu
 
 /** Patch das mudanças do worktree descartável (o índice alterado é o do worktree, não o do usuário). */
 /** O destino de um link em `rel` fica dentro de `root`, seguindo de verdade cada link (ou junção) no caminho? */
-function linkStaysInside(root: string, rel: string, dest: string): boolean {
+function linkStaysInside(root: string, rel: string, dest: string, treeLinks: Set<string>): boolean {
   if (!dest || /[\0\uFFFD]/.test(dest) || isAbsolute(dest) || winPath.isAbsolute(dest) || /^[\\/]/.test(dest)) return false;
   try {
     const top = realpathSync.native(root);
-    let cur = realpathSync.native(dirname(join(root, rel)));
-    const segs = dest.split(process.platform === "win32" ? /[\\/]/ : "/");
-    for (let i = 0; i < segs.length; i++) {
-      const seg = segs[i]!;
+    // A pasta do link também é percorrida pelo disco: no checkout de destino ela pode ainda não existir.
+    let cur = top;
+    const split = (p: string) => p.split(process.platform === "win32" ? /[\\/]/ : "/");
+    const segs = [...split(rel).slice(0, -1), ...split(dest)];
+    for (const seg of segs) {
       if (!seg || seg === ".") continue;
       if (seg === "..") { cur = dirname(cur); continue; }
       const next = join(cur, seg);
-      let link: boolean;
+      let link = false;
       try { link = lstatSync(next).isSymbolicLink(); }
       catch (error) {
+        // Ainda não existe: o apply cria ali uma pasta ou arquivo comum, então vale o texto; um ".." depois volta ao disco.
         const code = (error as NodeJS.ErrnoException).code;
-        // O resto ainda não existe: vale o texto, menos um ".." (o que vier a existir ali decide para onde ele sobe).
-        if ((code !== "ENOENT" && code !== "ENOTDIR") || segs.slice(i + 1).includes("..")) return false;
-        cur = resolve(next, ...segs.slice(i + 1));
-        break;
+        if (code !== "ENOENT" && code !== "ENOTDIR") return false;
       }
+      // Link da árvore que no disco não é link (ou ainda não existe): o destino dele no checkout não se prova aqui.
+      if (!link && treeLinks.has(relative(top, next).split(sep).join("/"))) return false;
       cur = link ? realpathSync.native(next) : next;
     }
     const inside = relative(top, cur);
@@ -755,11 +756,18 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = [], 
   const raw = git(wt, ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", base, tree.stdout.trim(), ...paths]);
   if (!raw.ok) return { ok: false, patch: "", files: [], error: raw.stderr };
   const fields = raw.stdout.split("\0");
+  let treeLinks: Set<string> | null | undefined;
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const m = /^:\d{6} (\d{6}) [0-9a-f]+ ([0-9a-f]+) /.exec(fields[i]!);
     if (m?.[1] !== "120000") continue;
+    // Os links da árvore: um deles no caminho que no disco é arquivo comum (core.symlinks=false) não tem destino físico.
+    if (treeLinks === undefined) {
+      const ls = git(wt, ["ls-tree", "-r", "-z", "--full-tree", tree.stdout.trim()]);
+      treeLinks = ls.ok ? new Set(ls.stdout.split("\0").filter((e) => e.startsWith("120000 ")).map((e) => e.slice(e.indexOf("\t") + 1))) : null;
+    }
     const blob = git(wt, ["cat-file", "blob", m[2]!]);
-    if (!blob.ok || !linkStaysInside(wt, fields[i + 1]!, blob.stdout)) {
+    // Também no checkout que recebe o patch: uma pasta ignorada pode existir só lá, como link para fora.
+    if (!blob.ok || !treeLinks || [wt, ...(checkout ? [checkout] : [])].some((root) => !linkStaysInside(root, fields[i + 1]!, blob.stdout, treeLinks!))) {
       return { ok: false, patch: "", files: touched, error: `link simbólico que aponta para fora da worktree: ${fields[i + 1]}; o patch não é gerado` };
     }
   }

@@ -16,12 +16,18 @@ import type { Task } from "../state/types.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Tasks legíveis do run: uma Chain ou task ilegível fica de fora (o status a mostra), sem parar a varredura. */
+function readableTasks(store: Store, run: Parameters<Store["listTasks"]>[0]): Task[] {
+  return store.listTaskIds(run, new Set()).flatMap((id) => { try { const t = store.loadTask(run.runId, id); return t ? [t] : []; } catch { return []; } });
+}
+
 /** Reconcile tasks whose bridge exited. A lost computer-use audit is terminal. */
 export function refreshInterrupted(store: Store, taskId?: string, env: NodeJS.ProcessEnv = process.env): { taskId: string; orphanChild: number | null }[] {
   const found: { taskId: string; orphanChild: number | null }[] = [];
   for (const run of store.listRuns()) {
-    for (const listed of store.listTasks(run)) {
+    for (const listed of readableTasks(store, run)) {
       if (taskId && listed.taskId !== taskId) continue;
+      try {
       // Filtro barato na cópia listada antes de sondar e reler (históricos longos: só candidatos chegam ao disco de novo).
       const listedAdmitted = listed.needs?.includes("computer_use") && listed.state === "approved" && listed.pids.bridge !== null;
       if (listed.state !== "running" && !listedAdmitted) continue;
@@ -54,6 +60,7 @@ export function refreshInterrupted(store: Store, taskId?: string, env: NodeJS.Pr
         }
       });
       found.push({ taskId: task.taskId, orphanChild: orphan });
+      } catch { /* registro ilegível: a próxima recuperação tenta de novo, os demais seguem */ }
     }
   }
   settlePendingDrift(store, taskId, env);
@@ -66,11 +73,12 @@ export function refreshInterrupted(store: Store, taskId?: string, env: NodeJS.Pr
  */
 function settlePendingDrift(store: Store, taskId: string | undefined, env: NodeJS.ProcessEnv): void {
   for (const run of store.listRuns()) {
-    for (const task of store.listTasks(run)) {
+    for (const task of readableTasks(store, run)) {
       if ((taskId && task.taskId !== taskId) || !driftNeedsSettling(task)) continue;
       if (task.pids.bridge && isPidAlive(task.pids.bridge)) continue; // a ponte ativa termina a própria conferência
       // Relida depois de ver a ponte morta: ela pode ter gravado leaderExited logo antes de cair.
-      const fresh = store.loadTask(run.runId, task.taskId);
+      let fresh: Task | null;
+      try { fresh = store.loadTask(run.runId, task.taskId); } catch { continue; }
       if (!fresh || !driftNeedsSettling(fresh)) continue;
       try { finishDrift(store, fresh, env, { executorAlive: executorMaybeAlive(fresh.pids.child, fresh.pids.childExited, fresh.pids.leaderExited), recovery: true }); }
       catch { /* fica o marcador: a próxima recuperação tenta de novo */ }
@@ -88,7 +96,9 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
   const chainErrors = new Set<string>();
   const noteChain = (id: string, error: unknown) => chainErrors.add(`${id} (${(error as Error).message})`);
   const ids = () => store.listTaskIds(run, chainErrors);
-  const load = (id: string): Task | null => { try { return store.loadTask(run.runId, id); } catch (error) { noteChain(id, error); return store.readTask(run.runId, id); } };
+  // Registro com JSON válido e sem a forma de uma task (id, estado, PIDs) é ilegível: entra como não cancelado.
+  const shaped = (t: Task | null, id: string) => t && t.taskId === id && typeof t.state === "string" && !!t.pids && typeof t.pids === "object" ? t : null;
+  const load = (id: string): Task | null => { try { return shaped(store.loadTask(run.runId, id), id); } catch (error) { noteChain(id, error); return shaped(store.readTask(run.runId, id), id); } };
   // saveTask grava o task.json antes de sincronizar a Chain: a falha dela não desfaz a task gravada.
   const save = (t: Task) => { try { store.saveTask(t); } catch (error) { noteChain(t.taskId, error); } };
   const recorded = (t: Task, pid: number) => { try { return recordChildExit(store, t, pid); } catch (error) { noteChain(t.taskId, error); return false; } };
@@ -218,11 +228,16 @@ const descendantsUnresolved = (t: Task): boolean => !!t.pids.child && !!t.pids.l
 /** Classe da cadeia para a limpeza do HOME privado do gemini (a cadeia "catalog" é a descoberta de modelos). */
 export function classifyGeminiChain(projectRoot: string, chainId: string): ChainClass {
   if (chainId === "catalog") return "resumable";
-  const store = new Store(projectRoot);
+  // Registro ilegível no meio da classificação: sem prova, nunca podar.
+  try { return classifyChain(new Store(projectRoot), chainId); } catch { return "active"; }
+}
+
+function classifyChain(store: Store, chainId: string): ChainClass {
   const tasks = store.listRuns().flatMap((r) => store.listTasks(r))
     .filter((t) => (t.selection?.chainRoot ?? t.selection?.chainId ?? t.taskId) === chainId);
   // Sem task legível, o registro da cadeia ainda pode listar tentativas: sem prova de fim delas, nunca podar.
-  if (!tasks.length) return store.listRuns().some((r) => { try { return !!store.loadChain(r.runId, chainId); } catch { return true; } }) ? "active" : "orphan";
+  // Pelas pastas dos runs, não pelos registros: um run que perdeu o run.json ainda guarda a Chain e as tasks dela.
+  if (!tasks.length) return store.runIds().some((id) => { const c = store.chainPath(id, chainId); return existsSync(c) || existsSync(c.replace(/\.json$/, ".d")) || existsSync(store.taskDir(id, chainId)); }) ? "active" : "orphan";
   const chain = store.loadChain(tasks[0]!.runId, chainId);
   if (!chain) return "orphan";
   const latest = tasks.find((t) => t.taskId === chain.latestTaskId) ?? null;

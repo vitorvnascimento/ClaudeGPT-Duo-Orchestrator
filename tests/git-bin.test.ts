@@ -321,6 +321,20 @@ it("F1: worktree e patch preservam ponteiros com filtros obrigatórios e diff ex
         rmSync(join(wt, "sai.md"));
       }
       rmSync(join(wt, "ext"));
+      // pasta que só existe no checkout de destino (ignorada), como link para fora: conferida lá também
+      symlinkSync(dir, join(repo, "ign"));
+      symlinkSync("ign/x", join(wt, "sai.md"));
+      const viaCheckout = worktreePatch(wt, "HEAD", [], repo);
+      assert.equal(viaCheckout.ok, false);
+      assert.match(String(viaCheckout.error), /link simbólico que aponta para fora.*sai\.md/);
+      rmSync(join(wt, "sai.md"));
+      rmSync(join(repo, "ign"));
+      // link novo numa pasta nova (que o checkout ainda não tem): a pasta é percorrida pelo disco, sem recusa
+      mkdirSync(join(wt, "nova"));
+      symlinkSync("../file.ptr", join(wt, "nova", "elo.md"));
+      const fresh = worktreePatch(wt, "HEAD", [], repo);
+      assert.ok(fresh.ok, fresh.error);
+      rmSync(join(wt, "nova"), { recursive: true });
       symlinkSync("file.ptr", join(wt, "dentro.md"));
       const inside = worktreePatch(wt, "HEAD");
       assert.ok(inside.ok, inside.error);
@@ -432,6 +446,7 @@ it("com core.symlinks=false, o destino de um link rastreado editado como arquivo
     plain("init", "-q");
     writeFileSync(join(repo, "a.md"), "a\n");
     symlinkSync("a.md", join(repo, "l"));
+    symlinkSync(join(dir, "fora"), join(repo, "ext")); // link do próprio projeto, para fora
     plain("add", ".");
     plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
     const wt = join(dir, "wt");
@@ -446,6 +461,13 @@ it("com core.symlinks=false, o destino de um link rastreado editado como arquivo
     const inside = worktreePatch(wt, "HEAD"); // destino ainda inexistente dentro da worktree: vale o texto
     assert.ok(inside.ok, inside.error);
     assert.deepEqual(inside.files, ["l"]);
+    // Passando por um link da árvore que no disco virou arquivo comum: o destino físico não se prova
+    rmSync(join(wt, "ext"));
+    writeFileSync(join(wt, "ext"), join(dir, "fora"));
+    writeFileSync(join(wt, "l"), "ext/x");
+    const via = worktreePatch(wt, "HEAD");
+    assert.equal(via.ok, false, via.patch);
+    assert.match(String(via.error), /link simbólico que aponta para fora.*\bl\b/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

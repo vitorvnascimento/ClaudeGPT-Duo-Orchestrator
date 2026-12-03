@@ -1,7 +1,7 @@
 // CLI como processo real: cancelamento, init (preview/backup), doctor e report. CLIs de IA simuladas.
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -279,6 +279,22 @@ describe("duo recommend", () => {
     const text = cli(s, ["recommend", "--kind", "review", "--paths", "src/", "--risk", "high"]);
     assert.match(text.stdout, /Recomendação:/);
   });
+});
+
+it("status mostra os runs e tasks legíveis e lista a Chain ilegível, sem abortar", () => {
+  sb = makeSandbox(); const s = sb;
+  const d = cli(s, ["delegate", "--request", s.request(baseRequest("claude"))], { FAKE_WRITE: JSON.stringify({ "src/app.ts": "export const nova = 1;\n" }) });
+  assert.equal(d.status, 0, d.stdout + d.stderr);
+  const runId = JSON.parse(cli(s, ["status", "--json"]).stdout).runs[0].runId as string;
+  const broken = join(s.root, ".duo", "runs", runId, "chains", "task-broken5.d");
+  mkdirSync(broken, { recursive: true });
+  writeFileSync(join(broken, "000000000001.json"), "{");
+  const json = cli(s, ["status", "--json"]);
+  assert.equal(json.status, 0, json.stderr);
+  const run = JSON.parse(json.stdout).runs[0];
+  assert.equal(run.tasks.length, 1);
+  assert.match(run.unreadable.join(" "), /task-broken5/);
+  assert.match(cli(s, ["status"]).stdout, /registro ilegível: task-broken5/);
 });
 
 it("status --json lista slots ativos", () => {

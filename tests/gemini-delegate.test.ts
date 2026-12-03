@@ -1441,13 +1441,16 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
       t.state = "blocked";
       t.pids = { bridge: null, child: child.pid! };
       store.saveTask(t);
-      const bad = "task-semforma1";
-      mkdirSync(store.taskDir(t.runId, bad), { recursive: true });
-      writeFileSync(join(store.taskDir(t.runId, bad), "task.json"), JSON.stringify({ ...t, taskId: bad, state: "running", pids: null, selection: undefined }));
-      store.updateRun(t.runId, (r) => { r.taskIds.unshift(bad); });
+      // sem PIDs, com estado desconhecido e com PID que não é número: cada um é ilegível, e o cancel segue
+      const bads = { "task-semforma1": { state: "running", pids: null }, "task-semforma2": { state: "bogus" }, "task-semforma3": { state: "running", pids: { bridge: "x", child: null } } };
+      for (const [bad, over] of Object.entries(bads)) {
+        mkdirSync(store.taskDir(t.runId, bad), { recursive: true });
+        writeFileSync(join(store.taskDir(t.runId, bad), "task.json"), JSON.stringify({ ...t, taskId: bad, selection: undefined, ...over }));
+        store.updateRun(t.runId, (r) => { r.taskIds.unshift(bad); });
+      }
       const r = await cancelRun(s.root, t.runId, 0, s.env);
       assert.equal(r.ok, false);
-      assert.match(r.message, new RegExp(bad));
+      for (const bad of Object.keys(bads)) assert.match(r.message, new RegExp(bad));
       await Promise.race([exited, new Promise((_, no) => setTimeout(() => no(new Error("executor ainda vivo")), 5000))]);
       assert.equal(store.readTask(t.runId, t.taskId)?.state, "cancelled");
     } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* já saiu */ } }
@@ -1548,6 +1551,25 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
     const fresh = task(s, t.taskId);
     assert.equal(fresh.drift?.status, "complete", JSON.stringify(fresh.drift));
     assert.ok(fresh.drift?.changed.some((p) => p.endsWith("late.txt")));
+  });
+
+  it("an unreadable Chain in the applies history keeps the changed paths and marks the check incomplete", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    startDrift(t, s.root, s.env, "attempt-hist");
+    writeFileSync(join(s.root, "late.txt"), "x\n");
+    t.state = "running";
+    t.pids = { bridge: deadPid(), child: deadPid() };
+    store.saveTask(t);
+    const broken = join(store.runDir(t.runId), "chains", "task-broken4.d");
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(join(broken, "000000000001.json"), "{");
+    await cancelRun(s.root, t.runId, 0, s.env);
+    const fresh = task(s, t.taskId);
+    assert.equal(fresh.drift?.status, "complete", JSON.stringify(fresh.drift));
+    assert.ok(fresh.drift?.changed.some((p) => p.endsWith("late.txt")), JSON.stringify(fresh.drift));
+    assert.equal(fresh.drift?.incomplete, true);
   });
 
   it("failDrift after a saved comparison keeps the changed paths", async () => {

@@ -5,7 +5,7 @@ import { ConfigError, EXECUTORS, loadConfig, type BrainProvider, type Provider }
 import { pruneGeminiStates } from "../state/gemini-state.js";
 import { computerUseBlockReason } from "../permissions/computer-use.js";
 import { repoRoot } from "../git.js";
-import { acceptTask, applyTask, cancelRun, classifyGeminiChain, refreshInterrupted } from "../orchestration/control.js";
+import { acceptTask, applyTask, cancelRun, classifyGeminiChain, readableTasks, refreshInterrupted } from "../orchestration/control.js";
 import { delegate, EXIT } from "../orchestration/delegate.js";
 import { writeHandoff } from "../orchestration/handoff.js";
 import { formatCatalog, loadCatalog, type Capability } from "../adapters/catalog.js";
@@ -318,15 +318,16 @@ async function main(argv: string[]): Promise<number> {
       const interrupted = refreshInterrupted(store);
       const runId = str(args, "run-id");
       const runs = store.listRuns().filter((r) => !runId || r.runId === runId);
-      const data = runs.map((r) => ({
+      const data = runs.map((r) => { const unreadable = new Set<string>(); const tasks = readableTasks(store, r, unreadable); return {
         runId: r.runId,
         brain: r.brain,
         policy: r.policy,
         cancelled: r.cancelled,
         invocations: r.invocations,
         nextStep: r.nextStep,
-        tasks: store.listTasks(r).map((t) => ({ taskId: t.taskId, executor: t.executor, kind: t.kind, state: t.state, outcome: t.outcome, updatedAt: t.updatedAt, ...(t.blockedReason ? { blockedReason: t.blockedReason } : {}), ...(t.selection ? { selection: t.selection } : {}) })),
-      }));
+        tasks: tasks.map((t) => ({ taskId: t.taskId, executor: t.executor, kind: t.kind, state: t.state, outcome: t.outcome, updatedAt: t.updatedAt, ...(t.blockedReason ? { blockedReason: t.blockedReason } : {}), ...(t.selection ? { selection: t.selection } : {}) })),
+        ...(unreadable.size ? { unreadable: [...unreadable] } : {}),
+      }; });
       const slots = activeSlots(store.projectRoot);
       if (args.flags.json) print({ interrupted, runs: data, slots });
       else {
@@ -338,6 +339,7 @@ async function main(argv: string[]): Promise<number> {
         for (const r of data) {
           print(`${r.runId} cérebro=${r.brain} política=${r.policy} invocações=${r.invocations}${r.cancelled ? " CANCELADO" : ""}`);
           for (const t of r.tasks) print(`  ${t.taskId} ${t.executor}/${t.kind} ${t.state}${t.outcome ? ` — ${t.outcome.slice(0, 160)}` : ""}${t.selection ? `\n    seleção: ${JSON.stringify(t.selection)}` : ""}`);
+          for (const u of r.unreadable ?? []) print(`  registro ilegível: ${u}`);
         }
         for (const i of interrupted) print(`interrupção detectada: ${i.taskId}${i.orphanChild ? ` (executor órfão pid ${i.orphanChild})` : ""}`);
       }

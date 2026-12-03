@@ -662,29 +662,28 @@ export function linkIntoWorktree(root: string, wt: string, rels: string[], exclu
 }
 
 /** Patch das mudanças do worktree descartável (o índice alterado é o do worktree, não o do usuário). */
-/** O destino de um link em `rel` fica dentro de `root`, seguindo de verdade cada link (ou junção) no caminho? */
+/**
+ * O destino de um link em `rel` fica dentro de `root` atravessando só pastas reais? Um componente que é link (no disco
+ * desta raiz ou na árvore do patch) recusa: o destino dele pode ser outro em cada checkout, ou mudar com o próprio patch.
+ */
 function linkStaysInside(root: string, rel: string, dest: string, treeLinks: Set<string>): boolean {
   if (!dest || /[\0\uFFFD]/.test(dest) || isAbsolute(dest) || winPath.isAbsolute(dest) || /^[\\/]/.test(dest)) return false;
   try {
     const top = realpathSync.native(root);
-    // A pasta do link também é percorrida pelo disco: no checkout de destino ela pode ainda não existir.
-    let cur = top;
     const split = (p: string) => p.split(process.platform === "win32" ? /[\\/]/ : "/");
-    const segs = [...split(rel).slice(0, -1), ...split(dest)];
-    for (const seg of segs) {
+    // A pasta do link também é percorrida: no checkout de destino ela pode ainda não existir.
+    let cur = top;
+    for (const seg of [...split(rel).slice(0, -1), ...split(dest)]) {
       if (!seg || seg === ".") continue;
       if (seg === "..") { cur = dirname(cur); continue; }
-      const next = join(cur, seg);
-      let link = false;
-      try { link = lstatSync(next).isSymbolicLink(); }
+      cur = join(cur, seg);
+      if (treeLinks.has(relative(top, cur).split(sep).join("/"))) return false;
+      try { if (lstatSync(cur).isSymbolicLink()) return false; }
       catch (error) {
-        // Ainda não existe: o apply cria ali uma pasta ou arquivo comum, então vale o texto; um ".." depois volta ao disco.
+        // Ainda não existe: o apply cria ali uma pasta ou arquivo comum, então vale o texto.
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== "ENOENT" && code !== "ENOTDIR") return false;
       }
-      // Link da árvore que no disco não é link (ou ainda não existe): o destino dele no checkout não se prova aqui.
-      if (!link && treeLinks.has(relative(top, next).split(sep).join("/"))) return false;
-      cur = link ? realpathSync.native(next) : next;
     }
     const inside = relative(top, cur);
     return !!inside && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);

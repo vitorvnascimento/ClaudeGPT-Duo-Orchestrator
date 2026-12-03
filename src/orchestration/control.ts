@@ -8,7 +8,7 @@ import { loadConfig } from "../config.js";
 import { captureState, git, hashPath, headCommit, patchPaths, repoRoot } from "../git.js";
 import { redact } from "../redact.js";
 import { inScope, isDenied, validateScope } from "../permissions/scope.js";
-import { canTransition, isTerminal, transition } from "../state/machine.js";
+import { TRANSITIONS, canTransition, isTerminal, transition } from "../state/machine.js";
 import { recoverSlotsLocked, withAdmission } from "../state/slots.js";
 import { Store } from "../state/store.js";
 import { driftNeedsSettling, driftOutstanding, executorMaybeAlive, finishDrift, recordChildExit, childSignalable } from "./drift-check.js";
@@ -16,9 +16,12 @@ import type { Task } from "../state/types.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Tasks legíveis do run: uma Chain ou task ilegível fica de fora (o status a mostra), sem parar a varredura. */
-function readableTasks(store: Store, run: Parameters<Store["listTasks"]>[0]): Task[] {
-  return store.listTaskIds(run, new Set()).flatMap((id) => { try { const t = store.loadTask(run.runId, id); return t ? [t] : []; } catch { return []; } });
+/** Tasks legíveis do run: uma Chain ou task ilegível fica de fora (anotada em errors), sem parar a varredura. */
+export function readableTasks(store: Store, run: Parameters<Store["listTasks"]>[0], errors: Set<string> = new Set()): Task[] {
+  return store.listTaskIds(run, errors).flatMap((id) => {
+    try { const t = store.loadTask(run.runId, id); return t ? [t] : []; }
+    catch (error) { errors.add(`${id} (${(error as Error).message})`); return []; }
+  });
 }
 
 /** Reconcile tasks whose bridge exited. A lost computer-use audit is terminal. */
@@ -97,7 +100,9 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
   const noteChain = (id: string, error: unknown) => chainErrors.add(`${id} (${(error as Error).message})`);
   const ids = () => store.listTaskIds(run, chainErrors);
   // Registro com JSON válido e sem a forma de uma task (id, estado, PIDs) é ilegível: entra como não cancelado.
-  const shaped = (t: Task | null, id: string) => t && t.taskId === id && typeof t.state === "string" && !!t.pids && typeof t.pids === "object" ? t : null;
+  const pid = (v: unknown) => v === null || v === undefined || (Number.isSafeInteger(v) && (v as number) > 0);
+  const shaped = (t: Task | null, id: string) =>
+    t && t.taskId === id && t.runId === run.runId && Object.hasOwn(TRANSITIONS, t.state) && !!t.pids && typeof t.pids === "object" && pid(t.pids.bridge) && pid(t.pids.child) ? t : null;
   const load = (id: string): Task | null => { try { return shaped(store.loadTask(run.runId, id), id); } catch (error) { noteChain(id, error); return shaped(store.readTask(run.runId, id), id); } };
   // saveTask grava o task.json antes de sincronizar a Chain: a falha dela não desfaz a task gravada.
   const save = (t: Task) => { try { store.saveTask(t); } catch (error) { noteChain(t.taskId, error); } };
@@ -130,6 +135,8 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
   const cancelled: string[] = [], unrecorded: string[] = [], skipped: string[] = [], unstopped: string[] = [], bridgeUnstopped: string[] = [];
   // Ids registrados, não tasks lidas: uma task já ilegível na listagem deixa o cancelamento incompleto.
   for (const listed of ids()) {
+    // Uma falha nesta task (registro inesperado) não interrompe o cancelamento das demais: ela sai como não confirmada.
+    try {
     // Relida na hora de sinalizar: outra ponte pode ter gravado o fim do executor depois da listagem. Ilegível, não
     // sinaliza nada com a cópia velha: o cancelamento sai incompleto.
     const task = load(listed);
@@ -168,6 +175,7 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
       save(fresh);
     }
     if (fresh.state === "cancelled") cancelled.push(fresh.taskId);
+    } catch { skipped.push(listed); }
   }
   store.telemetry({ event: "run_cancelled", runId, tasks: cancelled });
   // Sem a marca gravada, um cancel futuro poderia sinalizar o número reaproveitado: o cancelamento não se diz completo.

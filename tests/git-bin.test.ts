@@ -335,6 +335,16 @@ it("F1: worktree e patch preservam ponteiros com filtros obrigatórios e diff ex
       const fresh = worktreePatch(wt, "HEAD", [], repo);
       assert.ok(fresh.ok, fresh.error);
       rmSync(join(wt, "nova"), { recursive: true });
+      // passando por um link de dentro (mesmo apontando para uma pasta da worktree): o destino dele pode mudar com o
+      // patch ou ser outro no checkout; recusado
+      mkdirSync(join(wt, "sub"));
+      writeFileSync(join(wt, "sub", "f"), "f\n");
+      symlinkSync("sub", join(wt, "in"));
+      symlinkSync("in/f", join(wt, "x"));
+      const viaInner = worktreePatch(wt, "HEAD");
+      assert.equal(viaInner.ok, false);
+      assert.match(String(viaInner.error), /link simbólico que aponta para fora.*\bx\b/);
+      for (const p of ["x", "in", "sub"]) rmSync(join(wt, p), { recursive: true });
       symlinkSync("file.ptr", join(wt, "dentro.md"));
       const inside = worktreePatch(wt, "HEAD");
       assert.ok(inside.ok, inside.error);

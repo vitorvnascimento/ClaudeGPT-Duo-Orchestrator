@@ -231,8 +231,20 @@ function removeMarkerOf(task: Task, attemptId: string): void {
   rmSync(join(task.artifactsDir, DRIFT_MARKER), { force: true });
 }
 
-function appliesInWindow(store: Store, task: Task, since: number, until: number, root: string): DriftApply[] {
-  return store.listRuns().flatMap((r) => store.listTasks(r))
+/** errors: registro ilegível no histórico (um apply dele pode faltar na anotação); a conferência sai incompleta. */
+function appliesInWindow(store: Store, task: Task, since: number, until: number, root: string, errors: string[]): DriftApply[] {
+  const found: Task[] = [];
+  try {
+    for (const r of store.listRuns()) {
+      const unreadable = new Set<string>();
+      for (const id of store.listTaskIds(r, unreadable)) {
+        try { const t = store.loadTask(r.runId, id); if (t) found.push(t); }
+        catch (error) { unreadable.add(`${id} (${(error as Error).message})`); }
+      }
+      for (const u of unreadable) errors.push(`histórico de applies: registro ilegível ${u}`);
+    }
+  } catch (error) { errors.push(`histórico de applies ilegível: ${(error as Error).message}`); }
+  return found
     .filter((t) => t.taskId !== task.taskId && t.applied && t.appliedAt && Date.parse(t.appliedAt) >= since && Date.parse(t.appliedAt) <= until)
     .map((t) => ({ taskId: t.taskId, root, files: t.verification?.filesChangedActual ?? [] }));
 }
@@ -333,7 +345,7 @@ export function finishDrift(store: Store, task: Task, env: NodeJS.ProcessEnv, op
     if (elsewhere || !gone) after.errors.push(`${co}: o checkout visto antes (${snap.target}) não foi comparado de novo pela mesma entrada`);
   }
   // O apply é relativo ao checkout principal: mesma grafia do retrato (o primeiro do marcador).
-  const result = compareDrift(marker.before, after, appliesInWindow(store, task, Date.parse(marker.startedAt), Date.now(), marker.checkouts[0] ?? store.projectRoot));
+  const result = compareDrift(marker.before, after, appliesInWindow(store, task, Date.parse(marker.startedAt), Date.now(), marker.checkouts[0] ?? store.projectRoot, after.errors));
   commit({ attemptId: marker.attemptId, status: "complete", ...result }, true);
 }
 

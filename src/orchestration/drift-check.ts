@@ -189,6 +189,23 @@ export function withDriftLock<T>(task: Task, fn: () => T): T {
   return withFileLock(join(task.artifactsDir, "drift.lock"), 5000, fn);
 }
 
+/**
+ * Grava só a prova do fim do executor: relê a task sob o lock da conferência e marca o mesmo PID, sem sobrescrever
+ * outra gravação com uma cópia velha. O PID fica como evidência e nunca mais é sinalizado (pode ser reaproveitado).
+ */
+export function recordChildExit(store: Store, task: Task, pid: number): boolean {
+  if (task.pids.child === pid) task.pids.childExited = true;
+  const mark = () => {
+    const fresh = store.loadTask(task.runId, task.taskId);
+    if (fresh && fresh.pids.child === pid && !fresh.pids.childExited) { fresh.pids.childExited = true; store.saveTask(fresh); }
+  };
+  try { withDriftLock(task, mark); return true; }
+  catch {
+    // lock preso: grava mesmo assim (perder a marca deixaria o número sinalizável); falha de escrita vai para o chamador
+    try { mark(); return true; } catch { return false; }
+  }
+}
+
 /** Tentativa que não chegou ao spawn (bloqueio depois do retrato): nenhum executor rodou nesta tentativa. */
 export function abandonDrift(task: Task, attemptId: string): void {
   removeMarkerOf(task, attemptId);

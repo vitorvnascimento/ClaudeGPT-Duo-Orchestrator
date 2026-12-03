@@ -517,6 +517,7 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
       });
       if (badLinks.length) return refuseLinks(badLinks);
     }
+    const buf = Buffer.allocUnsafe(1 << 20); // um buffer só para todas as cópias (síncronas)
     for (const rel of newFiles) {
       const src = join(root, rel), dest = join(wt, rel);
       mkdirSync(dirname(dest), { recursive: true });
@@ -543,7 +544,7 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
           // Em blocos e no máximo o tamanho já contado no limite: arquivo que cresceu depois da contagem recusa.
           const out = openSync(dest, "wx"); // nunca escreve através de um link já presente
           try {
-            const buf = Buffer.allocUnsafe(1 << 20), limit = sizes.get(rel) ?? 0;
+            const limit = sizes.get(rel) ?? 0;
             for (let total = 0, n; (n = readSync(fd, buf, 0, buf.length, null)) > 0;) {
               total += n;
               if (total > limit) return { ok: false, error: `arquivo mudou durante o snapshot: ${rel}; o snapshot é recusado` };
@@ -595,7 +596,7 @@ export function linkIntoWorktree(root: string, wt: string, rels: string[], exclu
 }
 
 /** Patch das mudanças do worktree descartável (o índice alterado é o do worktree, não o do usuário). */
-export function worktreePatch(wt: string, base: string, exclude: string[] = []): { ok: boolean; patch: string; patchBytes?: Buffer; files: string[]; error?: string } {
+export function worktreePatch(wt: string, base: string, exclude: string[] = [], checkout?: string): { ok: boolean; patch: string; patchBytes?: Buffer; files: string[]; error?: string } {
   const paths = ["--", ".", ...exclude.map((rel) => `:(exclude,literal)${rel}`)];
   // Antes do primeiro `git add`: arquivo alterado ou novo com filtro do git nunca entra cru no banco de objetos.
   const tracked = git(wt, ["diff", "--name-only", "--no-renames", "-z", base, ...paths]);
@@ -628,8 +629,9 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = []):
     for (const rel of dirs) (gitlinks.has(rel) ? present : gone).push(rel);
   }
   // Na recusa, files ainda lista o que mudou: a retomada mostra ao executor as edições parciais.
-  for (const [worktreeOnly, baseTree] of [[false], [true], [false, base]] as [boolean, string?][]) {
-    const hit = gitFilterHit(wt, present, worktreeOnly, baseTree);
+  // O checkout do usuário também: um .gitattributes ignorado lá (fora do snapshot) ainda pede filtro para o caminho.
+  for (const [cwd, worktreeOnly, baseTree] of [[wt, false], [wt, true], [wt, false, base], ...(checkout ? [[checkout, false]] : [])] as [string, boolean, string?][]) {
+    const hit = gitFilterHit(cwd, present, worktreeOnly, baseTree);
     if (hit) return { ok: false, patch: "", files: touched, error: "error" in hit ? hit.error : `arquivo com filtro do git (filter=${hit.filter}) alterado pelo executor: ${hit.path}; o patch não é gerado` };
   }
   // Hard link na worktree: o conteúdo é o de outro arquivo (talvez de fora); nunca entra no patch nem no banco de objetos.

@@ -31,7 +31,7 @@ import { loadSchema, validate } from "../schema.js";
 import { transition } from "../state/machine.js";
 import { ExecutorSlots, activeSlots, type Isolation } from "../state/slots.js";
 import { newId, Store, writeJsonAtomic } from "../state/store.js";
-import { abandonDrift, driftNeedsSettling, executorMaybeAlive, failDrift, finishDrift, hasDriftMarker, startDrift, withDriftLock, type DriftMarker } from "./drift-check.js";
+import { abandonDrift, driftNeedsSettling, executorMaybeAlive, failDrift, finishDrift, hasDriftMarker, recordChildExit, startDrift, withDriftLock, type DriftMarker } from "./drift-check.js";
 import { isWriteKind, type AcceptanceResult, type Chain, type ChainAttempt, type DelegationRequest, type Run, type Task, type TaskState, type Verification } from "../state/types.js";
 import { isAllowlisted, runAcceptance } from "./acceptance.js";
 import { policyBlockReason } from "./policy.js";
@@ -988,7 +988,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     } else if (!isLinkedWorktree(projectRoot, wt) || !sameWorktree(task, wt)) {
       return block(`a worktree salva não é mais uma worktree registrada deste repositório (link ou outro checkout?): ${wt}`);
     } else if (ctx.resuming && !computerUse) {
-      alreadyModified = worktreePatch(wt, (task.base.snapshot ?? task.base.head) as string, task.worktreeLinks).files;
+      alreadyModified = worktreePatch(wt, (task.base.snapshot ?? task.base.head) as string, task.worktreeLinks, projectRoot).files;
     }
     task.worktree = wt;
     execCwd = realpathSync(wt);
@@ -1253,6 +1253,22 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     if (cancelWatch) clearInterval(cancelWatch);
     return blockBeforeSpawn(lastLook);
   }
+  // O duo cancel marca o run antes de ler as tasks, e a task já foi gravada "running": ou ele vê esta ponte rodando e a
+  // encerra, ou ela vê o run cancelado aqui, na última olhada antes do spawn. Sem isto, um cancel que leu a task ainda
+  // aprovada a cancelaria e a gravação "running" a reabriria.
+  let cancelledNow: boolean;
+  try { cancelledNow = store.loadRun(run.runId)?.cancelled === true; }
+  catch (error) {
+    if (cancelWatch) clearInterval(cancelWatch);
+    return blockBeforeSpawn(`não foi possível conferir o cancelamento antes do spawn: ${(error as Error).message}`);
+  }
+  if (cancelledNow) {
+    if (cancelWatch) clearInterval(cancelWatch);
+    if (driftMarker) abandonDrift(task, driftAttempt);
+    transition(task, "cancelled", "cancelado pelo usuário (duo cancel) antes do spawn");
+    store.saveTask(task);
+    return { exitCode: EXIT.cancelled, summary: summarize(task) };
+  }
   try {
     result = await runProcess({
       command: plan.command,
@@ -1265,6 +1281,9 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
       firstSignal: plan.firstSignal,
       ...(gemPrep ? { trace: { label: "delegate agy", allowedRoots: [gemPrep.home, gemPrep.attempt.path, plan.cwd] } } : {}),
       signal: ctx.signal ? AbortSignal.any([ctx.signal, nativeAbort.signal]) : nativeAbort.signal,
+      // No Windows o número do executor que já saiu pode voltar a outro processo enquanto descendentes seguram os pipes;
+      // no POSIX o grupo vivo mantém o número reservado e o cancel ainda precisa alcançar esses descendentes.
+      ...(process.platform === "win32" ? { onExit: () => { if (task.pids.child) recordChildExit(store, task, task.pids.child); } } : {}),
       onSpawn: (pid) => {
         gemPrep?.attempt.setChildPid(pid);
         lock.registerChildPid(pid);
@@ -1328,6 +1347,9 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   } finally {
     if (cancelWatch) clearInterval(cancelWatch);
   }
+  // Saída do executor observada (código ou sinal): gravada antes da verificação e do aceite, que podem demorar. Sem
+  // essa prova (o runProcess desistiu de esperar), o PID continua sinalizável.
+  if (task.pids.child && (result.exitCode !== null || result.signal !== null)) recordChildExit(store, task, task.pids.child);
   if (!computerUse && result.stderrTail) writeFileSync(join(task.artifactsDir, "stderr.txt"), redact(result.stderrTail));
   const lastMessage = plan.lastMessagePath && existsSync(plan.lastMessagePath) ? readFileSync(plan.lastMessagePath, "utf8") : null;
   const outcome = parser.finish(lastMessage, result.stderrTail);
@@ -1610,7 +1632,7 @@ function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntac
   }
 
   if (task.worktree) {
-    const p = worktreePatch(execCwd, (task.base?.snapshot ?? task.base?.head) as string, task.worktreeLinks);
+    const p = worktreePatch(execCwd, (task.base?.snapshot ?? task.base?.head) as string, task.worktreeLinks, projectRoot);
     if (!p.ok) throw new Error(`falha ao verificar patch da worktree: ${p.error}`);
     changed = p.files;
     if (p.patchBytes?.length) {

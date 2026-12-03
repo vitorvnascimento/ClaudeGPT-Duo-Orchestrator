@@ -114,6 +114,8 @@ export type RunOptions = {
   /** Uma linha acima de maxLineBytes foi descartada sem passar por onLine. */
   onOversizeLine?: () => void;
   onSpawn?: (pid: number) => void;
+  /** O processo principal saiu (código ou sinal), antes de os pipes fecharem. */
+  onExit?: () => void;
   trace?: LaunchTrace;
   signal?: AbortSignal;
   /** Primeiro sinal no encerramento. Claude Code encerra o turno de forma limpa com SIGINT. */
@@ -418,7 +420,7 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
     if (opts.stdin !== undefined) child.stdin?.end(opts.stdin, "utf8");
     else child.stdin?.end();
 
-    child.on("exit", onLeaderEnd);
+    child.on("exit", (code, sig) => { if (code !== null || sig !== null) callCallback(opts.onExit, undefined); onLeaderEnd(); });
     child.on("close", (code, sig) => {
       closed = { code, sig };
       clearTimeout(timer);

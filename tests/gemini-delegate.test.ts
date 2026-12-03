@@ -493,6 +493,42 @@ describe("limpeza do HOME do gemini por qualquer executor", () => {
   });
 });
 
+describe("verificação e cancelamento em volta do executor", () => {
+  it("a filter rule from an ignored .gitattributes in the checkout refuses the patch before staging, and the exited PID is marked", async () => {
+    const s = setup();
+    s.write(".gitignore", ".duo/\nsrc/.gitattributes\n");
+    s.git("add", ".gitignore"); s.git("commit", "-qm", "ignora atributos locais");
+    s.write("src/.gitattributes", "*.sec filter=crypt\n");
+    const out = await run(s, baseRequest("claude", { executor: "codex", isolation: "worktree" }), { FAKE_WRITE: JSON.stringify({ "src/x.sec": "texto-sentinela-checkout\n" }) });
+    assert.equal(out.summary.state, "blocked", JSON.stringify(out.summary));
+    const t = task(s, out.summary.taskId);
+    assert.match(JSON.stringify(t.history.at(-1)), /filter=crypt.*x\.sec/);
+    if (t.pids.child) assert.equal(t.pids.childExited, true);
+    const blob = spawnSync("git", ["hash-object", "--stdin", "--no-filters"], { input: "texto-sentinela-checkout\n", encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", blob], { cwd: s.root }).status, 0);
+  });
+
+  it("a cancel that lands between the invocation count and the running save stops the spawn", async (tc) => {
+    const s = setup();
+    const original = Store.prototype.saveTask;
+    let hit = false;
+    tc.mock.method(Store.prototype, "saveTask", function (this: Store, t: Parameters<Store["saveTask"]>[0]) {
+      const r = original.call(this, t);
+      if (!hit && t.state === "running") { hit = true; this.updateRun(t.runId, (fresh) => { fresh.cancelled = true; }); }
+      return r;
+    });
+    const out = await run(s, baseRequest("claude", { executor: "codex", isolation: "worktree" }), { FAKE_WRITE: JSON.stringify({ "src/app.ts": "export const app = 9;\n" }) });
+    tc.mock.restoreAll();
+    assert.equal(hit, true);
+    assert.equal(out.summary.state, "cancelled", JSON.stringify(out.summary));
+    const t = task(s, out.summary.taskId);
+    assert.equal(t.pids.child, null);
+    // o executor nunca subiu: a escrita dele não existe na worktree
+    if (t.worktree) assert.notEqual(readFileSync(join(t.worktree, "src", "app.ts"), "utf8"), "export const app = 9;\n");
+    assert.equal(existsSync(join(t.artifactsDir, "events.jsonl")) && readFileSync(join(t.artifactsDir, "events.jsonl"), "utf8").length > 0, false);
+  });
+});
+
 describe("classe da cadeia para o prune", () => {
   it("an earlier applied attempt does not make a resumed chain terminal", requiresSymlink, async () => {
     const { classifyGeminiChain } = await import("../src/orchestration/control.js");
@@ -1143,6 +1179,31 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
     try { finishDrift(store, task(s, t.taskId), s.env, { executorAlive: false, recovery: true }); }
     finally { chmodSync(marker(s, t.taskId), 0o644); }
     assert.equal(task(s, t.taskId).drift?.status, "pending");
+    assert.equal(task(s, t.taskId).pids.childExited, true);
+  });
+
+  it("status never reports a known-exited executor PID as an orphan, even when the number is alive again", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+    try {
+      t.state = "running";
+      t.pids = { bridge: deadPid(), child: other.pid!, childExited: true };
+      store.saveTask(t);
+      const found = refreshInterrupted(store, t.taskId, s.env);
+      assert.deepEqual(found.map((f) => f.orphanChild), [null]);
+    } finally { other.kill("SIGKILL"); }
+  });
+
+  it("a cancel over an already cancelled task records a retained PID that has since exited", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    t.state = "cancelled";
+    t.pids = { bridge: null, child: deadPid() };
+    store.saveTask(t);
+    await cancelRun(s.root, t.runId, 0, s.env);
     assert.equal(task(s, t.taskId).pids.childExited, true);
   });
 

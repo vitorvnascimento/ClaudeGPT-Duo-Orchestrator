@@ -11,7 +11,7 @@ import { inScope, validateScope } from "../permissions/scope.js";
 import { canTransition, isTerminal, transition } from "../state/machine.js";
 import { recoverSlotsLocked, withAdmission } from "../state/slots.js";
 import { Store } from "../state/store.js";
-import { driftNeedsSettling, driftOutstanding, executorMaybeAlive, finishDrift } from "./drift-check.js";
+import { driftNeedsSettling, driftOutstanding, executorMaybeAlive, finishDrift, recordChildExit } from "./drift-check.js";
 import type { Task } from "../state/types.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -26,7 +26,7 @@ export function refreshInterrupted(store: Store, taskId?: string, env: NodeJS.Pr
       const admitted = computerUse && task.state === "approved" && task.pids.bridge !== null;
       if (task.state !== "running" && !admitted) continue;
       if (task.pids.bridge && isPidAlive(task.pids.bridge)) continue;
-      const orphan = task.pids.child && isPidAlive(task.pids.child) ? task.pids.child : null;
+      const orphan = task.pids.child && !task.pids.childExited && isPidAlive(task.pids.child) ? task.pids.child : null;
       const state = computerUse ? "failed" : "blocked";
       if (admitted) transition(task, "blocked", "a ponte saiu após a admissão e antes do início da execução");
       if (state === "failed") delete task.blockedReason;
@@ -91,10 +91,15 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
     await sleep(200);
   }
   // 2) se não saiu (ou no Windows), encerra a árvore do executor e a ponte à força.
-  const cancelled: string[] = [];
-  for (const task of store.listTasks(run)) {
+  const cancelled: string[] = [], unrecorded: string[] = [];
+  for (const listed of store.listTasks(run)) {
+    // Relida na hora de sinalizar: outra ponte pode ter gravado o fim do executor depois da listagem.
+    const task = store.loadTask(run.runId, listed.taskId) ?? listed;
     // PID de executor já visto morto pode ter sido reaproveitado (no Windows, taskkill /T mataria outra árvore)
-    if (task.pids.child && !task.pids.childExited && isPidAlive(task.pids.child)) killPidTree(task.pids.child, "SIGKILL");
+    if (task.pids.child && !task.pids.childExited) {
+      if (isPidAlive(task.pids.child)) killPidTree(task.pids.child, "SIGKILL");
+      else if (!recordChildExit(store, task, task.pids.child)) unrecorded.push(task.taskId); // guarda a primeira prova
+    }
     if (task.state === "running" && task.pids.bridge && isPidAlive(task.pids.bridge)) killPidTree(task.pids.bridge, "SIGKILL");
     const fresh = store.loadTask(run.runId, task.taskId) as Task;
     // conferência pós-tarefa antes de limpar o PID: o fim confirmado do executor é a prova que ela precisa
@@ -102,19 +107,20 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
       try { finishDrift(store, fresh, env, { executorAlive: executorMaybeAlive(fresh.pids.child, fresh.pids.childExited), recovery: true }); }
       catch { /* fica o marcador: a recuperação tenta de novo */ }
     }
+    // Fim visto aqui fica gravado mesmo em task já terminal (um segundo cancel): o número pode voltar a outro processo.
+    if (fresh.pids.child && !fresh.pids.childExited && !isPidAlive(fresh.pids.child) && !recordChildExit(store, fresh, fresh.pids.child)) unrecorded.push(fresh.taskId);
     if (!isTerminal(fresh.state) && canTransition(fresh.state, "cancelled")) {
       transition(fresh, "cancelled", "cancelado pelo usuário (duo cancel)");
       // Não descarte a evidência de um executor que ainda sobrevive ao cancelamento.
       // PID morto fica enquanto a conferência pós-tarefa não fechar: é a prova do fim do executor para a recuperação
-      // o fim visto aqui vai junto na mesma gravação da transição (a conferência grava o dela sob o próprio lock)
-      if (fresh.pids.child && !fresh.pids.childExited && !isPidAlive(fresh.pids.child)) {
-        if (driftNeedsSettling(fresh)) fresh.pids.childExited = true; else fresh.pids.child = null;
-      }
+      if (fresh.pids.child && fresh.pids.childExited && !driftNeedsSettling(fresh)) fresh.pids.child = null;
       store.saveTask(fresh);
     }
     if (fresh.state === "cancelled") cancelled.push(fresh.taskId);
   }
   store.telemetry({ event: "run_cancelled", runId, tasks: cancelled });
+  // Sem a marca gravada, um cancel futuro poderia sinalizar o número reaproveitado: o cancelamento não se diz completo.
+  if (unrecorded.length) return { ok: false, message: `run ${runId} cancelado, mas não foi possível gravar o fim do executor de ${[...new Set(unrecorded)].join(", ")}; não rode duo cancel de novo antes de conferir esses PIDs`, cancelled };
   return { ok: true, message: `run ${runId} cancelado`, cancelled };
 }
 

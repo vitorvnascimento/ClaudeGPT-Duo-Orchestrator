@@ -108,7 +108,7 @@ describe("delegação ao gemini", () => {
   });
 
   it("only the battery-verified agy builds are verified by default", () => {
-    assert.deepEqual(GEMINI_VERIFIED, [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }, { version: "1.5.23", platform: "darwin" }]);
+    assert.deepEqual(GEMINI_VERIFIED, [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }]);
     assert.equal(isVerifiedAgy("1.5.14", "darwin"), true);
     assert.equal(isVerifiedAgy("1.5.17", "darwin"), true);
     assert.equal(isVerifiedAgy("1.5.17", "win32"), true); // bateria do Windows + F5 (Process Monitor) em 02/12

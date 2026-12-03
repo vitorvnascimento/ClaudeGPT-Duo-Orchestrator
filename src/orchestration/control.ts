@@ -1,7 +1,7 @@
 // Comandos de controle determinísticos: cancelamento, integração de worktree, decisões e detecção de interrupção.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { chmodSync, closeSync, constants, fchmodSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, symlinkSync } from "node:fs";
+import { closeSync, constants, fchmodSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, isPidTreeAlive, killPidTree, runQuick } from "../adapters/process.js";
@@ -383,14 +383,26 @@ function parents(root: string, rel: string): "ok" | "absent" | "link" | { error:
 
 /** Pastas de `rel` até a raiz: cria as que faltam; null se alguma é link (ou junção) ou não é pasta. */
 function realParent(root: string, rel: string, modes: Map<string, number> = new Map()): string | null {
+  const posix = process.platform !== "win32";
   let cur = root, sub = "";
   for (const seg of rel.split("/").slice(0, -1)) {
     cur = join(cur, seg); sub = sub ? `${sub}/${seg}` : seg;
-    try { if (!lstatSync(cur).isDirectory()) return null; }
-    catch (error) {
+    const want = modes.get(sub);
+    try {
+      const st = lstatSync(cur);
+      if (!st.isDirectory()) return null;
+      // pasta que o git já recriou com outro acesso: o arquivo não volta para dentro dela (relatado)
+      if (posix && want !== undefined && (st.mode & 0o7777) !== (want & 0o7777)) return null;
+    } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null;
-      // fechada primeiro, depois o modo que ela tinha (o git remove a pasta que ficou vazia; o umask não decide)
-      try { mkdirSync(cur, { mode: 0o700 }); chmodSync(cur, (modes.get(sub) ?? 0o700) & 0o7777); } catch { return null; }
+      // fechada primeiro; o modo anterior vai pelo descritor, sem seguir um link que tenha tomado o lugar
+      try {
+        mkdirSync(cur, { mode: 0o700 });
+        if (posix) {
+          const fd = openSync(cur, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+          try { fchmodSync(fd, (want ?? 0o700) & 0o7777); } finally { closeSync(fd); }
+        }
+      } catch { return null; }
     }
   }
   return cur;
@@ -511,7 +523,11 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   if (drift.length) return { ok: false, message: `arquivos do patch mudaram desde a base: ${redact(drift.join(", "))}. Rejeitado para não sobrescrever alterações.` };
   // Arquivo com filtro (git-crypt etc.) está em claro no checkout: o backup gravaria esse texto no banco de objetos.
   // A verificação só confere os que ficam (uma exclusão passa), então todo caminho do patch é conferido aqui.
-  const filterHit = gitFilterHit(projectRoot, patchFiles) ?? (head ? gitFilterHit(projectRoot, patchFiles, false, head) : null);
+  // Todas as fontes de regra: disco, índice vivo (pela árvore dele), HEAD e o snapshot da delegação.
+  const indexTree = git(projectRoot, ["write-tree"]);
+  const filterHit = !indexTree.ok ? { error: `git write-tree: ${indexTree.stderr.trim()}` }
+    : [undefined, indexTree.stdout.trim(), head, task.base?.snapshot].filter((t, i, a) => i === 0 || (!!t && a.indexOf(t) === i))
+      .reduce<ReturnType<typeof gitFilterHit>>((hit, tree) => hit ?? gitFilterHit(projectRoot, patchFiles, false, tree ?? undefined), null);
   if (filterHit) return { ok: false, message: "error" in filterHit ? `não foi possível conferir os filtros do git dos arquivos do patch: ${redact(filterHit.error)}; nada foi aplicado` : `o patch mexe num arquivo com filtro do git (filter=${filterHit.filter}): ${redact(filterHit.path)}; nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
   // Estado anterior de cada caminho no banco de objetos do repositório (fica fora dos artefatos da task, sem cópia extra).
   // Só depois da conferência (um conteúdo local que mudou não vai para lá), que se repete para valer também para o guardado.

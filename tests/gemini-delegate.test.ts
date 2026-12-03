@@ -1,7 +1,7 @@
 // Delegação ao executor Gemini de ponta a ponta com o agy falso (sem rede, sem cota).
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -569,14 +569,34 @@ describe("delegação ao gemini", () => {
 
   it("deleting a file with a git filter is refused before its checkout bytes reach the object database", requiresSymlink, async () => {
     const s = setup();
+    // driver real: o banco guarda a forma limpa (maiúsculas) e o checkout tem o texto em claro
+    s.git("config", "filter.crypt.clean", "tr a-z A-Z"); s.git("config", "filter.crypt.smudge", "tr A-Z a-z");
     s.write(".gitattributes", "*.sec filter=crypt\n"); s.write("x.sec", "texto-claro\n");
     s.git("add", ".gitattributes", "x.sec"); s.git("commit", "-qm", "filtro");
+    // índice com o stat do arquivo, como num checkout antigo (sem isso o git relê o conteúdo e o vê sem filtro)
+    utimesSync(join(s.root, "x.sec"), new Date(2020, 0, 1), new Date(2020, 0, 1)); s.git("update-index", "--refresh");
+    const clear = spawnSync("git", ["hash-object", "--no-filters", "--stdin"], { cwd: s.root, input: "texto-claro\n", encoding: "utf8" }).stdout.trim();
+    const stored = () => spawnSync("git", ["cat-file", "-e", clear], { cwd: s.root }).status === 0;
     const out = await run(s, req({ scope: { allowedPaths: ["x.sec"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "x.sec": null }) });
     assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    assert.equal(stored(), false);
     const r = applyTask(s.root, String(out.summary.taskId), s.env);
     assert.equal(r.ok, false);
     assert.match(r.message, /filtro do git \(filter=crypt\).*x\.sec/);
+    assert.equal(stored(), false);
     assert.equal(s.read("x.sec"), "texto-claro\n");
+  });
+
+  it("a filter rule only in the index also refuses the patch before the backup", requiresSymlink, async () => {
+    const s = setup();
+    s.write("x.sec", "texto\n"); s.git("add", "x.sec"); s.git("commit", "-qm", "sem regra");
+    const out = await run(s, req({ scope: { allowedPaths: ["x.sec"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "x.sec": null }) });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    // regra só no índice: o arquivo do disco não a tem (e então o git não consulta o índice) e o HEAD também não
+    s.write(".gitattributes", "*.sec filter=crypt\n"); s.git("add", ".gitattributes"); s.write(".gitattributes", "# sem regra\n");
+    const r = applyTask(s.root, String(out.summary.taskId), s.env);
+    assert.equal(r.ok, false);
+    assert.match(r.message, /filter=crypt/);
   });
 
   it("a patch file changed since the base is refused before its bytes reach the object database", requiresSymlink, async () => {

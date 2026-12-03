@@ -102,6 +102,15 @@ describe("rollback do apply", () => {
     assert.equal(statSync(join(root, "priv")).mode & 0o777, 0o700);
   });
 
+  it("a private folder the apply recreated with a wider mode does not get the file back", posix, () => {
+    const root = repo();
+    mkdirSync(join(root, "priv")); writeFileSync(join(root, "priv", "x"), "x\n"); chmodSync(join(root, "priv"), 0o700);
+    const p = plan(root, ["priv/x"]).map((e) => ({ ...e, dirModes: parentModes(root, ["priv/x"]) }));
+    rmSync(join(root, "priv"), { recursive: true }); mkdirSync(join(root, "priv")); chmodSync(join(root, "priv"), 0o755);
+    assert.deepEqual(rollbackApply(root, p), { restored: [], changed: [], lost: ["priv/x"] });
+    assert.equal(existsSync(join(root, "priv", "x")), false);
+  });
+
   it("a replace ref does not change the bytes restored", () => {
     const root = repo();
     writeFileSync(join(root, "a.txt"), "original\n");

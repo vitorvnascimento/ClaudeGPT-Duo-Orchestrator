@@ -725,7 +725,7 @@ it("um filtro só na config herdada por ambiente (GIT_CONFIG_COUNT/GIT_CONFIG_PA
     Object.assign(process.env, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.attributesFile", GIT_CONFIG_VALUE_0: attrs });
     const snap = worktreeSnapshot(repo, wt1, { deny: [], maxBytes: 1024 * 1024 });
     assert.equal(snap.ok, false);
-    assert.match("error" in snap ? snap.error : "", /filter=crypt.*segredo\.txt/);
+    assert.match("error" in snap ? snap.error : "", /config do git herdada por ambiente \(GIT_CONFIG_COUNT\)/);
     const clear = spawnSync("git", ["hash-object", "--no-filters", join(repo, "segredo.txt")], { cwd: repo, encoding: "utf8" }).stdout.trim();
     assert.notEqual(spawnSync("git", ["cat-file", "-e", clear], { cwd: repo }).status, 0);
     for (const k of keys) delete process.env[k];
@@ -736,14 +736,14 @@ it("um filtro só na config herdada por ambiente (GIT_CONFIG_COUNT/GIT_CONFIG_PA
     process.env.GIT_CONFIG_PARAMETERS = `'core.attributesfile'='${attrs}'`;
     const p = worktreePatch(wt2, "HEAD");
     assert.equal(p.ok, false);
-    assert.match(p.error ?? "", /filter=crypt.*segredo\.txt/);
+    assert.match(p.error ?? "", /config do git herdada por ambiente \(GIT_CONFIG_PARAMETERS\)/);
   } finally {
     for (const k of keys) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-it("config herdada por ambiente: macro só nela com a regra só na base, driver unset e hook dela não escapam da conferência", () => {
+it("config herdada por ambiente recusa a conferência (macro, driver unset) sem rodar hook dela", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-envcfg2-")));
   const keys = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2", "GIT_CONFIG_KEY_3", "GIT_CONFIG_VALUE_3", "GIT_CONFIG_PARAMETERS"];
   const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
@@ -768,14 +768,14 @@ it("config herdada por ambiente: macro só nela com a regra só na base, driver 
     Object.assign(process.env, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.attributesFile", GIT_CONFIG_VALUE_0: attrs });
     const p = worktreePatch(wt, "HEAD");
     assert.equal(p.ok, false, "macro do ambiente com regra da base");
-    assert.match(p.error ?? "", /filter=crypt.*segredo\.txt/);
+    assert.match(p.error ?? "", /config do git herdada por ambiente/);
     clear();
     // driver "unset" só no ambiente: -filter sai "unset" e o git não distingue
     writeFileSync(join(wt, ".gitattributes"), "segredo.txt -filter\n");
     process.env.GIT_CONFIG_PARAMETERS = `'filter.unset.clean'='cat'`;
     const u = worktreePatch(wt, "HEAD");
     assert.equal(u.ok, false, "driver unset do ambiente");
-    assert.match(u.error ?? "", /filter=unset.*segredo\.txt/);
+    assert.match(u.error ?? "", /config do git herdada por ambiente/);
     clear();
     // hook da config do ambiente não roda na sonda (attr.tree força o read-tree num índice temporário)
     const marker = join(dir, "hook-rodou");
@@ -792,7 +792,7 @@ it("config herdada por ambiente: macro só nela com a regra só na base, driver 
   }
 });
 
-it("o snapshot recusa um arquivo rastreado alterado mais fechado do que o git o recriaria, sem gravar os bytes locais", { skip: process.platform === "win32" }, () => {
+it("o snapshot recusa um arquivo cujos bytes o banco de objetos deixaria mais legível (modo ou pasta fechada), sem gravá-los", { skip: process.platform === "win32" }, () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-snapmode-")));
   const prev = process.umask(0o022);
   try {
@@ -809,10 +809,23 @@ it("o snapshot recusa um arquivo rastreado alterado mais fechado do que o git o 
     chmodSync(join(repo, "priv.txt"), 0o600);
     const snap = worktreeSnapshot(repo, wt, { deny: [], maxBytes: 1024 * 1024 });
     assert.equal(snap.ok, false);
-    assert.match("error" in snap ? snap.error : "", /mais fechado do que o git o recriaria na worktree: priv\.txt/);
+    assert.match("error" in snap ? snap.error : "", /banco de objetos do git deixaria priv\.txt legível além do arquivo de agora/);
     assert.equal(readFileSync(join(wt, "priv.txt"), "utf8"), "p0\n");
     const local = spawnSync("git", ["hash-object", "--no-filters", join(repo, "priv.txt")], { cwd: repo, encoding: "utf8" }).stdout.trim();
     assert.notEqual(spawnSync("git", ["cat-file", "-e", local], { cwd: repo }).status, 0);
+    // 0644 dentro de pasta 0700: o blob 0444 seria legível por quem não atravessa a pasta
+    chmodSync(join(repo, "priv.txt"), 0o644);
+    mkdirSync(join(repo, "fechada")); writeFileSync(join(repo, "fechada/n.txt"), "texto-sentinela-pasta-fechada\n");
+    chmodSync(join(repo, "fechada"), 0o700);
+    rmSync(join(repo, "priv.txt"));
+    plain("checkout", "--", "priv.txt");
+    const wt2 = join(dir, "wt2");
+    assert.ok(worktreeAdd(repo, wt2, "HEAD").ok);
+    const snap2 = worktreeSnapshot(repo, wt2, { deny: [], maxBytes: 1024 * 1024 });
+    assert.equal(snap2.ok, false);
+    assert.match("error" in snap2 ? snap2.error : "", /deixaria fechada\/n\.txt legível/);
+    const hidden = spawnSync("git", ["hash-object", "--no-filters", join(repo, "fechada/n.txt")], { cwd: repo, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", hidden], { cwd: repo }).status, 0);
   } finally {
     process.umask(prev);
     rmSync(dir, { recursive: true, force: true });

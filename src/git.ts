@@ -409,30 +409,15 @@ function resolveAttrTree(cwd: string, value: string, label: string): { tree: str
 }
 
 /** Config herdada por ambiente (GIT_CONFIG_COUNT/KEY_n/VALUE_n, GIT_CONFIG_PARAMETERS). O gitEnv a remove de toda
- * chamada interna, mas o git do usuário a lê. Volta para a conferência só o que muda a leitura de atributos
- * (core.attributesFile, attr.tree), como GIT_CONFIG_COUNT: hooks, fsmonitor e drivers dela não entram. */
-type Inherited = { env: NodeJS.ProcessEnv; unsetDriver: boolean };
-function inheritedAttrConfig(cwd: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Inherited | { error: string } | null {
-  const name = (k: string) => platform === "win32" ? k.toUpperCase() : k;
-  const raw = Object.entries(env).filter(([k]) => /^GIT_CONFIG_(PARAMETERS|COUNT|KEY_\d+|VALUE_\d+)$/.test(name(k)));
-  if (!raw.some(([k, v]) => v && /^GIT_CONFIG_(PARAMETERS|COUNT)$/.test(name(k)))) return null;
-  const r = spawnSync(gitBin(), ["config", "--list", "-z", "--show-scope"], { cwd, env: { ...gitEnv(), ...Object.fromEntries(raw) }, encoding: "utf8", timeout: 60_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
-  if (r.status !== 0 || r.error) return { error: `não foi possível ler a config herdada por ambiente: ${r.error?.message ?? r.stderr.trim()}` };
-  const keep: [string, string][] = [];
-  let unsetDriver = false;
-  const parts = r.stdout.split("\0");
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    if (parts[i] !== "command") continue;
-    const entry = parts[i + 1]!, nl = entry.indexOf("\n");
-    const key = nl < 0 ? entry : entry.slice(0, nl), value = nl < 0 ? "" : entry.slice(nl + 1);
-    if (/^(core\.attributesfile|attr\.tree)$/i.test(key)) keep.push([key, value]);
-    if (/^filter\.unset\./i.test(key)) unsetDriver = true;
-  }
-  return { env: keep.length ? Object.fromEntries([["GIT_CONFIG_COUNT", String(keep.length)], ...keep.flatMap(([k, v], i) => [[`GIT_CONFIG_KEY_${i}`, k], [`GIT_CONFIG_VALUE_${i}`, v]])]) : {}, unsetDriver };
+ * chamada interna, mas o git do usuário a lê, e qualquer chave dela pode mudar os atributos (core.attributesFile,
+ * attr.tree, core.ignoreCase, includes condicionais): a conferência de filtros recusa em vez de reproduzir uma parte. */
+function inheritedConfigRefusal(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): { error: string } | null {
+  const hit = Object.entries(env).find(([k, v]) => v && /^GIT_CONFIG_(PARAMETERS|COUNT)$/.test(platform === "win32" ? k.toUpperCase() : k));
+  return hit ? { error: `config do git herdada por ambiente (${hit[0]}) pode mudar os atributos de filtro e não é conferida; rode o duo sem ela` } : null;
 }
 
-function configuredAttrTree(cwd: string, extra: NodeJS.ProcessEnv = {}): { tree?: string } | { error: string } {
-  const r = runQuick(gitBin(), ["config", "--get", "--null", "attr.tree"], { cwd, env: { ...gitEnv(), ...extra } });
+function configuredAttrTree(cwd: string): { tree?: string } | { error: string } {
+  const r = runQuick(gitBin(), ["config", "--get", "--null", "attr.tree"], { cwd, env: gitEnv() });
   if (!r.ok) return r.code === 1 && !r.error ? {} : { error: `não foi possível ler o attr.tree da config: ${r.error ?? r.stderr.trim()}` };
   // Bytes fora do UTF-8 virariam U+FFFD e poderiam nomear outra árvore: recusa em vez de procurar um nome trocado.
   const raw = r.stdoutBytes ?? Buffer.from(r.stdout, "utf8");
@@ -445,23 +430,16 @@ function configuredAttrTree(cwd: string, extra: NodeJS.ProcessEnv = {}): { tree?
   return resolveAttrTree(cwd, value, "attr.tree da config");
 }
 
-export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTree?: string, cached = false, inherited?: Inherited): { path: string; filter: string } | { error: string } | null {
+export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTree?: string, cached = false): { path: string; filter: string } | { error: string } | null {
   if (!list.length) return null;
-  // Com config herdada por ambiente, cada sonda (disco, índice, base) roda com os atributos dela e sem eles: só com
-  // ela, um attributesFile da config de arquivo que ela trocou sumiria; sem ela, um macro definido nela sumiria.
-  if (!inherited) {
-    const found = inheritedAttrConfig(cwd);
-    if (found && "error" in found) return found;
-    if (found && Object.keys(found.env).length) { const hit = gitFilterHit(cwd, list, worktreeOnly, baseTree, cached, found); if (hit) return hit; }
-    return gitFilterHit(cwd, list, worktreeOnly, baseTree, cached, { env: {}, unsetDriver: found?.unsetDriver ?? false });
-  }
-  const extra = inherited.env;
+  const envConfig = inheritedConfigRefusal();
+  if (envConfig) return envConfig;
   // As sondas de disco/índice ignoram o attr.tree (ele esconderia o .gitattributes); a árvore configurada do próprio
   // checkout vira uma sonda à parte. Qualquer das fontes recusa o arquivo.
   if (!baseTree && !cached) {
-    const configured = configuredAttrTree(cwd, extra);
+    const configured = configuredAttrTree(cwd);
     if ("error" in configured) return configured;
-    if (configured.tree) { const hit = gitFilterHit(cwd, list, false, configured.tree, false, inherited); if (hit) return hit; }
+    if (configured.tree) { const hit = gitFilterHit(cwd, list, false, configured.tree); if (hit) return hit; }
     const source = inheritedAttrSource();
     if (source) {
       // Resolve no próprio checkout; numa worktree destacada do duo (.duo/worktrees/<id>) uma expressão do checkout
@@ -471,7 +449,7 @@ export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, 
       const fallback = origin ? resolveAttrTree(origin, source, "GIT_ATTR_SOURCE herdado") : null;
       const sourced = fallback && !("error" in fallback) ? fallback : own;
       if ("error" in sourced) return sourced;
-      const hit = gitFilterHit(cwd, list, false, sourced.tree, false, inherited); if (hit) return hit;
+      const hit = gitFilterHit(cwd, list, false, sourced.tree); if (hit) return hit;
     }
   }
   const off = [...noHooks(cwd), "-c", "attr.tree="];
@@ -483,7 +461,7 @@ export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, 
   }
   // Sem rastreio: ele vai para o stderr, que aqui só pode trazer aviso de atributo ilegível. O Trace2 também
   // liga pela config global/de sistema (trace2.*Target); a variável de ambiente vence a config.
-  const base = { ...Object.fromEntries(Object.entries(gitEnv()).filter(([key]) => !/^GIT_TRACE/i.test(key))), ...extra, GIT_TRACE2: "0", GIT_TRACE2_EVENT: "0", GIT_TRACE2_PERF: "0" };
+  const base = { ...Object.fromEntries(Object.entries(gitEnv()).filter(([key]) => !/^GIT_TRACE/i.test(key))), GIT_TRACE2: "0", GIT_TRACE2_EVENT: "0", GIT_TRACE2_PERF: "0" };
   const index = join(tmpdir(), `duo-sem-indice-${process.pid}-${randomUUID()}`);
   const env = worktreeOnly || baseTree ? { ...base, GIT_INDEX_FILE: index } : base;
   let attrs;
@@ -508,9 +486,57 @@ export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, 
     if (fields[i + 1] !== "filter") continue;
     const filter = fields[i + 2]!;
     // -filter sai "unset", igual a filter=unset: com driver "unset" na config, recusa (o git não distingue)
-    if (filter !== "unset" || off.includes("filter.unset.clean=") || inherited.unsetDriver) return { path: fields[i]!, filter };
+    if (filter !== "unset" || off.includes("filter.unset.clean=")) return { path: fields[i]!, filter };
   }
   return null;
+}
+
+/** Grupos que um arquivo ou pasta criado agora numa pasta ganha: o da pasta (BSD/macOS, ou setgid) ou o egid
+ * (Linux; lá conta também o da pasta, pela opção de montagem grpid). */
+export function newGids(dir: { mode: number; gid: number }, platform: NodeJS.Platform = process.platform, egid: number = process.getegid?.() ?? -1): number[] {
+  return (dir.mode & 0o2000) || platform !== "linux" ? [dir.gid] : [egid, dir.gid];
+}
+
+/** O arquivo recriado (o git apaga e cria de novo) com outro grupo dá acesso a mais alguém? O grupo novo passa a ter
+ * os bits de grupo (antes tinha os de outros); o grupo antigo passa a ter os de outros (antes, os de grupo). */
+export function regroups(st: { mode: number; gid: number }, dir: { mode: number; gid: number }, mask: number,
+  platform: NodeJS.Platform = process.platform, egid: number = process.getegid?.() ?? -1): boolean {
+  const next = ((st.mode & 0o100) ? 0o777 : 0o666) & ~mask;
+  const gain = ((next >> 3) & 7 & ~(st.mode & 7)) | (next & 7 & ~((st.mode >> 3) & 7));
+  return gain !== 0 && newGids(dir, platform, egid).some((g) => g !== st.gid);
+}
+
+/** Leitura de grupo e de outros que o arquivo tem de fato na origem: os bits dele e o x de cada pasta acima dentro do
+ * projeto (acima do projeto, a worktree e o banco ficam atrás das mesmas pastas). Pasta de outro grupo só deixa o
+ * grupo do arquivo passar pelo x de outros. */
+export function reachableRead(root: string, rel: string, f: { mode: number; gid: number }): number {
+  let read = f.mode & 0o044;
+  const segs = rel.split("/").slice(0, -1);
+  for (let i = 1; i <= segs.length && read; i++) {
+    const d = lstatSync(join(root, segs.slice(0, i).join("/")));
+    read &= ((d.mode & 0o001) ? 0o044 : 0) | (d.gid === f.gid && (d.mode & 0o010) ? 0o040 : 0);
+  }
+  return read;
+}
+
+/** Como um objeto solto do banco sai (blob do snapshot ou do backup do apply): 0444 menos o umask, mais o
+ * core.sharedRepository, com o grupo da pasta de objetos. */
+export type ObjectAccess = { read: number; gids: number[] };
+export function objectAccess(cwd: string, mask: number): ObjectAccess | { error: string } {
+  const shared = runQuick(gitBin(), ["config", "--get", "core.sharedRepository"], { cwd, env: gitEnv() });
+  if (!shared.ok && !(shared.code === 1 && !shared.error)) return { error: `não foi possível ler o core.sharedRepository: ${shared.error ?? shared.stderr.trim()}` };
+  const v = shared.ok ? shared.stdout.trim().toLowerCase() : "";
+  // valor desconhecido conta como o mais aberto
+  const extra = /^(|false|no|off|umask|0)$/.test(v) ? 0 : /^(group|true|yes|on|1)$/.test(v) ? 0o040 : /^0[0-7]+$/.test(v) ? parseInt(v, 8) & 0o044 : 0o044;
+  const objects = runQuick(gitBin(), ["rev-parse", "--path-format=absolute", "--git-path", "objects"], { cwd, env: gitEnv() });
+  try { if (!objects.ok) throw new Error(objects.stderr.trim()); return { read: ((0o444 & ~mask) | extra) & 0o044, gids: newGids(lstatSync(objects.stdout.trim())) }; }
+  catch (error) { return { error: `não foi possível ler a pasta de objetos do git: ${(error as Error).message}` }; }
+}
+/** Os bytes ficariam legíveis além da origem no banco de objetos (outros, ou outro grupo)? `read`: a leitura de grupo e
+ * de outros que a origem dá de fato (reachableRead). */
+export function objectExposes(f: { read: number; gid: number }, access: ObjectAccess): boolean {
+  return (access.read & ~f.read & 0o044) !== 0
+    || ((access.read & 0o040) !== 0 && (f.read & 0o004) === 0 && access.gids.some((g) => g !== f.gid));
 }
 
 /** O git decide a execução pelo bit do dono (100755 vs 100644) e recria com 0777 ou 0666 menos o umask. */
@@ -550,15 +576,19 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     if (sourceFiltered) return sourceFiltered;
     // Hard link: outro nome do mesmo arquivo pode ser um caminho negado; a cópia viraria arquivo comum legível.
     const sizes = new Map<string, number>();
-    const trackedSet = new Set(allowedTracked);
     const mask = process.platform === "win32" ? null : (() => { const m = process.umask(0o022); process.umask(m); return m; })();
+    const access = mask === null ? null : objectAccess(root, mask);
     const hardLinked = (rel: string): { ok: false; error: string } | number => {
       try {
         const st = lstatSync(join(root, rel));
         sizes.set(rel, st.size);
         // Um rastreado alterado vai para a worktree e para o banco de objetos como o git o cria (0666/0777 menos o
         // umask): os bytes locais de um arquivo mais fechado que isso ficariam abertos.
-        if (mask !== null && st.isFile() && trackedSet.has(rel) && widens(st.mode & 0o7777, mask)) return { ok: false, error: `arquivo rastreado alterado mais fechado do que o git o recriaria na worktree: ${rel}; commite, descarte ou integre à mão` };
+        // A cópia fica na worktree, só do dono; o blob vai para o banco de objetos, que pode ser mais aberto.
+        if (mask !== null && st.isFile()) {
+          if ("error" in access!) return { ok: false, error: access!.error };
+          if (objectExposes({ read: reachableRead(root, rel, st), gid: st.gid }, access!)) return { ok: false, error: `o banco de objetos do git deixaria ${rel} legível além do arquivo de agora (umask ou core.sharedRepository); o snapshot é recusado` };
+        }
         return st.isFile() && st.nlink > 1 ? { ok: false, error: `arquivo com mais de um link (hard link) no checkout: ${rel}; o snapshot é recusado` } : st.size;
       } catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code !== "ENOENT" && code !== "ENOTDIR") throw error; return 0; }
     };

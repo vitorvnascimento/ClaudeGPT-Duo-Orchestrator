@@ -1,7 +1,7 @@
 // Fluxo determinístico de uma delegação: valida, aplica restrições, aciona a CLI do executor,
 // verifica o resultado de forma independente e registra estado e métricas. Não é um segundo cérebro.
 import { createHash, randomBytes } from "node:crypto";
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AGY_FLAGS, CODEX_EXEC_FLAGS, CLAUDE_FLAGS, probe, probeAgy, type Capabilities } from "../adapters/capabilities.js";
 import { findModel, loadCatalog, modelKey, reportedMatchesRequested, sameBaseModel, sameModelIdentity, type Catalog, type ModelInfo } from "../adapters/catalog.js";
@@ -958,6 +958,9 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     if (task.worktree && !existsSync(wt)) return block(`a worktree da tarefa não está mais em ${wt} (movida ou apagada); devolva-a ao lugar ou comece uma tarefa nova`);
     // Só uma worktree ainda não registrada é criada: a registrada só é conferida ou recusada (corrida com uma mudança).
     if (!task.worktree && !existsSync(wt)) {
+      // Pasta das worktrees só do dono: a cópia de um arquivo privado (modo, grupo ou pasta fechada na origem) não fica
+      // ao alcance de quem não lia a origem.
+      if (process.platform !== "win32") { mkdirSync(dirname(wt), { recursive: true, mode: 0o700 }); chmodSync(dirname(wt), 0o700); }
       const r = worktreeAdd(projectRoot, wt, task.base.head as string);
       if (!r.ok) return block(`falha ao criar worktree: ${redact(r.stderr.slice(0, 300))}`);
       const snapshot = worktreeSnapshot(projectRoot, wt, { excludePaths: ctx.excludePaths, deny: cfg.scope.deny, maxBytes: cfg.limits.maxSnapshotBytes });

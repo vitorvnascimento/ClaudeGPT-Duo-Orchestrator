@@ -706,13 +706,20 @@ describe("delegação ao gemini", () => {
     // renomear o único arquivo: com --no-renames vira exclusão (o git remove a pasta vazia) e criação (recria 0755)
     const out = await run(s, req({ scope: { allowedPaths: ["cofre/a.txt", "cofre/b.txt"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "cofre/a.txt": null, "cofre/b.txt": "a0\n" }) });
     assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    assert.equal(statSync(join(s.root, ".duo", "worktrees")).mode & 0o777, 0o700, "pasta das worktrees só do dono");
     const prev = process.umask(0o022);
     try {
       const r = applyTask(s.root, String(out.summary.taskId), s.env);
       assert.equal(r.ok, false, r.message);
-      assert.match(r.message, /pode remover e recriar a pasta cofre com acesso além do de agora/);
+      assert.match(r.message, /pode remover e recriar a pasta cofre diferente de agora/);
       assert.equal(s.read("cofre/a.txt"), "a0\n");
       assert.equal(statSync(join(s.root, "cofre")).mode & 0o777, 0o700);
+      // perder acesso também muda a pasta: 0775 voltaria 0755
+      chmodSync(join(s.root, "cofre"), 0o775);
+      const lost = applyTask(s.root, String(out.summary.taskId), s.env);
+      assert.equal(lost.ok, false, lost.message);
+      assert.match(lost.message, /pode remover e recriar a pasta cofre diferente de agora/);
+      assert.equal(statSync(join(s.root, "cofre")).mode & 0o777, 0o775);
     } finally { process.umask(prev); }
   });
 

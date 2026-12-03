@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
-import { modeWidening, parentModes, pathStates, regroups, rollbackApply, type Planned } from "../src/orchestration/control.js";
+import { modeWidening, parentModes, pathStates, rollbackApply, type Planned } from "../src/orchestration/control.js";
+import { objectExposes, reachableRead, regroups } from "../src/git.js";
 
 function repo(): string {
   const d = mkdtempSync(join(tmpdir(), "duo-rollback-"));
@@ -170,8 +171,35 @@ describe("rollback do apply", () => {
     assert.equal(regroups(f, { mode: 0o755, gid: 20 }, 0o027, "darwin", 80), false);
     assert.equal(regroups(f, { mode: 0o755, gid: 20 }, 0o027, "linux", 80), true); // Linux: egid
     assert.equal(regroups(f, { mode: 0o2755, gid: 20 }, 0o027, "linux", 80), false); // setgid: grupo da pasta
-    assert.equal(regroups(f, { mode: 0o755, gid: 80 }, 0o022, "darwin", 20), false); // 0644: o grupo não lê além dos outros
+    assert.equal(regroups(f, { mode: 0o755, gid: 80 }, 0o022, "darwin", 20), true); // 0644: o grupo novo, antes "outros" sem leitura, passa a ler
     assert.equal(regroups(f, { mode: 0o755, gid: 80 }, 0o077, "darwin", 20), false);
+    // o grupo antigo vira "outros": 0604 com umask 062 volta 0604, e quem só era do grupo antigo passa a ler
+    assert.equal(regroups({ mode: 0o604, gid: 20 }, { mode: 0o755, gid: 80 }, 0o062, "darwin", 20), true);
+    assert.equal(regroups({ mode: 0o604, gid: 20 }, { mode: 0o755, gid: 20 }, 0o062, "darwin", 20), false);
+  });
+
+  it("a file whose bytes the object database would show beyond it is flagged (umask, sharedRepository, group)", () => {
+    const plain = { read: 0o044, gids: [20] }; // umask 022
+    assert.equal(objectExposes({ read: 0o044, gid: 20 }, plain), false);
+    assert.equal(objectExposes({ read: 0, gid: 20 }, plain), true); // 0600, ou 0644 numa pasta 0700
+    const group = { read: 0o040, gids: [80] }; // umask 027 ou sharedRepository=group sem outros
+    assert.equal(objectExposes({ read: 0o040, gid: 80 }, group), false);
+    assert.equal(objectExposes({ read: 0o040, gid: 20 }, group), true); // o grupo da pasta de objetos leria
+    assert.equal(objectExposes({ read: 0o044, gid: 20 }, group), false); // outros já leem a origem
+    assert.equal(objectExposes({ read: 0, gid: 20 }, { read: 0, gids: [80] }), false); // umask 077
+  });
+
+  it("the read a file really gives counts the folders above it inside the project", posix, () => {
+    const root = repo();
+    mkdirSync(join(root, "fechada")); writeFileSync(join(root, "fechada/a.txt"), "a\n");
+    chmodSync(join(root, "fechada"), 0o700);
+    const gid = statSync(join(root, "fechada/a.txt")).gid;
+    assert.equal(reachableRead(root, "fechada/a.txt", { mode: 0o644, gid }), 0);
+    chmodSync(join(root, "fechada"), 0o750);
+    assert.equal(reachableRead(root, "fechada/a.txt", { mode: 0o644, gid }), 0o040);
+    assert.equal(reachableRead(root, "fechada/a.txt", { mode: 0o644, gid: gid + 1 }), 0); // pasta de outro grupo
+    chmodSync(join(root, "fechada"), 0o755);
+    assert.equal(reachableRead(root, "fechada/a.txt", { mode: 0o644, gid }), 0o044);
   });
 
   it("a mode change between the first check and the backup refuses before any blob is written", posix, () => {

@@ -721,6 +721,8 @@ describe("snapshot de worktree", () => {
     const s = makeSandbox();
     try {
       const wt = join(s.tmp, "wt"); assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+      // umask 077: o blob sai 0400 e o arquivo 0600 passa a conferência do banco de objetos
+      const mask = process.umask(0o077); t.after(() => { process.umask(mask); });
       writeFileSync(join(s.root, "priv.txt"), Buffer.alloc(3 << 20, 1), { mode: 0o600 });
       s.write("src/app.ts", "rascunho\n"); // mudança rastreada: o diff roda entre a contagem e a cópia
       const original = childProcess.spawnSync;

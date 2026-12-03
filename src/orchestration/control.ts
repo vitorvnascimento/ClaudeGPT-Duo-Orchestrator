@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, isPidTreeAlive, killPidTree, runQuick } from "../adapters/process.js";
 import { loadConfig } from "../config.js";
-import { captureState, componentsAreReal, git, gitBin, gitEnv, gitFilterHit, patchTouchesLink, widens, hashPath, headCommit, patchPaths, repoRoot } from "../git.js";
+import { captureState, componentsAreReal, git, gitBin, gitEnv, gitFilterHit, patchTouchesLink, widens, regroups, newGids, objectAccess, objectExposes, reachableRead, hashPath, headCommit, patchPaths, repoRoot } from "../git.js";
 import { redact } from "../redact.js";
 import { inScope, isDenied, validateScope } from "../permissions/scope.js";
 import { TRANSITIONS, canTransition, isTerminal, transition } from "../state/machine.js";
@@ -566,12 +566,16 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
     const dirs = parentModes(projectRoot, patchFiles);
     const top = lstatSync(projectRoot);
     const above = (rel: string) => dirs.get(rel.split("/").slice(0, -1).join("/")) ?? top;
-    const odd = [...dirs].filter(([sub, d]) => (d.mode & 0o1000) !== 0 || widens(d.mode | 0o100, mask)
-      || (process.platform === "linux" && ((d.mode ^ above(sub).mode) & 0o2000) !== 0)
-      || regroups({ mode: d.mode | 0o100, gid: d.gid }, above(sub), mask)).map(([sub]) => sub);
-    if (odd.length) return { ok: false, message: `o git apply pode remover e recriar a pasta ${redact(odd.join(", "))} com acesso além do de agora (modo, bit especial ou grupo; umask ${mask.toString(8).padStart(3, "0")}); nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
+    const back = (sub: string) => (0o777 & ~mask) | (process.platform === "linux" ? above(sub).mode & 0o2000 : 0);
+    const odd = [...dirs].filter(([sub, d]) => (d.mode & 0o7777) !== back(sub) || newGids(above(sub)).some((g) => g !== d.gid)).map(([sub]) => sub);
+    if (odd.length) return { ok: false, message: `o git apply pode remover e recriar a pasta ${redact(odd.join(", "))} diferente de agora (modo, bit especial ou grupo; umask ${mask.toString(8).padStart(3, "0")}); nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
     const moved = existing.filter((f) => regroups(f, above(f.rel), mask)).map((f) => f.rel);
     if (moved.length) return { ok: false, message: `o git apply recriaria ${redact(moved.join(", "))} com outro grupo, que passaria a ler o arquivo; nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
+    // O backup guarda o conteúdo de agora no banco de objetos antes do apply.
+    const access = objectAccess(projectRoot, mask);
+    if ("error" in access) return { ok: false, message: `não foi possível conferir o banco de objetos: ${redact(access.error)}; nada foi aplicado` };
+    const exposed = existing.filter((f) => objectExposes({ read: reachableRead(projectRoot, f.rel, f), gid: f.gid }, access)).map((f) => f.rel);
+    if (exposed.length) return { ok: false, message: `o backup no banco de objetos do git deixaria ${redact(exposed.join(", "))} legível além do arquivo de agora (umask ou core.sharedRepository); nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
   }
   // Estado anterior de cada caminho no banco de objetos do repositório (fica fora dos artefatos da task, sem cópia extra).
   // Só depois da conferência (um conteúdo local que mudou não vai para lá), que se repete para valer também para o guardado.
@@ -641,16 +645,6 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
  * quebra de linha ou troca de tipo no mesmo caminho não confundem a decisão). */
 export function modeWidening(files: { rel: string; mode: number }[], mask: number): string[] {
   return files.filter(({ mode }) => widens(mode, mask)).map(({ rel }) => rel);
-}
-
-/** O arquivo recriado (o git apaga e cria de novo) ganha o grupo da pasta (BSD/macOS, ou setgid) ou o egid (Linux;
- * lá conta também o da pasta, pela opção de montagem grpid). Recusa quando o grupo novo leria além dos outros. */
-export function regroups(st: { mode: number; gid: number }, dir: { mode: number; gid: number }, mask: number,
-  platform: NodeJS.Platform = process.platform, egid: number = process.getegid?.() ?? -1): boolean {
-  const next = ((st.mode & 0o100) ? 0o777 : 0o666) & ~mask;
-  if (!((next >> 3) & ~next & 7)) return false;
-  const gids = (dir.mode & 0o2000) || platform !== "linux" ? [dir.gid] : [egid, dir.gid];
-  return gids.some((g) => g !== st.gid);
 }
 
 export function acceptTask(projectRoot: string, taskId: string, accepted: boolean, note: string, env: NodeJS.ProcessEnv = process.env): { ok: boolean; message: string } {

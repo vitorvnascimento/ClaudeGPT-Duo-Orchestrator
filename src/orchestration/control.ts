@@ -31,6 +31,8 @@ export function refreshInterrupted(store: Store, taskId?: string, env: NodeJS.Pr
       if (admitted) transition(task, "blocked", "a ponte saiu após a admissão e antes do início da execução");
       if (state === "failed") delete task.blockedReason;
       transition(task, state, `interrompida: o processo da ponte não está mais ativo${orphan ? ` (PID auditado ${orphan} ainda existe; verifique a identidade e a saída do processo antes de recuperar a reserva)` : ""}`);
+      // fim do executor visto aqui: o PID fica como prova, mas nunca mais é sinalizado (pode ser reaproveitado)
+      if (task.pids.child && !orphan) task.pids.childExited = true;
       store.saveTask(task);
       const chain = store.chainForTask(task);
       const owner = chain.owner;
@@ -57,7 +59,7 @@ function settlePendingDrift(store: Store, taskId: string | undefined, env: NodeJ
     for (const task of store.listTasks(run)) {
       if ((taskId && task.taskId !== taskId) || !driftNeedsSettling(task)) continue;
       if (task.pids.bridge && isPidAlive(task.pids.bridge)) continue; // a ponte ativa termina a própria conferência
-      try { finishDrift(store, task, env, { executorAlive: executorMaybeAlive(task.pids.child), recovery: true }); }
+      try { finishDrift(store, task, env, { executorAlive: executorMaybeAlive(task.pids.child, task.pids.childExited), recovery: true }); }
       catch { /* fica o marcador: a próxima recuperação tenta de novo */ }
     }
   }
@@ -91,19 +93,23 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
   // 2) se não saiu (ou no Windows), encerra a árvore do executor e a ponte à força.
   const cancelled: string[] = [];
   for (const task of store.listTasks(run)) {
-    if (task.pids.child && isPidAlive(task.pids.child)) killPidTree(task.pids.child, "SIGKILL");
+    // PID de executor já visto morto pode ter sido reaproveitado (no Windows, taskkill /T mataria outra árvore)
+    if (task.pids.child && !task.pids.childExited && isPidAlive(task.pids.child)) killPidTree(task.pids.child, "SIGKILL");
     if (task.state === "running" && task.pids.bridge && isPidAlive(task.pids.bridge)) killPidTree(task.pids.bridge, "SIGKILL");
     const fresh = store.loadTask(run.runId, task.taskId) as Task;
     // conferência pós-tarefa antes de limpar o PID: o fim confirmado do executor é a prova que ela precisa
     if (driftNeedsSettling(fresh) && !(fresh.pids.bridge && isPidAlive(fresh.pids.bridge))) {
-      try { finishDrift(store, fresh, env, { executorAlive: executorMaybeAlive(fresh.pids.child), recovery: true }); }
+      try { finishDrift(store, fresh, env, { executorAlive: executorMaybeAlive(fresh.pids.child, fresh.pids.childExited), recovery: true }); }
       catch { /* fica o marcador: a recuperação tenta de novo */ }
     }
     if (!isTerminal(fresh.state) && canTransition(fresh.state, "cancelled")) {
       transition(fresh, "cancelled", "cancelado pelo usuário (duo cancel)");
       // Não descarte a evidência de um executor que ainda sobrevive ao cancelamento.
       // PID morto fica enquanto a conferência pós-tarefa não fechar: é a prova do fim do executor para a recuperação
-      if (fresh.pids.child && !isPidAlive(fresh.pids.child) && !driftNeedsSettling(fresh)) fresh.pids.child = null;
+      // o fim visto aqui vai junto na mesma gravação da transição (a conferência grava o dela sob o próprio lock)
+      if (fresh.pids.child && !fresh.pids.childExited && !isPidAlive(fresh.pids.child)) {
+        if (driftNeedsSettling(fresh)) fresh.pids.childExited = true; else fresh.pids.child = null;
+      }
       store.saveTask(fresh);
     }
     if (fresh.state === "cancelled") cancelled.push(fresh.taskId);

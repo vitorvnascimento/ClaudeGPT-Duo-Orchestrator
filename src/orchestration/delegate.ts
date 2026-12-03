@@ -445,12 +445,12 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
     }
     const cuReason = computerUseBlockReason(req, cfg.computerUse.enabled) ?? computerUseBlockReason(task, cfg.computerUse.enabled);
     if (cuReason) return invalid(cuReason, [], EXIT.blocked);
-    if (task.pids.child && isPidAlive(task.pids.child)) {
+    if (task.pids.child && !task.pids.childExited && isPidAlive(task.pids.child)) {
       return invalid(`o executor da task ${task.taskId} ainda está ativo (pid ${task.pids.child}); rode duo cancel --run-id ${run.runId} antes de retomar`);
     }
     // Conferência pós-tarefa da tentativa anterior com o PID dela (a admissão zera o PID): termina antes da nova.
     if (driftNeedsSettling(task)) {
-      try { finishDrift(store, task, opts.env ?? process.env, { executorAlive: executorMaybeAlive(task.pids.child), recovery: true }); }
+      try { finishDrift(store, task, opts.env ?? process.env, { executorAlive: executorMaybeAlive(task.pids.child, task.pids.childExited), recovery: true }); }
       catch { /* fica pendente: o apply segue pedindo --ack-drift */ }
     }
     if (["planned", "approved", "running"].includes(task.state)) blockTask(task, "interrompida: o processo da ponte não está mais ativo");
@@ -1121,7 +1121,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   let driftMarker: DriftMarker | null = null;
   if (driftCheck) {
     // conferência da tentativa anterior ainda pendente (retomada): termina ou fica no histórico antes do novo retrato
-    if (hasDriftMarker(task)) { try { finishDrift(store, task, env, { executorAlive: executorMaybeAlive(task.pids.child) }); } catch { /* fica no histórico como incompleta */ } }
+    if (hasDriftMarker(task)) { try { finishDrift(store, task, env, { executorAlive: executorMaybeAlive(task.pids.child, task.pids.childExited) }); } catch { /* fica no histórico como incompleta */ } }
     try { driftMarker = withDriftLock(task, () => { const m = startDrift(task, projectRoot, env, driftAttempt); store.saveTask(task); return m; }); }
     catch (error) { return block(`conferência pós-tarefa: não foi possível gravar o retrato inicial (${(error as Error).message})`); }
   }
@@ -1269,6 +1269,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
         gemPrep?.attempt.setChildPid(pid);
         lock.registerChildPid(pid);
         task.pids.child = pid;
+        delete task.pids.childExited;
         store.saveTask(task);
       },
       onLine: (line) => {

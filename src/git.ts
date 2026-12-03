@@ -2,7 +2,7 @@
 // ou qualquer comando que descarte alterações do usuário.
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, chmodSync, closeSync, constants as fsConstants, copyFileSync, fstatSync, openSync, readSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync, statSync, rmSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants as fsConstants, copyFileSync, fstatSync, openSync, readSync, writeSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync, statSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, relative, sep, resolve, win32 as winPath, posix as posixPath } from "node:path";
 import { tmpdir } from "node:os";
 import { isDenied, normalizeRel } from "./permissions/scope.js";
@@ -48,7 +48,8 @@ export const LOCAL_GIT_ENV = new Set(["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_C
 export function gitEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   const clean = Object.fromEntries(Object.entries(env).filter(([k]) => {
     const key = platform === "win32" ? k.toUpperCase() : k;
-    return !LOCAL_GIT_ENV.has(key) && key !== "GIT_NO_LAZY_FETCH" && key !== "GIT_ALLOW_PROTOCOL";
+    // GIT_ATTR_SOURCE/GIT_ATTR_NOSYSTEM trocariam os atributos lidos: uma regra de filtro nova sumiria da conferência
+    return !LOCAL_GIT_ENV.has(key) && key !== "GIT_NO_LAZY_FETCH" && key !== "GIT_ALLOW_PROTOCOL" && key !== "GIT_ATTR_SOURCE" && key !== "GIT_ATTR_NOSYSTEM";
   }));
   // Clone parcial: objeto ausente não autoriza baixar nem iniciar auxiliar de transporte.
   return { ...clean, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
@@ -429,9 +430,11 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     const sourceFiltered = filtered(root, paths) ?? filtered(root, paths, false, baseCommit);
     if (sourceFiltered) return sourceFiltered;
     // Hard link: outro nome do mesmo arquivo pode ser um caminho negado; a cópia viraria arquivo comum legível.
+    const sizes = new Map<string, number>();
     const hardLinked = (rel: string): { ok: false; error: string } | number => {
       try {
         const st = lstatSync(join(root, rel));
+        sizes.set(rel, st.size);
         return st.isFile() && st.nlink > 1 ? { ok: false, error: `arquivo com mais de um link (hard link) no checkout: ${rel}; o snapshot é recusado` } : st.size;
       } catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code !== "ENOENT" && code !== "ENOTDIR") throw error; return 0; }
     };
@@ -537,7 +540,16 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
         try {
           const st = fstatSync(fd);
           if (!st.isFile() || st.nlink > 1) return { ok: false, error: `arquivo com mais de um link (hard link) no checkout: ${rel}; o snapshot é recusado` };
-          writeFileSync(dest, readFileSync(fd), { flag: "wx" }); // nunca escreve através de um link já presente
+          // Em blocos e no máximo o tamanho já contado no limite: arquivo que cresceu depois da contagem recusa.
+          const out = openSync(dest, "wx"); // nunca escreve através de um link já presente
+          try {
+            const buf = Buffer.allocUnsafe(1 << 20), limit = sizes.get(rel) ?? 0;
+            for (let total = 0, n; (n = readSync(fd, buf, 0, buf.length, null)) > 0;) {
+              total += n;
+              if (total > limit) return { ok: false, error: `arquivo mudou durante o snapshot: ${rel}; o snapshot é recusado` };
+              for (let off = 0; off < n;) off += writeSync(out, buf, off, n - off); // escrita curta continua, nunca trunca
+            }
+          } finally { closeSync(out); }
           chmodSync(dest, st.mode & 0o777);
         } finally { closeSync(fd); }
       }
@@ -596,10 +608,24 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = []):
   const touched = [...new Set(listed.flatMap((l) => ("names" in l ? l.names : [])))];
   // Filtro só importa para o que tem bytes a gravar: caminho apagado ou que virou pasta (inclusive um indexado antes)
   // vira só remoção no índice, sem o git reler o disco; os filhos da pasta vêm na lista dos não rastreados.
-  const present: string[] = [], gone: string[] = [];
+  const present: string[] = [], gone: string[] = [], dirs: string[] = [];
   for (const rel of touched) {
-    try { (lstatSync(join(wt, rel)).isDirectory() ? gone : present).push(rel); }
+    // submódulo (pasta com .git) é gitlink: o git add o indexa como tal e o duo apply o recusa; não é remoção
+    try { (lstatSync(join(wt, rel)).isDirectory() && !existsSync(join(wt, rel, ".git")) ? dirs : present).push(rel); }
     catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code !== "ENOENT" && code !== "ENOTDIR") throw error; gone.push(rel); }
+  }
+  // Pasta sem .git ainda pode ser gitlink no índice (submódulo não clonado): continua gitlink, nunca remoção.
+  if (dirs.length) {
+    // Em lotes de até ~16 mil caracteres: no Windows a linha de comando inteira tem limite de 32 mil.
+    const want = new Set(dirs), gitlinks = new Set<string>();
+    for (let i = 0; i < dirs.length;) {
+      const batch: string[] = [];
+      for (let size = 0; i < dirs.length && (!batch.length || size + dirs[i]!.length < 16_000); i++) { batch.push(`:(literal)${dirs[i]}`); size += dirs[i]!.length + 12; }
+      const stage = git(wt, ["ls-files", "--stage", "-z", "--", ...batch]);
+      if (!stage.ok) return { ok: false, patch: "", files: [], error: stage.stderr };
+      for (const e of stage.stdout.split("\0")) { const m = /^160000 [0-9a-f]+ \d\t([\s\S]*)$/.exec(e); if (m && want.has(m[1]!)) gitlinks.add(m[1]!); }
+    }
+    for (const rel of dirs) (gitlinks.has(rel) ? present : gone).push(rel);
   }
   // Na recusa, files ainda lista o que mudou: a retomada mostra ao executor as edições parciais.
   for (const [worktreeOnly, baseTree] of [[false], [true], [false, base]] as [boolean, string?][]) {
@@ -620,8 +646,11 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = []):
     ? git(wt, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], 60_000, Buffer.from(present.map((rel) => `:(literal)${rel}`).join("\0") + "\0", "utf8"))
     : removed;
   if (!add.ok) return { ok: false, patch: "", files: [], error: add.stderr };
-  const names = git(wt, ["diff", "--cached", "--name-only", "--no-renames", "-z", base, ...paths]);
-  const patch = git(wt, ["diff", "--cached", "--binary", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base, ...paths]);
+  // Uma leitura só do índice: a lista conferida e o patch saem da mesma árvore, nunca de dois estados.
+  const tree = git(wt, ["write-tree"]);
+  if (!tree.ok) return { ok: false, patch: "", files: [], error: tree.stderr };
+  const names = git(wt, ["diff", "--name-only", "--no-renames", "-z", base, tree.stdout.trim(), ...paths]);
+  const patch = git(wt, ["diff", "--binary", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base, tree.stdout.trim(), ...paths]);
   if (!names.ok || !patch.ok) return { ok: false, patch: "", files: [], error: names.stderr || patch.stderr };
   // patchBytes é o patch fiel (gravar, conferir digest, aplicar); patch é a mesma saída em texto, só para leitura.
   return { ok: true, patch: patch.stdout, patchBytes: patch.stdoutBytes ?? Buffer.from(patch.stdout, "utf8"), files: names.stdout.split("\0").filter(Boolean) };

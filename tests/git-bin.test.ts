@@ -492,6 +492,79 @@ it("verificação repetida: arquivo indexado que virou pasta sai como remoção 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+it("submódulo atualizado ou novo continua gitlink no patch (nunca vira remoção)", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-gitlink-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const run = (cwd: string, ...args: string[]) => { const r = spawnSync("git", ["-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    const nested = (at: string, text: string) => { mkdirSync(at, { recursive: true }); run(at, "init", "-q"); writeFileSync(join(at, "f.txt"), text); run(at, "add", "."); run(at, "commit", "-qm", "s"); return run(at, "rev-parse", "HEAD"); };
+    run(repo, "init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    nested(join(repo, "sub"), "v1\n");
+    run(repo, "add", "a.md", "sub");
+    run(repo, "commit", "-qm", "base");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    rmSync(join(wt, "sub"), { recursive: true, force: true });
+    const updated = nested(join(wt, "sub"), "v2\n");
+    const novo = nested(join(wt, "novo"), "n\n");
+    const p = worktreePatch(wt, "HEAD");
+    assert.ok(p.ok, p.error);
+    assert.doesNotMatch(p.patch, /deleted file mode 160000/);
+    assert.match(p.patch, new RegExp(`\\+Subproject commit ${updated}`));
+    assert.match(p.patch, new RegExp(`new file mode 160000[\\s\\S]*\\+Subproject commit ${novo}`));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("gitlink só no índice (pasta vazia) continua gitlink no patch", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-gitlinkidx-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const run = (cwd: string, ...args: string[]) => { const r = spawnSync("git", ["-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    run(repo, "init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    run(repo, "add", ".");
+    run(repo, "commit", "-qm", "base");
+    const sha = run(repo, "rev-parse", "HEAD");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    mkdirSync(join(wt, "vazio"));
+    run(wt, "update-index", "--add", "--cacheinfo", `160000,${sha},vazio`);
+    const p = worktreePatch(wt, "HEAD");
+    assert.ok(p.ok, p.error);
+    assert.match(p.patch, new RegExp(`new file mode 160000[\\s\\S]*\\+Subproject commit ${sha}`));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("GIT_ATTR_SOURCE herdado não esconde um filtro novo do .gitattributes da worktree", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-attrsrc-")));
+  const prev = process.env.GIT_ATTR_SOURCE;
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const run = (cwd: string, ...args: string[]) => { const r = spawnSync("git", ["-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    run(repo, "init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    run(repo, "add", ".");
+    run(repo, "commit", "-qm", "base");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    writeFileSync(join(wt, ".gitattributes"), "segredo.txt filter=crypt\n");
+    writeFileSync(join(wt, "segredo.txt"), "texto-sentinela-attr\n");
+    process.env.GIT_ATTR_SOURCE = "HEAD";
+    const p = worktreePatch(wt, "HEAD");
+    assert.equal(p.ok, false);
+    assert.match(p.error ?? "", /filter=crypt.*segredo\.txt/);
+    const blob = spawnSync("git", ["hash-object", "--no-filters", join(wt, "segredo.txt")], { cwd: wt, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", blob], { cwd: wt }).status, 0);
+  } finally {
+    if (prev === undefined) delete process.env.GIT_ATTR_SOURCE; else process.env.GIT_ATTR_SOURCE = prev;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("verificação repetida na mesma worktree: arquivo indexado antes e apagado depois sai do patch", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-reindex-")));
   try {

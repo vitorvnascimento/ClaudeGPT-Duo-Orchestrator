@@ -24,7 +24,7 @@ const emptyDrift = (attemptId: string, status: TaskDrift["status"], incomplete: 
   ({ attemptId, status, changed: [], appliedNotes: [], hiddenUnchecked: [], unverified: [], incomplete });
 
 /** PID do executor nunca registrado (a ponte caiu antes do onSpawn): pode estar vivo. */
-export const executorMaybeAlive = (child: number | null) => child === null || isPidAlive(child);
+export const executorMaybeAlive = (child: number | null, exited = false) => !exited && (child === null || isPidAlive(child));
 
 /**
  * Raízes de config reais do agy (F5), do ambiente original (antes do perfil privado): %USERPROFILE%\.gemini, as
@@ -233,15 +233,17 @@ export function finishDrift(store: Store, task: Task, env: NodeJS.ProcessEnv, op
         if (fresh.drift?.status === "complete") { task.drift = fresh.drift; task.limitations = fresh.limitations; task.driftHistory = fresh.driftHistory; return; }
         target = fresh;
       }
-      const before = JSON.stringify([target.drift, target.limitations, target.pids.child]);
+      const before = JSON.stringify([target.drift, target.limitations, target.pids.child, target.pids.childExited]);
       target.drift = drift;
       setLimitations(target);
       // Conferência fechada com o fim do executor confirmado: o PID morto deixa de ser evidência e sai (no Windows o
       // número volta para outro processo, e um novo `duo cancel` mataria a árvore dele).
-      if (drift.status === "complete" && deadChild && target.pids.child === deadChild) target.pids.child = null;
+      if (drift.status === "complete" && deadChild && target.pids.child === deadChild) { target.pids.child = null; delete target.pids.childExited; }
+      // Pendente com o fim já confirmado: o PID fica como prova, marcado para nunca ser sinalizado (pode ser reaproveitado).
+      else if (deadChild && target.pids.child === deadChild) target.pids.childExited = true;
       // nada mudou (ex.: pendente a cada duo status): não regrava, a task não parece mais nova do que é
-      if (JSON.stringify([target.drift, target.limitations, target.pids.child]) !== before) store.saveTask(target);
-      if (target !== task) { task.drift = target.drift; task.limitations = target.limitations; task.driftHistory = target.driftHistory; task.pids.child = target.pids.child; }
+      if (JSON.stringify([target.drift, target.limitations, target.pids.child, target.pids.childExited]) !== before) store.saveTask(target);
+      if (target !== task) { task.drift = target.drift; task.limitations = target.limitations; task.driftHistory = target.driftHistory; task.pids.child = target.pids.child; task.pids.childExited = target.pids.childExited; }
       // falha ao apagar (arquivo preso no Windows) não desfaz o resultado salvo: a recuperação apaga depois
       if (removeMarker) {
         // marcador corrompido não tem attemptId legível: sai só aqui, dentro do lock e depois de confirmar a tentativa

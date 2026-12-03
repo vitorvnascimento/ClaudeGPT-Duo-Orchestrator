@@ -193,7 +193,8 @@ export type Task = {
   /** Executor gemini: HOME privado da cadeia (fora do .duo/); apagado quando a cadeia termina. */
   geminiStateDir?: string;
   geminiChainId?: string;
-  pids: { bridge: number | null; child: number | null };
+  /** childExited: o fim do executor já foi visto; o PID fica só como prova para a conferência e nunca é sinalizado. */
+  pids: { bridge: number | null; child: number | null; childExited?: boolean };
   invocations: number;
   artifactsDir: string;
   worktree: string | null;

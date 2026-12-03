@@ -11,6 +11,7 @@ import { doctor, formatDoctor } from "../src/cli/doctor.js";
 import { applyTask, cancelRun, refreshInterrupted } from "../src/orchestration/control.js";
 import { DRIFT_MARKER, failDrift, finishDrift, geminiConfigRoots, lastGeminiDrift, startDrift } from "../src/orchestration/drift-check.js";
 import { delegate, type DelegateOptions } from "../src/orchestration/delegate.js";
+import { isPidAlive } from "../src/adapters/process.js";
 import { cliEntry, packageRoot } from "../src/paths.js";
 import { Store } from "../src/state/store.js";
 import { baseRequest, fakeAgyCommand, makeSandbox, requiresSymlink, withFakeAgyPath, type Sandbox } from "./helpers.js";
@@ -1129,6 +1130,44 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
     refreshInterrupted(store, t.taskId, s.env);
     assert.equal(task(s, t.taskId).drift?.status, "complete");
     assert.ok(task(s, t.taskId).drift?.changed.some((p) => p.endsWith("late.txt")));
+  });
+
+  it("status recovery with an unreadable marker records the executor exit, so cancel never signals that PID", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    startDrift(t, s.root, s.env, "attempt-status");
+    t.pids = { bridge: deadPid(), child: deadPid() };
+    store.saveTask(t);
+    chmodSync(marker(s, t.taskId), 0o000);
+    try { finishDrift(store, task(s, t.taskId), s.env, { executorAlive: false, recovery: true }); }
+    finally { chmodSync(marker(s, t.taskId), 0o644); }
+    assert.equal(task(s, t.taskId).drift?.status, "pending");
+    assert.equal(task(s, t.taskId).pids.childExited, true);
+  });
+
+  it("a second cancel never signals a retained executor PID already seen dead (it may be reused)", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    startDrift(t, s.root, s.env, "attempt-reuse");
+    t.state = "running";
+    t.pids = { bridge: deadPid(), child: deadPid() };
+    store.saveTask(t);
+    chmodSync(marker(s, t.taskId), 0o000);
+    const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+    try {
+      await cancelRun(s.root, t.runId, 0, s.env);
+      const kept = task(s, t.taskId);
+      assert.equal(kept.pids.childExited, true);
+      kept.pids.child = other.pid!; // o PID morto foi reaproveitado por outro processo
+      store.saveTask(kept);
+      await cancelRun(s.root, t.runId, 0, s.env);
+      await new Promise((r) => setTimeout(r, 300)); // um SIGKILL já teria chegado e sido colhido pelo Node
+      assert.equal(other.signalCode, null);
+      assert.equal(other.exitCode, null);
+      assert.equal(isPidAlive(other.pid!), true);
+    } finally { chmodSync(marker(s, t.taskId), 0o644); other.kill("SIGKILL"); }
   });
 
   it("doctor's last warning skips a healthy running attempt", async () => {

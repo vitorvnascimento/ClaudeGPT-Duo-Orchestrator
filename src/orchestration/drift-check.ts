@@ -24,7 +24,8 @@ const emptyDrift = (attemptId: string, status: TaskDrift["status"], incomplete: 
   ({ attemptId, status, changed: [], appliedNotes: [], hiddenUnchecked: [], unverified: [], incomplete });
 
 /** PID do executor nunca registrado (a ponte caiu antes do onSpawn): pode estar vivo. */
-export const executorMaybeAlive = (child: number | null, exited = false) => !exited && (child === null || isPidTreeAlive(child));
+// leaderExited (Windows): o principal saiu e os descendentes não têm como ser vistos; o fim da árvore fica desconhecido.
+export const executorMaybeAlive = (child: number | null, exited = false, leaderExited = false) => !exited && (child === null || leaderExited || isPidTreeAlive(child));
 
 /**
  * Raízes de config reais do agy (F5), do ambiente original (antes do perfil privado): %USERPROFILE%\.gemini, as

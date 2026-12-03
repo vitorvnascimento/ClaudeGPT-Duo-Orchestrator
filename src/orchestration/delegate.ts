@@ -450,7 +450,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
     }
     // Conferência pós-tarefa da tentativa anterior com o PID dela (a admissão zera o PID): termina antes da nova.
     if (driftNeedsSettling(task)) {
-      try { finishDrift(store, task, opts.env ?? process.env, { executorAlive: executorMaybeAlive(task.pids.child, task.pids.childExited), recovery: true }); }
+      try { finishDrift(store, task, opts.env ?? process.env, { executorAlive: executorMaybeAlive(task.pids.child, task.pids.childExited, task.pids.leaderExited), recovery: true }); }
       catch { /* fica pendente: o apply segue pedindo --ack-drift */ }
     }
     if (["planned", "approved", "running"].includes(task.state)) blockTask(task, "interrompida: o processo da ponte não está mais ativo");
@@ -1123,7 +1123,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   let driftMarker: DriftMarker | null = null;
   if (driftCheck) {
     // conferência da tentativa anterior ainda pendente (retomada): termina ou fica no histórico antes do novo retrato
-    if (hasDriftMarker(task)) { try { finishDrift(store, task, env, { executorAlive: executorMaybeAlive(task.pids.child, task.pids.childExited) }); } catch { /* fica no histórico como incompleta */ } }
+    if (hasDriftMarker(task)) { try { finishDrift(store, task, env, { executorAlive: executorMaybeAlive(task.pids.child, task.pids.childExited, task.pids.leaderExited) }); } catch { /* fica no histórico como incompleta */ } }
     try { driftMarker = withDriftLock(task, () => { const m = startDrift(task, projectRoot, env, driftAttempt); store.saveTask(task); return m; }); }
     catch (error) { return block(`conferência pós-tarefa: não foi possível gravar o retrato inicial (${(error as Error).message})`); }
   }
@@ -1132,7 +1132,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   // Fim do executor confirmado antes de comparar; vivo, a conferência fica pendente e a recuperação termina depois.
   const settleDrift = () => {
     if (!driftMarker) return;
-    try { finishDrift(store, task, env, { executorAlive: !!task.pids.child && executorMaybeAlive(task.pids.child, task.pids.childExited), marker: driftMarker }); }
+    try { finishDrift(store, task, env, { executorAlive: !!task.pids.child && executorMaybeAlive(task.pids.child, task.pids.childExited, task.pids.leaderExited), marker: driftMarker }); }
     catch { failDrift(task, driftAttempt); }
   };
   writeJsonAtomic(join(task.artifactsDir, "invocation.json"), redactDeep({ command: plan.command, args: plan.args, cwd: plan.cwd, enforced: plan.enforced }));
@@ -1259,8 +1259,12 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   // encerra, ou ela vê o run cancelado aqui, na última olhada antes do spawn. Sem isto, um cancel que leu a task ainda
   // aprovada a cancelaria e a gravação "running" a reabriria.
   let cancelledNow: boolean;
-  // Run sumido conta como cancelado: o executor nunca sobe sem um run que o duo cancel encontre.
-  try { const latest = store.loadRun(run.runId); cancelledNow = !latest || latest.cancelled === true; }
+  try {
+    const latest = store.loadRun(run.runId);
+    // Run sumido não sobe executor (o duo cancel não o encontraria), mas é falha de armazenamento, não cancelamento.
+    if (!latest) { if (cancelWatch) clearInterval(cancelWatch); return blockBeforeSpawn("o registro do run sumiu antes do spawn; o executor não foi iniciado"); }
+    cancelledNow = latest.cancelled === true;
+  }
   catch (error) {
     if (cancelWatch) clearInterval(cancelWatch);
     return blockBeforeSpawn(`não foi possível conferir o cancelamento antes do spawn: ${(error as Error).message}`);

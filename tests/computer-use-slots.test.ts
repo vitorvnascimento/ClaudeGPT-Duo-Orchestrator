@@ -365,6 +365,21 @@ it("slot permanece ativo enquanto o grupo do executor vive, mesmo com o líder j
   } finally { try { process.kill(-pgid, "SIGKILL"); } catch { /* grupo já encerrado */ } }
 });
 
+it("slot legado sem childPid: o grupo do executor da auditoria vivo mantém a reserva", { skip: WINDOWS_HOST }, async () => {
+  const p = root(), bridge = deadPid();
+  const leader = spawn("/bin/sh", ["-c", "sleep 30 & exit 0"], { detached: true, stdio: "ignore" });
+  await once(leader, "exit");
+  const pgid = leader.pid!;
+  try {
+    orphanSlot(p, bridge);
+    writeJsonAtomic(auditPath(p), audit(bridge, pgid));
+    assert.equal(activeSlots(p).length, 1);
+    process.kill(-pgid, "SIGKILL");
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(activeSlots(p).length, 0);
+  } finally { try { process.kill(-pgid, "SIGKILL"); } catch { /* grupo já encerrado */ } }
+});
+
 it("auditoria ausente, inválida ou divergente mantém reserva exclusiva fechada", () => {
   const p = root(), bridge = deadPid(), path = auditPath(p);
   orphanSlot(p, bridge);

@@ -81,6 +81,14 @@ function pidState(pid: number): "alive" | "dead" | "unknown" {
   catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH" ? "dead" : "unknown"; }
 }
 
+/** Executor registrado: líder morto com o grupo vivo (POSIX) ainda trabalha, então a vaga continua ocupada. */
+function childPidState(pid: number): "alive" | "dead" | "unknown" {
+  const state = pidState(pid);
+  if (state !== "dead" || process.platform === "win32") return state;
+  try { process.kill(-pid, 0); return "alive"; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH" ? "dead" : "unknown"; }
+}
+
 function bridgeGone(slot: SlotInfo): boolean {
   if (!validPid(slot.pid)) return false;
   const state = pidState(slot.pid);
@@ -102,7 +110,7 @@ function childState(root: string, slot: SlotInfo): "stopped" | "active" | "unkno
   const child = task.pids.child;
   if (child === null) return "stopped";
   if (!validPid(child)) return "unknown";
-  const state = pidState(child);
+  const state = childPidState(child);
   return state === "dead" ? "stopped" : state === "alive" ? "active" : "unknown";
 }
 
@@ -111,12 +119,7 @@ function registeredChildState(root: string, slot: SlotInfo): "stopped" | "active
   if (Object.prototype.hasOwnProperty.call(slot, "childPid")) {
     if (slot.childPid === null) return "stopped";
     if (!validPid(slot.childPid)) return "unknown";
-    let state = pidState(slot.childPid);
-    // Líder morto com o grupo vivo (POSIX): descendentes do executor ainda trabalham, a vaga continua ocupada.
-    if (state === "dead" && process.platform !== "win32") {
-      try { process.kill(-slot.childPid, 0); state = "alive"; }
-      catch (error) { state = (error as NodeJS.ErrnoException).code === "ESRCH" ? "dead" : "unknown"; }
-    }
+    const state = childPidState(slot.childPid);
     return state === "dead" ? "stopped" : state === "alive" ? "active" : "unknown";
   }
   return childState(root, slot);

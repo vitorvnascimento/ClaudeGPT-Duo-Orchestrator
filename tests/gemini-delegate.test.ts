@@ -8,7 +8,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { GEMINI_VERIFIED, isVerifiedAgy } from "../src/adapters/gemini.js";
 import { doctor, formatDoctor } from "../src/cli/doctor.js";
-import { applyTask, cancelRun, refreshInterrupted } from "../src/orchestration/control.js";
+import { applyTask, cancelRun, classifyGeminiChain, refreshInterrupted } from "../src/orchestration/control.js";
 import { DRIFT_MARKER, executorMaybeAlive, failDrift, finishDrift, geminiConfigRoots, lastGeminiDrift, recordChildExit, startDrift } from "../src/orchestration/drift-check.js";
 import { delegate, type DelegateOptions } from "../src/orchestration/delegate.js";
 import { isPidAlive } from "../src/adapters/process.js";
@@ -455,6 +455,36 @@ describe("delegação ao gemini", () => {
     assert.ok(r.ok, r.message);
     assert.equal(existsSync(t.geminiStateDir), false);
     assert.equal(s.read("src/app.ts"), "export const app = 3;\n");
+  });
+
+  it("apply refuses a patch path that the current policy denies (denied after the verification)", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, req({ scope: { allowedPaths: ["src"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 3;\n" }) });
+    const cfgPath = join(s.root, ".duo", "config.json");
+    const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+    cfg.scope = { ...(cfg.scope ?? {}), deny: [...(cfg.scope?.deny ?? []), "src/app.ts"] };
+    writeFileSync(cfgPath, JSON.stringify(cfg));
+    const r = applyTask(s.root, String(out.summary.taskId), s.env);
+    assert.equal(r.ok, false);
+    assert.match(r.message, /política atual.*src\/app\.ts/);
+    assert.notEqual(s.read("src/app.ts"), "export const app = 3;\n");
+  });
+
+  it("apply checks the paths in the patch bytes, not the recorded (redactable) file list", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, req({ scope: { allowedPaths: ["src"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 3;\n" }) });
+    const store = new Store(s.root);
+    const t = store.loadTask(String(out.summary.runId), String(out.summary.taskId))!;
+    t.verification!.filesChangedActual = [];
+    store.saveTask(t);
+    const cfgPath = join(s.root, ".duo", "config.json");
+    const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+    cfg.scope = { ...(cfg.scope ?? {}), deny: [...(cfg.scope?.deny ?? []), "src/app.ts"] };
+    writeFileSync(cfgPath, JSON.stringify(cfg));
+    const r = applyTask(s.root, String(out.summary.taskId), s.env);
+    assert.equal(r.ok, false);
+    assert.match(r.message, /política atual.*src\/app\.ts/);
+    assert.notEqual(s.read("src/app.ts"), "export const app = 3;\n");
   });
 
   // MSIX no Windows (AppData\Local virtualizado) e /var no macOS: a mesma pasta por outro caminho.
@@ -1254,6 +1284,9 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
       const found = refreshInterrupted(store, t.taskId, s.env);
       assert.deepEqual(found.map((f) => f.orphanChild), [pgid]);
       assert.notEqual(task(s, t.taskId).pids.childExited, true);
+      const blocked = task(s, t.taskId);
+      assert.equal(blocked.state, "blocked");
+      assert.equal(classifyGeminiChain(s.root, blocked.selection?.chainRoot ?? blocked.selection?.chainId ?? blocked.taskId), "active"); // o prune não apaga o HOME
       await cancelRun(s.root, t.runId, 0, s.env);
       await new Promise((r) => setTimeout(r, 300));
       assert.throws(() => process.kill(-pgid, 0), /ESRCH/);
@@ -1271,12 +1304,27 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
       store.saveTask(t);
       assert.deepEqual(refreshInterrupted(store, t.taskId, s.env).map((f) => f.orphanChild), [null]);
       assert.notEqual(task(s, t.taskId).pids.childExited, true); // fim do líder não prova o fim da árvore
-      await cancelRun(s.root, t.runId, 0, s.env);
+      const r = await cancelRun(s.root, t.runId, 0, s.env);
+      assert.equal(r.ok, false); // descendentes não vistos: o cancel pede conferência manual
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(other.signalCode, null);
       assert.equal(isPidAlive(other.pid!), true);
-      assert.equal(executorMaybeAlive(other.pid!, undefined), true); // só leaderExited não fecha a conferência
     } finally { other.kill("SIGKILL"); }
+  });
+
+  it("after a Windows leader exit, recovery never records the executor as gone (descendants may still write)", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const leader = deadPid(); // número do principal livre (não reaproveitado)
+    t.state = "running";
+    t.pids = { bridge: deadPid(), child: leader, leaderExited: true };
+    store.saveTask(t);
+    refreshInterrupted(store, t.taskId, s.env);
+    assert.notEqual(task(s, t.taskId).pids.childExited, true);
+    assert.equal(executorMaybeAlive(leader, false, true), true); // a conferência fica pendente
+    await cancelRun(s.root, t.runId, 0, s.env);
+    assert.notEqual(task(s, t.taskId).pids.childExited, true);
   });
 
   it("cancel reports an incomplete cancellation when a registered task cannot be read", async () => {

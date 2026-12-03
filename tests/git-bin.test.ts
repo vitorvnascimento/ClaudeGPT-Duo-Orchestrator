@@ -649,6 +649,29 @@ it("uma regra de filtro só na árvore do attr.tree configurado também recusa o
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+it("attr.tree com subárvore (HEAD:sub) é aceito e lido", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-attrsub-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(join(repo, "sub"), { recursive: true });
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    plain("init", "-q");
+    writeFileSync(join(repo, "sub", ".gitattributes"), "segredo.txt filter=crypt\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    plain("config", "attr.tree", "HEAD:sub");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    writeFileSync(join(wt, "livre.txt"), "x\n");
+    const ok = worktreePatch(wt, "HEAD");
+    assert.ok(ok.ok, ok.error);
+    writeFileSync(join(wt, "segredo.txt"), "texto-sentinela-sub\n");
+    const refused = worktreePatch(wt, "HEAD");
+    assert.equal(refused.ok, false);
+    assert.match(refused.error ?? "", /filter=crypt.*segredo\.txt/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 it("attr.tree que não resolve para árvore (inclusive com cara de opção) recusa o patch", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-attrbad-")));
   try {
@@ -668,6 +691,26 @@ it("attr.tree que não resolve para árvore (inclusive com cara de opção) recu
       assert.equal(p.ok, false, value);
       assert.match(p.error ?? "", /attr\.tree/);
     }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("attr.tree com bytes fora do UTF-8 recusa o patch (o nome trocado poderia ser outra árvore)", { skip: process.platform === "win32" }, () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-attrbytes-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    appendFileSync(join(repo, ".git", "config"), Buffer.concat([Buffer.from("[attr]\n\ttree = refs/heads/x"), Buffer.from([0xff]), Buffer.from("\n")]));
+    writeFileSync(join(wt, "novo.txt"), "x\n");
+    const p = worktreePatch(wt, "HEAD");
+    assert.equal(p.ok, false);
+    assert.match(p.error ?? "", /UTF-8/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

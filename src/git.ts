@@ -368,16 +368,43 @@ function zNames(r: { stdoutBytes?: Buffer; stdout: string }): { names: string[] 
   return { names };
 }
 
+/** Caminhos que o patch toca, lidos dos próprios bytes: a lista gravada na verificação passa pela redação de segredos. */
+export function patchPaths(cwd: string, patch: Buffer): { paths: string[] } | { error: string } {
+  const r = git(cwd, ["apply", "--numstat", "-z", "-"], 60_000, patch);
+  if (!r.ok) return { error: `git apply --numstat falhou: ${r.stderr.trim().slice(0, 400)}` };
+  const z = zNames(r);
+  if ("bad" in z) return { error: "o patch nomeia um caminho que não é UTF-8 válido" };
+  const paths: string[] = [];
+  for (let i = 0; i < z.names.length; i++) {
+    const m = /^(?:-|\d+)\t(?:-|\d+)\t([\s\S]*)$/.exec(z.names[i]!);
+    if (!m) return { error: "saída inesperada do git apply --numstat" };
+    // Renomeação com -z: campo vazio, seguido de origem e destino em entradas próprias.
+    if (m[1]) paths.push(m[1]);
+    else { if (i + 2 >= z.names.length) return { error: "saída inesperada do git apply --numstat" }; paths.push(z.names[i + 1]!, z.names[i + 2]!); i += 2; }
+  }
+  return { paths: [...new Set(paths)] };
+}
+
 /** attr.tree da config deste checkout, resolvido para o id da árvore. Só ausente ou vazio conta como não definido;
  * falha na leitura ou valor que não é árvore recusa (fail-closed: é a única conferência da regra que vive lá). */
 function configuredAttrTree(cwd: string): { tree?: string } | { error: string } {
-  const r = runQuick(gitBin(), ["config", "--get", "attr.tree"], { cwd, env: gitEnv() });
+  const r = runQuick(gitBin(), ["config", "--get", "--null", "attr.tree"], { cwd, env: gitEnv() });
   if (!r.ok) return r.code === 1 && !r.error ? {} : { error: `não foi possível ler o attr.tree da config: ${r.error ?? r.stderr.trim()}` };
-  const value = r.stdout.replace(/\r?\n$/, "");
+  // Bytes fora do UTF-8 virariam U+FFFD e poderiam nomear outra árvore: recusa em vez de procurar um nome trocado.
+  const raw = r.stdoutBytes ?? Buffer.from(r.stdout, "utf8");
+  const end = raw.indexOf(0);
+  const bytes = raw.subarray(0, end < 0 ? raw.length : end);
+  let value: string;
+  try { value = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
+  catch { return { error: "attr.tree da config não é UTF-8 válido; a conferência de filtros recusa o arquivo" }; }
   if (!value) return {};
-  const oid = runQuick(gitBin(), ["rev-parse", "--verify", "--quiet", "--end-of-options", `${value}^{tree}`], { cwd, env: gitEnv() });
+  // Resolve a expressão como está (HEAD:src incluso) e só depois descasca o id até a árvore.
+  const obj = runQuick(gitBin(), ["rev-parse", "--verify", "--quiet", "--end-of-options", value], { cwd, env: gitEnv() });
+  const objId = obj.stdout.trim();
+  const oid = obj.ok && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(objId)
+    ? runQuick(gitBin(), ["rev-parse", "--verify", "--quiet", `${objId}^{tree}`], { cwd, env: gitEnv() }) : obj;
   const id = oid.stdout.trim();
-  if (!oid.ok || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(id)) return { error: `attr.tree da config não resolve para uma árvore (${value}); a conferência de filtros recusa o arquivo` };
+  if (!obj.ok || !oid.ok || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(id)) return { error: `attr.tree da config não resolve para uma árvore (${value}); a conferência de filtros recusa o arquivo` };
   return { tree: id };
 }
 
@@ -487,9 +514,20 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
       }
       return { ok: false as const, error: `snapshot recusado: link simbólico rastreado que sai do projeto, aponta para diretório ou para caminho negado (${bad.join(", ")})` };
     };
-    for (let i = 0; i < allowedTracked.length; i += 200) {
-      const batch = allowedTracked.slice(i, i + 200).map((rel) => `:(literal)${rel}`);
-      const diff = spawnSync(gitBin(), [...noHooks(root), "diff", baseCommit, "--binary", "--no-color", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--", ...batch, ...excludes], {
+    // Lotes de até 200 caminhos e, no Windows, cabendo na linha de comando (32.767 caracteres, com as exclusões).
+    for (let i = 0; i < allowedTracked.length;) {
+      // Relido por lote: cada git relê a config, e as anulações de filtro têm de cobrir a config da hora.
+      const args = [...noHooks(root), "diff", baseCommit, "--binary", "--no-color", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--"];
+      // aspas e espaço por argumento; margem para o escape de aspas internas
+      const budget = process.platform === "win32" ? 32_000 - [gitBin(), ...args, ...excludes].reduce((n, a) => n + a.length + 3, 0) : Infinity;
+      const batch: string[] = [];
+      for (let size = 0; i < allowedTracked.length && batch.length < 200; i++) {
+        const arg = `:(literal)${allowedTracked[i]}`;
+        if (size + arg.length + 3 > budget) break;
+        batch.push(arg); size += arg.length + 3;
+      }
+      if (!batch.length) return { ok: false, error: `snapshot recusado: o caminho ${allowedTracked[i]} não cabe na linha de comando do Windows com as exclusões e a config atuais` };
+      const diff = spawnSync(gitBin(), [...args, ...batch, ...excludes], {
         cwd: root, env: gitEnv(), encoding: "buffer", timeout: 60_000, maxBuffer: Math.max(4 * 1024 * 1024, opts.maxBytes * 4), windowsHide: true,
       });
       if (diff.status !== 0 || diff.error) return { ok: false, error: diff.error?.message ?? diff.stderr.toString("utf8") };

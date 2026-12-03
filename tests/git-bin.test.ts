@@ -759,7 +759,7 @@ it("um filtro só na config herdada por ambiente (GIT_CONFIG_COUNT/GIT_CONFIG_PA
   }
 });
 
-it("repositório aninhado não rastreado fica fora da cópia do snapshot em vez de recusá-lo", () => {
+it("repositório aninhado não rastreado recusa o snapshot com o próprio motivo (não como hard link)", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-nested-")));
   try {
     const repo = join(dir, "p");
@@ -772,7 +772,11 @@ it("repositório aninhado não rastreado fica fora da cópia do snapshot em vez 
     const wt = join(dir, "wt");
     assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
     const snap = worktreeSnapshot(repo, wt, { deny: [], maxBytes: 1024 * 1024 });
-    assert.equal(snap.ok, true, "error" in snap ? snap.error : "");
+    assert.match("error" in snap ? snap.error : "", /repositório aninhado não rastreado no checkout: sub\//);
+    assert.equal(existsSync(join(wt, "sub", "x.txt")), false);
+    writeFileSync(join(repo, ".git", "info", "exclude"), "sub/\n"); // ignorado: fica fora da cópia e do patch
+    const ok = worktreeSnapshot(repo, wt, { deny: [], maxBytes: 1024 * 1024 });
+    assert.equal(ok.ok, true, "error" in ok ? ok.error : "");
     assert.equal(readFileSync(join(wt, "novo.txt"), "utf8"), "n\n");
     assert.equal(existsSync(join(wt, "sub", "x.txt")), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }

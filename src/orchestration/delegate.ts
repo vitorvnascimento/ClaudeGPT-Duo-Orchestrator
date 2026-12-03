@@ -986,16 +986,12 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
       if (!r.ok) return block(`falha ao criar worktree: ${redact(r.stderr.slice(0, 300))}`);
       const snapshot = worktreeSnapshot(projectRoot, wt, { excludePaths: ctx.excludePaths, deny: cfg.scope.deny, maxBytes: cfg.limits.maxSnapshotBytes });
       const drift = !snapshot.ok ? [] : diffStates(projectRoot, baseState(task), scopeRels).changed.filter((rel) => !rel.startsWith(".duo/") && inScope(rel, entries));
-      // Alvo explícito dentro de um repositório aninhado não rastreado: a worktree não o teria (a cópia o deixa de fora).
-      const hidden = snapshot.ok ? scopeRels.flatMap((rel) => snapshot.nested.filter((n) => (rel + "/").startsWith(n)).map((n) => `${rel} (repositório aninhado ${n})`)) : [];
-      if (!snapshot.ok || hidden.length || headCommit(projectRoot) !== task.base.head || drift.length) {
+      if (!snapshot.ok || headCommit(projectRoot) !== task.base.head || drift.length) {
         // Só descarta a cópia recém-criada; nenhum executor chegou a escrever nela.
         const removed = git(projectRoot, ["worktree", "remove", "--force", wt]);
         if (!removed.ok) task.limitations.push(`não foi possível remover snapshot incompleto: ${wt}`);
         task.base = null;
-        return block(!snapshot.ok ? `falha no snapshot da worktree: ${redact(snapshot.error)}`
-          : hidden.length ? `alvo dentro de repositório aninhado não rastreado, que não entra na worktree: ${hidden.join(", ")}; tire-o do escopo ou commite/registre o repositório`
-          : `o projeto mudou durante o snapshot: ${drift.join(", ") || "HEAD"}; tente novamente`);
+        return block(snapshot.ok ? `o projeto mudou durante o snapshot: ${drift.join(", ") || "HEAD"}; tente novamente` : `falha no snapshot da worktree: ${redact(snapshot.error)}`);
       }
       task.base.snapshot = snapshot.snapshot;
       try { task.worktreeId = dirIdent(wt); } catch { /* sem identidade: a retomada fica só com o registro do git */ }

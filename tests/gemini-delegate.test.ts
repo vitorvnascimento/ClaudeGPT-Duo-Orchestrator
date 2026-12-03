@@ -765,7 +765,7 @@ describe("delegação ao gemini", () => {
     assert.equal(agyRuns(s).length, 0);
   });
 
-  it("a finished taskKey is still returned while an inherited git index refuses new work", async () => {
+  it("a finished taskKey is still returned while an inherited git index refuses new work", requiresSymlink, async () => {
     const s = setup();
     const first = await run(s, req({ taskKey: "k-env" }), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) });
     assert.equal(first.summary.state, "succeeded", JSON.stringify(first.summary));
@@ -778,17 +778,15 @@ describe("delegação ao gemini", () => {
     assert.equal(again.summary.taskId, first.summary.taskId);
   });
 
-  it("a target inside an untracked nested repository is refused; an unrelated nested repository is skipped", async () => {
+  it("an untracked nested repository refuses the snapshot with its own reason, before agy starts", async () => {
     const s = setup();
     mkdirSync(join(s.root, "sub"));
     assert.equal(spawnSync("git", ["init", "-q"], { cwd: join(s.root, "sub") }).status, 0);
     s.write("sub/x.txt", "x\n");
-    const inside = await run(s, req({ scope: { allowedPaths: ["sub/x.txt"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "sub/x.txt": "y\n" }) });
-    assert.notEqual(inside.summary.state, "succeeded", JSON.stringify(inside.summary));
-    assert.match(JSON.stringify(inside.summary), /repositório aninhado sub\//);
+    const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) });
+    assert.notEqual(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    assert.match(JSON.stringify(out.summary), /repositório aninhado não rastreado no checkout: sub\//);
     assert.equal(agyRuns(s).length, 0);
-    const other = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) });
-    assert.equal(other.summary.state, "succeeded", JSON.stringify(other.summary));
   });
 
   it("an edit that would move group access to another group is refused before anything is written", { skip: process.platform !== "darwin" }, async (t) => {

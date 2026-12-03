@@ -742,9 +742,27 @@ describe("delegação ao gemini", () => {
     let out;
     try { out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) }); }
     finally { if (prev === undefined) delete process.env.GIT_INDEX_FILE; else process.env.GIT_INDEX_FILE = prev; }
-    assert.notEqual(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    assert.equal(out.summary.state, "rejected", JSON.stringify(out.summary)); // antes da tarefa e das sondas
+    assert.equal(out.summary.taskId, undefined);
     assert.match(JSON.stringify(out.summary), /variável do git herdada por ambiente \(GIT_INDEX_FILE\)/);
     assert.equal(existsSync(join(s.root, ".duo", "worktrees")), false);
+  });
+
+  it("an inherited git index set only on resume blocks before agy starts", async () => {
+    const s = setup();
+    const win = { verified: [{ version: "1.5.3", platform: "win32" as const }], platform: "win32" as const, gate: WIN_GATE };
+    const out = await run(s, req(), { FAKE_AGY_MODELS_TOUCH: join(s.root, ".duo", "codeium.yml") }, win);
+    assert.equal(out.summary.state, "blocked", JSON.stringify(out.summary));
+    assert.ok(new Store(s.root).loadTask(String(out.summary.runId), String(out.summary.taskId))?.base, "bloqueio depois do snapshot");
+    rmSync(join(s.root, ".duo", "codeium.yml"));
+    const prev = process.env.GIT_INDEX_FILE;
+    process.env.GIT_INDEX_FILE = "";
+    let again;
+    try { again = await resume(s, String(out.summary.taskId), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) }, win); }
+    finally { if (prev === undefined) delete process.env.GIT_INDEX_FILE; else process.env.GIT_INDEX_FILE = prev; }
+    assert.notEqual(again.summary.state, "succeeded", JSON.stringify(again.summary));
+    assert.match(JSON.stringify(again.summary), /\(GIT_INDEX_FILE\)/);
+    assert.equal(agyRuns(s).length, 0);
   });
 
   it("an edit that would move group access to another group is refused before anything is written", { skip: process.platform !== "darwin" }, async (t) => {

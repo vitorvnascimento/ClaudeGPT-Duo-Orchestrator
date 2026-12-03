@@ -474,6 +474,9 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
     if (req.runId && !existing) return invalid(`run não encontrado: ${req.runId}`);
     run = existing ?? newRun(req, cfg);
     task = newTask(req, run, store, cfg);
+    // Isolamento já fixado pelo pedido: recusa antes da avaliação (que percorre o escopo), das sondas e da reserva.
+    const inherited = task.isolation === "worktree" ? inheritedConfigRefusal() : null;
+    if (inherited) return invalid(inherited.error, [], EXIT.blocked);
     const floor = assessmentFor(req).floor;
     const changed = new Error("run alterado durante a reserva de taskKey");
     let pending: Chain | undefined;
@@ -936,10 +939,10 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
 
   // Estado base (preservado entre tentativas para que a retomada não repita mudanças).
   let alreadyModified: string[] = [];
+  // Em toda tentativa (a retomada não refaz o snapshot), antes de ler o checkout, criar a worktree ou iniciar o executor.
+  const inherited = worktreeMode ? inheritedConfigRefusal() : null;
+  if (inherited) return block(inherited.error);
   if (!task.base) {
-    // Antes de ler o checkout ou criar a worktree: o snapshot recusaria depois, com o projeto já lido e copiado.
-    const inherited = worktreeMode ? inheritedConfigRefusal() : null;
-    if (inherited) return block(inherited.error);
     const state = captureState(projectRoot, scopeRels);
     const dirtyInScope = dirtyPaths(projectRoot).filter((p) => !p.startsWith(".duo/") && inScope(p, entries));
     if (worktreeMode) {

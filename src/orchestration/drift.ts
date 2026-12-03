@@ -391,13 +391,12 @@ export function compareDrift(before: DriftSnapshot, after: DriftSnapshot, applie
     }
     for (const rel of [...a.hidden, ...b.hidden]) hidden.add(join(co, rel));
   }
-  // Junção aceita na busca de config: destino trocado, criada ou removida muda a config vista pelo caminho. Faltar num
-  // retrato cego (busca incompleta) não prova nada.
+  // Junção aceita na busca de config: destino trocado, criada ou removida muda a config vista pelo caminho. O registro
+  // só existe com a busca de config inteira (busca incompleta já deixa a conferência incompleta); falha de checkout não
+  // o invalida.
   if (before.configLinks && after.configLinks) {
     for (const link of new Set([...Object.keys(before.configLinks), ...Object.keys(after.configLinks)])) {
-      const a = before.configLinks[link], b = after.configLinks[link];
-      if ((a === undefined && before.blind) || (b === undefined && after.blind)) continue;
-      if (a !== b) changed.add(`${link} (alvo)`);
+      if (before.configLinks[link] !== after.configLinks[link]) changed.add(`${link} (alvo)`);
     }
   }
   for (const root of new Set([...Object.keys(before.roots), ...Object.keys(after.roots)])) {

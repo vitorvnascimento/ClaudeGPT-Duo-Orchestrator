@@ -1067,6 +1067,26 @@ it("F5: junção aceita que troca de destino entre os retratos aparece no drift;
   assert.ok(result.changed.includes(`${user} (alvo)`), JSON.stringify(result));
 });
 
+it("F5: junção para dentro de uma pasta própria (HOME privado) deixa a busca incompleta", () => {
+  const profile = realpathSync(tmp("duo-propria-")), app = join(profile, "AppData");
+  const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+  const home = join(env.LOCALAPPDATA, "duo", "gemini-state", "x", "home");
+  mkdirSync(join(home, "Codeium.codeium"), { recursive: true });
+  mkdirSync(join(env.APPDATA, "Code", "User"), { recursive: true });
+  const j = join(env.APPDATA, "Code", "User", "globalStorage");
+  symlinkSync(home, j, process.platform === "win32" ? "junction" : "dir");
+  const { errors } = geminiConfigRoots(env, [home]);
+  assert.ok(errors.some(e => e.includes(j) && e.includes("redirecionada")), JSON.stringify(errors));
+});
+
+it("F5: junção criada aparece no drift mesmo com checkout cego no retrato antes", () => {
+  const before = takeDriftSnapshot({ checkouts: [], configRoots: [] }), after = takeDriftSnapshot({ checkouts: [], configRoots: [] });
+  before.blind = true; // falha de git num checkout, não da busca de config
+  before.configLinks = Object.create(null) as Record<string, string>;
+  after.configLinks = Object.assign(Object.create(null) as Record<string, string>, { "/p/AppData/Roaming/J": "/p/AppData/Local/A" });
+  assert.ok(compareDrift(before, after, []).changed.includes("/p/AppData/Roaming/J (alvo)"));
+});
+
 it("F5: junção para dentro de uma base de AppData não deixa a busca incompleta; para fora, sim", () => {
   // As junções de compatibilidade do Windows (Application Data -> Local, History, Temporary Internet Files)
   const profile = realpathSync(tmp("duo-compat-")), app = join(profile, "AppData");

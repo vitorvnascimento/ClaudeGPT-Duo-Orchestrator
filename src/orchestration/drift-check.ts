@@ -60,16 +60,23 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
   // Sem conversão de caixa: o realpath nativo devolve a grafia do disco, e uma pasta NTFS sensível à caixa pode ter
   // irmãs que só diferem na caixa.
   const bases: string[] = [];
+  const under = (r: string, b: string) => r === b || r.startsWith(b.endsWith(sep) ? b : b + sep);
+  // pastas próprias (HOME privado, worktree) ficam fora da busca: uma junção para dentro delas não é coberta
+  const ownReal = own.flatMap(p => { try { return [realpathSync.native(p)]; } catch { return []; } });
   const insideBase = (path: string) => {
     try {
       const r = realpathSync.native(path);
-      if (!bases.some(b => r === b || r.startsWith(b.endsWith(sep) ? b : b + sep))) return false;
-      links[path] = r;
+      if (!bases.some(b => under(r, b)) || ownReal.some(o => under(r, o))) return false;
+      // chave pela pasta-mãe canônica: a mesma junção com a base escrita de outro jeito (c:\ ou C:\) é a mesma entrada
+      links[join(realpathSync.native(dirname(path)), basename(path))] = r;
       return true;
     } catch { return false; }
   };
-  const direct: Generator<void>[] = [], nested: { path: string; protectedPath: boolean }[] = [];
-  function* walk(dir: string, depth: number, protectedParent = false, profile = false): Generator<void> {
+  type Pending = { path: string; protectedPath: boolean };
+  const direct: Generator<void>[] = [], nested: Pending[] = [];
+  // Lista uma pasta e devolve as subpastas em `out`; o handle fecha antes de descer (sem recursão nem um handle aberto
+  // por nível, numa árvore funda e estreita). Só a base (depth 0) pausa entre entradas.
+  function* walk(dir: string, depth: number, protectedParent = false, profile = false, out: Pending[] = nested): Generator<void> {
     if (depth === 0) {
       // base ou pasta acima dela (ex.: LocalLow, AppData) trocada por junção levaria a busca a outra pasta: não conferida
       try { if (redirectedAncestor(dir)) { errors.push(`${dir}: base de config redirecionada`); return; } }
@@ -97,10 +104,7 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
             try { if (statSync(path).isDirectory() && !insideBase(path)) errors.push(`${path}: pasta redirecionada na busca de config`); }
             catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); }
           } else if (protectedPath && !containsOwn) roots.add(path);
-          else if (entry.isDirectory()) {
-            if (depth === 0) nested.push({ path, protectedPath });
-            else yield* walk(path, depth + 1, protectedPath);
-          }
+          else if (entry.isDirectory()) out.push({ path, protectedPath });
         }
       } finally { entries.closeSync(); }
     } catch (e) { if (errCode(e) !== "ENOENT") errors.push(`${dir}: ${errCode(e)}`); }
@@ -122,12 +126,18 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
   }
   let active = direct;
   while (active.length) active = active.filter(scan => !scan.next().done);
-  for (const { path, protectedPath } of nested) {
-    if (!remaining) break;
+  // Pilha explícita, em profundidade, na ordem das entradas.
+  const stack = nested.map(n => ({ ...n, first: true })).reverse();
+  while (stack.length && remaining) {
+    const { path, protectedPath, first } = stack.pop()!;
     // guardada pelo nome na primeira passada: ela ou um ancestral pode ter virado junção desde então
-    try { if (redirectedAncestor(path)) { errors.push(`${path}: pasta redirecionada na busca de config`); continue; } }
-    catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); continue; }
-    walk(path, 1, protectedPath).next(); // só o nível direto pausa entre entradas
+    if (first) {
+      try { if (redirectedAncestor(path)) { errors.push(`${path}: pasta redirecionada na busca de config`); continue; } }
+      catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); continue; }
+    }
+    const subs: Pending[] = [];
+    walk(path, 1, protectedPath, false, subs).next(); // fora da base não há pausa: uma chamada lista a pasta inteira
+    for (const sub of subs.reverse()) stack.push({ ...sub, first: false });
   }
   return { roots: [...roots].sort(), errors, links };
 }
@@ -160,8 +170,8 @@ function snapshot(task: Task, checkouts: string[], configRoots: string[], env: N
   const snap = takeDriftSnapshot({ checkouts, configRoots: roots, recheck });
   snap.errors.push(...extraErrors);
   // descoberta de raízes que falhou: as que faltarem neste retrato não contam como criadas nem removidas
-  snap.configLinks = found.links;
-  if (found.errors.length) { snap.errors.push(...found.errors); snap.blind = true; }
+  // junções só valem como prova com a busca inteira; busca incompleta já deixa a conferência incompleta
+  if (found.errors.length) { snap.errors.push(...found.errors); snap.blind = true; } else snap.configLinks = found.links;
   return { snap, roots };
 }
 
@@ -351,6 +361,12 @@ export function finishDrift(store: Store, task: Task, env: NodeJS.ProcessEnv, op
   const fresh = [...(sameRoot || !foundRoot ? [] : [foundRoot]), ...foundSiblings.filter((c) => !known.has(resolve(c)))];
   const checkouts = marker.siblingErrors ? marker.checkouts : [...new Set([...marker.checkouts, ...fresh])];
   const { snap: after } = snapshot(task, checkouts, marker.configRoots, env, found.errors, Object.keys(marker.before.roots));
+  // "Antes" gravado por uma versão sem o registro de junções (busca completa grava ao menos {}): junções e raízes que
+  // só a busca nova acha não são comparáveis; nem limpas, nem criadas.
+  if (!marker.before.configLinks && !marker.before.errors.length) {
+    marker.before.blind = true;
+    after.errors.push("retrato \"antes\" de uma versão anterior do duo: junções e raízes fundas da busca de config não comparadas");
+  }
   // Cobertura pelo alvo real: um destino visto no "antes" que ainda existe no disco tem de ter sido visto de novo (por
   // qualquer entrada). Junção removida ou redirecionada com o destino de pé = edições nele sumiriam do relatório.
   // O compareDrift pareia retratos pelo caminho da entrada: o destino só está coberto se a MESMA entrada voltou a

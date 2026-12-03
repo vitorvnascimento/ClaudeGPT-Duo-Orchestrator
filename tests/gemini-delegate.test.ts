@@ -1140,6 +1140,24 @@ describe("conferência pós-tarefa: falha fechado (revisão)", () => {
     assert.equal(fresh.pids.child, null);
   });
 
+  it("recovery of a marker written before the junction record leaves the check incomplete, not clean", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const m = startDrift(t, s.root, s.env, "attempt-old");
+    assert.ok(m.before.configLinks && !m.before.errors.length, JSON.stringify(m.before.errors));
+    delete m.before.configLinks; // marcador de uma versão anterior do duo
+    writeFileSync(marker(s, t.taskId), JSON.stringify(m));
+    t.state = "running";
+    t.pids = { bridge: deadPid(), child: deadPid() };
+    store.saveTask(t);
+    finishDrift(store, t, s.env, { executorAlive: false, recovery: true });
+    const fresh = task(s, t.taskId);
+    assert.equal(fresh.drift?.status, "complete", JSON.stringify(fresh.drift));
+    assert.equal(fresh.drift?.incomplete, true);
+    assert.deepEqual(fresh.drift?.changed, []);
+  });
+
   it("recovery with no recorded child PID keeps the check pending (executor may still be writing)", async () => {
     const s = setup();
     const store = new Store(s.root);

@@ -1,70 +1,68 @@
-// Desfazer um git apply que falhou no meio: só o que o apply fez volta; o resto fica e é relatado.
+// Depois de um git apply que falhou no meio: só volta o que sumiu; nada é apagado nem sobrescrito.
 import { strict as assert } from "node:assert";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
-import { foldersToCreate, pathStates, rollbackApply, type After, type Planned } from "../src/orchestration/control.js";
+import { pathStates, rollbackApply, type Planned } from "../src/orchestration/control.js";
 
 function repo(): string {
   const d = mkdtempSync(join(tmpdir(), "duo-rollback-"));
   spawnSync("git", ["init", "-q"], { cwd: d });
   return d;
 }
-const blob = (root: string, text: string) => spawnSync("git", ["hash-object", "-w", "--stdin"], { cwd: root, input: text, encoding: "utf8" }).stdout.trim();
-function plan(root: string, rels: string[], after: After[]): Planned[] {
+function plan(root: string, rels: string[]): Planned[] {
   const st = pathStates(root, rels, true);
-  assert.ok(!("error" in st));
-  return rels.map((rel, i) => ({ rel, abs: join(root, rel), before: st[i]!, after: after[i]!, mode: null }));
+  assert.ok(!("error" in st), JSON.stringify(st));
+  return rels.map((rel, i) => ({ rel, abs: join(root, rel), before: st[i]! }));
 }
+const posix = { skip: process.platform === "win32" };
 
 describe("rollback do apply", () => {
-  it("a file the apply removed comes back; an edit made during the apply stays and is reported", () => {
+  it("a file the apply removed comes back; an edit made meanwhile and a rewritten file stay and are reported", () => {
     const root = repo();
-    writeFileSync(join(root, "a.txt"), "a0\n"); writeFileSync(join(root, "b.txt"), "b0\n");
-    const p = plan(root, ["a.txt", "b.txt"], [{ kind: "blob", id: blob(root, "a1\n") }, { kind: "blob", id: blob(root, "b1\n") }]);
+    for (const [f, t] of [["a.txt", "a0\n"], ["b.txt", "b0\n"], ["c.txt", "c0\n"]]) writeFileSync(join(root, f!), t!);
+    const p = plan(root, ["a.txt", "b.txt", "c.txt"]);
     rmSync(join(root, "a.txt"));
     writeFileSync(join(root, "b.txt"), "edição do usuário\n");
-    const r = rollbackApply(root, p, []);
-    assert.deepEqual(r, { conflicts: ["b.txt"], lost: [] });
+    writeFileSync(join(root, "c.txt"), "c1\n");
+    assert.deepEqual(rollbackApply(root, p), { restored: ["a.txt"], changed: ["b.txt", "c.txt"], lost: [] });
     assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "a0\n");
     assert.equal(readFileSync(join(root, "b.txt"), "utf8"), "edição do usuário\n");
   });
 
-  it("a file the apply already rewrote goes back, with its mode; a mode-only change is undone", { skip: process.platform === "win32" }, () => {
+  it("a new file and a mode change are reported, never removed or undone", posix, () => {
     const root = repo();
-    writeFileSync(join(root, "a.txt"), "a0\n"); chmodSync(join(root, "a.txt"), 0o600);
     writeFileSync(join(root, "run.sh"), "echo\n"); chmodSync(join(root, "run.sh"), 0o644);
-    const p = plan(root, ["a.txt", "run.sh"], [{ kind: "blob", id: blob(root, "a1\n") }, { kind: "same" }]);
-    rmSync(join(root, "a.txt")); writeFileSync(join(root, "a.txt"), "a1\n");
-    chmodSync(join(root, "run.sh"), 0o755);
-    assert.deepEqual(rollbackApply(root, p, []), { conflicts: [], lost: [] });
-    assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "a0\n");
-    assert.equal(statSync(join(root, "a.txt")).mode & 0o777, 0o600);
-    assert.equal(statSync(join(root, "run.sh")).mode & 0o777, 0o644);
+    const p = plan(root, ["run.sh", "novo.txt"]);
+    chmodSync(join(root, "run.sh"), 0o755); writeFileSync(join(root, "novo.txt"), "n\n");
+    assert.deepEqual(rollbackApply(root, p), { restored: [], changed: ["run.sh", "novo.txt"], lost: [] });
+    assert.ok(existsSync(join(root, "novo.txt")));
   });
 
-  it("file replaced by a folder: the new child and the created folder go, the file comes back", () => {
-    const root = repo();
-    writeFileSync(join(root, "item"), "x\n");
-    const rels = ["item", "item/child"];
-    const created = foldersToCreate(root, rels);
-    const p = plan(root, rels, [{ kind: "absent" }, { kind: "blob", id: blob(root, "c\n") }]);
-    rmSync(join(root, "item")); mkdirSync(join(root, "item")); writeFileSync(join(root, "item", "child"), "c\n");
-    assert.deepEqual(rollbackApply(root, p, created), { conflicts: [], lost: [] });
-    assert.ok(lstatSync(join(root, "item")).isFile());
-    assert.equal(readFileSync(join(root, "item"), "utf8"), "x\n");
+  it("a parent folder turned into a link is never written through", posix, () => {
+    const root = repo(), fora = mkdtempSync(join(tmpdir(), "duo-fora-"));
+    mkdirSync(join(root, "d")); writeFileSync(join(root, "d", "x.txt"), "x\n");
+    const p = plan(root, ["d/x.txt"]);
+    rmSync(join(root, "d"), { recursive: true }); symlinkSync(fora, join(root, "d"));
+    const r = rollbackApply(root, p);
+    assert.deepEqual(r.restored, []);
+    assert.equal(existsSync(join(fora, "x.txt")), false);
   });
 
-  it("folder replaced by a file: the new file goes and the folder's file comes back", () => {
+  it("a parent folder that is a link refuses the backup", posix, () => {
+    const root = repo(), fora = mkdtempSync(join(tmpdir(), "duo-fora-"));
+    writeFileSync(join(fora, "segredo.txt"), "s\n"); symlinkSync(fora, join(root, "d"));
+    assert.match(JSON.stringify(pathStates(root, ["d/segredo.txt"], true)), /pasta acima é link/);
+  });
+
+  it("names with a newline or a leading quote are hashed as themselves", posix, () => {
     const root = repo();
-    mkdirSync(join(root, "item")); writeFileSync(join(root, "item", "child"), "c\n");
-    const rels = ["item/child", "item"];
-    const created = foldersToCreate(root, rels);
-    const p = plan(root, rels, [{ kind: "absent" }, { kind: "blob", id: blob(root, "x\n") }]);
-    rmSync(join(root, "item"), { recursive: true }); writeFileSync(join(root, "item"), "x\n");
-    assert.deepEqual(rollbackApply(root, p, created), { conflicts: [], lost: [] });
-    assert.equal(readFileSync(join(root, "item", "child"), "utf8"), "c\n");
+    writeFileSync(join(root, "a\nb"), "1\n"); writeFileSync(join(root, '"q'), "2\n");
+    const st = pathStates(root, ["a\nb", '"q'], false);
+    assert.ok(!("error" in st));
+    const id = (t: string) => spawnSync("git", ["hash-object", "--stdin"], { cwd: root, input: t, encoding: "utf8" }).stdout.trim();
+    assert.deepEqual(st.map((x) => (x as { id: string }).id), [id("1\n"), id("2\n")]);
   });
 });

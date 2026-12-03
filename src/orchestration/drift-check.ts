@@ -27,18 +27,17 @@ const emptyDrift = (attemptId: string, status: TaskDrift["status"], incomplete: 
 // leaderExited (Windows): o principal saiu e os descendentes não têm como ser vistos; o fim da árvore fica desconhecido.
 export const executorMaybeAlive = (child: number | null, exited = false, leaderExited = false) => !exited && (child === null || leaderExited || isPidTreeAlive(child));
 
-/** Entradas lidas na busca de raízes de config (antes e depois de cada tentativa). Esgotar = busca incompleta. */
+/** Entradas lidas na busca de raízes de config (antes e depois de cada tentativa). Esgotar = busca incompleta.
+ * Sem limite de profundidade: links e junções nunca são seguidos, então não há ciclo, e o orçamento limita o custo. */
 export const CONFIG_SCAN_BUDGET = 1_000_000;
-/** Profundidade da busca abaixo de cada base de AppData. É o escopo da busca, não uma falha: as instalações conhecidas
- * (Code\User\globalStorage\<extensão>, MSIX Packages\<pacote>\LocalCache\Roaming\...) ficam bem acima disso. */
-export const CONFIG_SCAN_DEPTH = 12;
 
 /**
  * Raízes de config reais do agy (F5), do ambiente original (antes do perfil privado): %USERPROFILE%\.gemini, as
  * pastas-ponto do perfil e os nomes de agente em qualquer nível de AppData, até os limites da descoberta.
  */
-export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = []): { roots: string[]; errors: string[] } {
+export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], budget = CONFIG_SCAN_BUDGET): { roots: string[]; errors: string[]; links: Record<string, string> } {
   const roots = new Set<string>(), errors: string[] = [];
+  const links: Record<string, string> = Object.create(null) as Record<string, string>;
   // O MSIX pode dar dois caminhos à mesma pasta. Só as pastas próprias ficam de fora, por identidade.
   const id = (p: string) => { const st = lstatSync(p, { bigint: true }); return st.ino ? `${st.dev}:${st.ino}` : resolve(p); };
   const allowed = new Set<string>(), parents = new Set<string>();
@@ -53,15 +52,21 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = []): {
       }
     } catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); }
   }
-  let remaining = CONFIG_SCAN_BUDGET;
-  // Bases de AppData percorridas por inteiro, pelo caminho real. Uma junção para dentro de uma delas (as de
-  // compatibilidade que o Windows cria em todo perfil: Application Data, History, Temporary Internet Files) não
-  // esconde nada: o destino é conferido pela própria base.
-  const fold = process.platform === "win32" ? (p: string) => p.toLowerCase() : (p: string) => p;
+  let remaining = budget;
+  // Bases de AppData percorridas por inteiro (sem limite de profundidade), pelo caminho real. Uma junção para dentro de
+  // uma delas (as de compatibilidade que o Windows cria em todo perfil: Application Data, History, Temporary Internet
+  // Files) não esconde nada: o destino é conferido pela própria base; se o orçamento acabar antes, a busca acusa. O
+  // destino aceito vai para `links`: trocá-lo entre os retratos muda a config vista pelo caminho e aparece no drift.
+  // Sem conversão de caixa: o realpath nativo devolve a grafia do disco, e uma pasta NTFS sensível à caixa pode ter
+  // irmãs que só diferem na caixa.
   const bases: string[] = [];
   const insideBase = (path: string) => {
-    try { const r = fold(realpathSync.native(path)); return bases.some(b => r === b || r.startsWith(b.endsWith(sep) ? b : b + sep)); }
-    catch { return false; }
+    try {
+      const r = realpathSync.native(path);
+      if (!bases.some(b => r === b || r.startsWith(b.endsWith(sep) ? b : b + sep))) return false;
+      links[path] = r;
+      return true;
+    } catch { return false; }
   };
   const direct: Generator<void>[] = [], nested: { path: string; protectedPath: boolean }[] = [];
   function* walk(dir: string, depth: number, protectedParent = false, profile = false): Generator<void> {
@@ -93,8 +98,7 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = []): {
             catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); }
           } else if (protectedPath && !containsOwn) roots.add(path);
           else if (entry.isDirectory()) {
-            if (depth >= CONFIG_SCAN_DEPTH) continue; // fora do escopo da busca (ver CONFIG_SCAN_DEPTH)
-            else if (depth === 0) nested.push({ path, protectedPath });
+            if (depth === 0) nested.push({ path, protectedPath });
             else yield* walk(path, depth + 1, protectedPath);
           }
         }
@@ -114,7 +118,7 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = []): {
   for (const dir of low) direct.push(walk(dir, 0));
   for (const dir of [env.APPDATA, env.LOCALAPPDATA, ...low]) {
     // base redirecionada não conta: a busca dela já sai incompleta
-    try { if (dir && !redirectedAncestor(dir)) bases.push(fold(realpathSync.native(dir))); } catch { /* ausente ou ilegível: a busca da base acusa */ }
+    try { if (dir && !redirectedAncestor(dir)) bases.push(realpathSync.native(dir)); } catch { /* ausente ou ilegível: a busca da base acusa */ }
   }
   let active = direct;
   while (active.length) active = active.filter(scan => !scan.next().done);
@@ -125,7 +129,7 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = []): {
     catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); continue; }
     walk(path, 1, protectedPath).next(); // só o nível direto pausa entre entradas
   }
-  return { roots: [...roots].sort(), errors };
+  return { roots: [...roots].sort(), errors, links };
 }
 
 /** Identidade do checkout no disco (caixa e separador canônicos, C:\repo = c:/repo); sem a pasta, só a grafia
@@ -156,6 +160,7 @@ function snapshot(task: Task, checkouts: string[], configRoots: string[], env: N
   const snap = takeDriftSnapshot({ checkouts, configRoots: roots, recheck });
   snap.errors.push(...extraErrors);
   // descoberta de raízes que falhou: as que faltarem neste retrato não contam como criadas nem removidas
+  snap.configLinks = found.links;
   if (found.errors.length) { snap.errors.push(...found.errors); snap.blind = true; }
   return { snap, roots };
 }

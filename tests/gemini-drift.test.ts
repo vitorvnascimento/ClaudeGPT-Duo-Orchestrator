@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { git, hashPathStrict } from "../src/git.js";
-import { CONFIG_SCAN_BUDGET, CONFIG_SCAN_DEPTH, geminiConfigRoots } from "../src/orchestration/drift-check.js";
+import { geminiConfigRoots } from "../src/orchestration/drift-check.js";
 import { batchByLength, compareDrift, takeDriftSnapshot } from "../src/orchestration/drift.js";
 
 let dirs: string[] = [];
@@ -1029,27 +1029,42 @@ it("F5: cache grande em Roaming preserva as raízes diretas de Local e LocalLow"
   let count = 0;
   t.mock.method(Dir.prototype, "readSync", function (this: Dir) {
     if (this.path !== cache) return read.call(this);
-    // Um cache de 50 mil entradas sem criar 50 mil arquivos na suíte.
-    if (++count <= CONFIG_SCAN_BUDGET + 1) return { name: `f${count}`, isDirectory: (): boolean => false, isSymbolicLink: (): boolean => false };
+    // Um cache maior que o orçamento (reduzido a 100 no teste) sem criar os arquivos.
+    if (++count <= 101) return { name: `f${count}`, isDirectory: (): boolean => false, isSymbolicLink: (): boolean => false };
     return null;
   });
-  const found = geminiConfigRoots(env);
+  const found = geminiConfigRoots(env, [], 100);
   for (const root of roots) assert.ok(found.roots.includes(root), root);
   assert.ok(found.errors.some(e => e.includes("limite de entradas")));
 });
 
-it("F5: pasta que não lista deixa a busca incompleta; árvore mais funda que o escopo não", () => {
+it("F5: pasta que não lista deixa a busca incompleta; árvore funda é percorrida inteira", () => {
   const profile = tmp("duo-depth-");
   const env = { USERPROFILE: profile, APPDATA: join(profile, "Roaming"), LOCALAPPDATA: join(profile, "Local") };
-  // árvore de jogo funda (Windows real): fora do escopo, sem erro; raiz dentro do escopo continua achada
-  mkdirSync(join(env.APPDATA, ...Array<string>(CONFIG_SCAN_DEPTH + 3).fill("dir"), "Gemini"), { recursive: true });
-  const inScope = join(env.APPDATA, ...Array<string>(CONFIG_SCAN_DEPTH).fill("dir"), "Gemini");
-  mkdirSync(inScope);
+  // árvore de jogo funda (Windows real): sem erro, e a raiz de agente lá embaixo continua achada
+  const deep = join(env.APPDATA, ...Array<string>(30).fill("dir"), "Gemini");
+  mkdirSync(deep, { recursive: true });
   writeFileSync(env.LOCALAPPDATA, "");
   const { errors, roots } = geminiConfigRoots(env);
   assert.ok(!errors.some(e => e.includes("profundidade")), JSON.stringify(errors));
-  assert.ok(roots.includes(inScope), JSON.stringify(roots));
+  assert.ok(roots.includes(deep), JSON.stringify(roots));
   assert.ok(errors.some(e => e.includes(env.LOCALAPPDATA) && /ENOTDIR|UNKNOWN/.test(e)));
+});
+
+it("F5: junção aceita que troca de destino entre os retratos aparece no drift; estável, não", () => {
+  const profile = realpathSync(tmp("duo-alvo-")), app = join(profile, "AppData");
+  const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+  const a = join(env.LOCALAPPDATA, "A"), b = join(env.LOCALAPPDATA, "B"), user = join(env.APPDATA, "Code", "User");
+  for (const d of [a, b, join(env.APPDATA, "Code")]) mkdirSync(d, { recursive: true });
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  symlinkSync(a, user, kind);
+  const shot = () => { const found = geminiConfigRoots(env); const s = takeDriftSnapshot({ checkouts: [], configRoots: found.roots }); s.configLinks = found.links; assert.deepEqual(found.errors, []); return s; };
+  const before = shot();
+  assert.deepEqual(compareDrift(before, shot(), []).changed, []);
+  rmSync(user);
+  symlinkSync(b, user, kind);
+  const result = compareDrift(before, shot(), []);
+  assert.ok(result.changed.includes(`${user} (alvo)`), JSON.stringify(result));
 });
 
 it("F5: junção para dentro de uma base de AppData não deixa a busca incompleta; para fora, sim", () => {

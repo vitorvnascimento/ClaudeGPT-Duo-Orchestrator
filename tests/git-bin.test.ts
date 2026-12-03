@@ -1,7 +1,7 @@
 // O git é resolvido por caminho absoluto: a conferência roda dentro de worktrees que o agente escreve, e no Windows
 // a busca padrão olha a pasta atual antes do PATH (um git.exe plantado ali seria executado pela ponte).
 import { strict as assert } from "node:assert";
-import { appendFileSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -302,6 +302,31 @@ it("F1: worktree e patch preservam ponteiros com filtros obrigatórios e diff ex
     const linkBlob = spawnSync("git", ["hash-object", "--no-filters", join(dir, "fora.md")], { cwd: repo, encoding: "utf8" }).stdout.trim();
     assert.notEqual(spawnSync("git", ["cat-file", "-e", linkBlob], { cwd: repo }).status, 0);
     rmSync(join(wt, "elo.md"));
+    // link simbólico para fora da worktree (absoluto ou com ..): recusado; o relativo de dentro dela continua valendo
+    if (process.platform !== "win32") {
+      for (const dest of [join(dir, "fora.md"), "../fora.md"]) {
+        symlinkSync(dest, join(wt, "sai.md"));
+        const out = worktreePatch(wt, "HEAD");
+        assert.equal(out.ok, false, dest);
+        assert.match(String(out.error), /link simbólico que aponta para fora.*sai\.md/);
+        rmSync(join(wt, "sai.md"));
+      }
+      // relativo que passa por um link de fora (inalterado, fora do patch): o destino físico decide
+      symlinkSync(repo, join(wt, "ext"));
+      for (const dest of ["ext/a.md", "ext/../fora.md"]) {
+        symlinkSync(dest, join(wt, "sai.md"));
+        const out = worktreePatch(wt, "HEAD", ["ext"]);
+        assert.equal(out.ok, false, dest);
+        assert.match(String(out.error), /link simbólico que aponta para fora.*sai\.md/);
+        rmSync(join(wt, "sai.md"));
+      }
+      rmSync(join(wt, "ext"));
+      symlinkSync("file.ptr", join(wt, "dentro.md"));
+      const inside = worktreePatch(wt, "HEAD");
+      assert.ok(inside.ok, inside.error);
+      assert.ok(inside.files.includes("dentro.md"), JSON.stringify(inside.files));
+      rmSync(join(wt, "dentro.md"));
+    }
     // U+FEFF no começo do nome continua no nome (sem ele seria outro arquivo)
     writeFileSync(join(wt, "\uFEFFbom.md"), "mudou\n");
     const bom = worktreePatch(wt, "HEAD");
@@ -395,6 +420,32 @@ it("pasta rastreada que virou arquivo: os filhos removidos (ENOTDIR) não travam
     const p = worktreePatch(wt, "HEAD");
     assert.ok(p.ok, p.error);
     assert.deepEqual([...p.files].sort(), ["d", "d/x.md"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("com core.symlinks=false, o destino de um link rastreado editado como arquivo comum também é conferido", { skip: process.platform === "win32" }, () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-nosymlinks-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    symlinkSync("a.md", join(repo, "l"));
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    plain("config", "core.symlinks", "false");
+    rmSync(join(wt, "l"));
+    writeFileSync(join(wt, "l"), join(dir, "fora.md"));
+    const out = worktreePatch(wt, "HEAD");
+    assert.equal(out.ok, false, out.patch);
+    assert.match(String(out.error), /link simbólico que aponta para fora.*\bl\b/);
+    writeFileSync(join(wt, "l"), "b.md");
+    const inside = worktreePatch(wt, "HEAD"); // destino ainda inexistente dentro da worktree: vale o texto
+    assert.ok(inside.ok, inside.error);
+    assert.deepEqual(inside.files, ["l"]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

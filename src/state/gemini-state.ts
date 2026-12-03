@@ -242,10 +242,11 @@ function seedConfig(home: string): void {
  * bateria rodar nela): nenhuma chamada do duo dispara a atualização. Só o valor exato "true" é aceito pelo agy. */
 export const AGY_NO_AUTO_UPDATE = { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } as const;
 
-const AGY_INHERITED = /^(AGY_|GOOGLE_|GEMINI_|NODE_OPTIONS$|NODE_V8_COVERAGE$)/i;
+const AGY_INHERITED = /^(AGY_|GOOGLE_|GEMINI_|NODE_OPTIONS$|NODE_V8_COVERAGE$|NODE_COMPILE_CACHE$|NODE_REDIRECT_WARNINGS$)/i;
 /** Ambiente de qualquer lançamento do agy: nenhuma variável AGY_/GOOGLE_/GEMINI_ herdada, de qualquer caixa (uma
  * credencial ou endpoint fora da lista fixa de cobrança também levaria o agy à API), nem NODE_OPTIONS (num lançador
- * node, um --require rodaria antes do gate do agy) nem NODE_V8_COVERAGE (o node do gate gravaria fora do perfil),
+ * node, um --require rodaria antes do gate do agy) nem NODE_V8_COVERAGE, NODE_COMPILE_CACHE ou NODE_REDIRECT_WARNINGS
+ * (o node do gate gravaria cobertura, cache ou avisos fora do perfil),
  * só o que o duo põe e o updater desligado. NODE_V8_COVERAGE vai vazio, não ausente: sem a chave, o spawn do Node
  * copia a do processo pai para o filho. */
 export function agyChildEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}, platform: NodeJS.Platform = process.platform): { env: NodeJS.ProcessEnv; removed: string[] } {
@@ -327,22 +328,27 @@ export function agyConfigAbove(startDir: string, opts: {
 } = {}): string | { reason: string } | null {
   const platform = opts.platform ?? process.platform;
   const path = process.platform === "win32" || (platform === "win32" && /^(?:[A-Za-z]:[\\/]|\\\\)/.test(startDir)) ? win32 : posix;
-  const start = path.resolve(startDir), starts = new Set([start]);
+  const start = path.resolve(startDir);
   const absent = (e: unknown) => ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
   const stat = opts.stat ?? statSync;
   try {
     // O primeiro portão da delegação (e o roteamento/doctor) olha a futura worktree, que ainda não existe: o caminho
-    // físico e os gêmeos MSIX saem da pasta existente mais próxima, com o resto do caminho por cima.
-    let existing = start;
-    for (;;) {
-      try { stat(existing); break; } catch (e) { if (!absent(e)) throw e; }
-      const up = path.dirname(existing);
-      if (up === existing) break;
-      existing = up;
-    }
-    const tail = path.relative(existing, start);
-    let physical: string | null = null;
-    try { physical = path.join((opts.realpath ?? realpathSync.native)(existing), tail); starts.add(physical); } catch (e) { if (!absent(e)) throw e; }
+    // físico de um candidato sai da pasta existente mais próxima dele, com o resto do caminho por cima.
+    const physicalOf = (p: string): string | null => {
+      let existing = p;
+      for (;;) {
+        try { stat(existing); break; } catch (e) { if (!absent(e)) throw e; }
+        const up = path.dirname(existing);
+        if (up === existing) break;
+        existing = up;
+      }
+      try { return path.join((opts.realpath ?? realpathSync.native)(existing), path.relative(existing, p)); }
+      catch (e) { if (absent(e)) return null; throw e; }
+    };
+    const physical = physicalOf(start);
+    const real = (p: string): string | null => { try { return (opts.realpath ?? realpathSync.native)(p); } catch (e) { if (absent(e)) return null; throw e; } };
+    // Pastas conferidas, cada uma e os ancestrais dela: a de cima da worktree, pelo caminho escrito e pelo físico.
+    const dirs = new Set([path.dirname(start), ...(physical ? [path.dirname(physical)] : [])]);
     if (platform === "win32") {
       const env = opts.env ?? process.env;
       const local = resolveWin32StateBase(env);
@@ -351,38 +357,44 @@ export function agyConfigAbove(startDir: string, opts: {
       const twins = new Set<string>();
       // LocalLow não tem variável: a do perfil e a irmã de LOCALAPPDATA (relocado), como a descoberta do drift
       const low = [env.USERPROFILE && path.join(env.USERPROFILE, "AppData", "LocalLow"), local && path.join(path.dirname(local), "LocalLow")];
-      // Pelo caminho escrito e pelo físico: uma junção de fora do AppData pode levar a um projeto dentro dele.
-      for (const [base, kind] of [[local, "Local"], [env.APPDATA, "Roaming"], ...[...new Set(low)].map((b) => [b, "LocalLow"] as const)] as const) for (const from of new Set([start, physical ?? start])) {
+      for (const [base, kind] of [[local, "Local"], [env.APPDATA, "Roaming"], ...[...new Set(low)].map((b) => [b, "LocalLow"] as const)] as const) {
         if (!local || !base) continue;
-        const rel = path.relative(base, from);
-        if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
+        // Toda grafia da worktree (escrita e física) contra toda grafia da base (a do ambiente e a física): uma junção
+        // de um lado ou do outro não esconde o caminho relativo que o pacote vê.
+        const rels = new Set<string>();
+        for (const b of new Set([base, real(base) ?? base])) for (const from of new Set([start, physical ?? start])) {
+          const rel = path.relative(b, from);
+          if (rel && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) rels.add(rel);
+        }
+        if (!rels.size) continue;
         let packages: string[];
         try { packages = (opts.list ?? readdirSync)(path.join(local, "Packages")); }
         catch (e) {
           if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
           return { reason: `config do agy inconclusiva: não foi possível listar Packages (${(e as NodeJS.ErrnoException).code ?? "erro"})` };
         }
-        for (const pkg of packages) {
-          // O cache do pacote pode ter só parte do caminho (a raiz do projeto, sem .duo/worktrees): sobe até a pasta
-          // mais funda que existe lá e confere os ancestrais dela.
-          let found: string | null = null, full = false;
-          // Até a raiz do cache (LocalCache\<kind>, r = "."), que é o próprio base visto pelo pacote.
-          for (let r = rel; !found; r = path.dirname(r)) {
+        for (const pkg of packages) for (const rel of rels) {
+          // A pasta mais funda do caminho que existe no cache do pacote, até a raiz dele (LocalCache\<kind>, r = "."):
+          // ela e o destino físico dela entram; nada abaixo dela é sondado (já se sabe que não existe).
+          for (let r = rel; ; r = path.dirname(r)) {
             const twin = path.join(local, "Packages", pkg, "LocalCache", kind, r);
-            try { if (stat(twin).isDirectory()) { found = path.join(twin, path.relative(r, rel)); full = r === rel; } } catch (e) { if (!absent(e)) throw e; }
+            let isDir = false;
+            try { isDir = stat(twin).isDirectory(); } catch (e) { if (!absent(e)) throw e; }
+            if (isDir) {
+              const full = r === rel; // o gêmeo da própria worktree: dela para cima, como a worktree
+              for (const d of new Set([twin, real(twin) ?? twin])) dirs.add(full ? path.dirname(d) : d);
+              if (full) twins.add(pkg); // só o gêmeo completo decide de qual pacote é a worktree
+              if (twins.size > 1) return { reason: "config do agy inconclusiva: gêmeo em mais de um pacote MSIX" };
+              break;
+            }
             if (r === ".") break;
           }
-          if (!found) continue;
-          starts.add(found); // parcial ou completo: os ancestrais dele são conferidos
-          if (!full) continue;
-          twins.add(pkg); // só o gêmeo completo decide de qual pacote é a worktree
-          if (twins.size > 1) return { reason: "config do agy inconclusiva: gêmeo em mais de um pacote MSIX" };
         }
       }
     }
     const seen = new Set<string>();
-    for (const candidate of starts) {
-      for (let dir = path.dirname(candidate); !seen.has(dir); dir = path.dirname(dir)) {
+    for (const first of dirs) {
+      for (let dir = first; !seen.has(dir); dir = path.dirname(dir)) {
         seen.add(dir);
         for (const name of CODEIUM_CONFIG_NAMES) {
           const file = path.join(dir, name);

@@ -83,11 +83,21 @@ if (duo) {
   analyzer = createTraceAnalyzer({ evidenceRoots, agyTargets: [res.f1?.script, res.f1?.path].map((p) => (readable(p) ? unredact(p) : null)), probePid: res.probePid, launches, policy: logical(tracePolicy({ ...base, runRoot: toLogical(runRoot), probeBase: toLogical(probeBase) })) });
 }
 const rl = createInterface({ input: createReadStream(csvPath, { encoding: "utf8" }), crlfDelay: Infinity });
-for await (const line of rl) analyzer.line(line);
-const r = analyzer.result();
+// Cabeçalho ilegível ou falha de leitura no meio: o trecho já lido é o rastreio confiável. Só ele decide; sem acesso
+// proibido comprovado nele, o resultado é incompleto (código 2), nunca o código 1.
+let readError = null;
+// Erro do sistema de arquivos sai só pelo código: a mensagem do Node traz o caminho, que pode ter o nome do perfil.
+try { for await (const line of rl) analyzer.line(line); } catch (e) { readError = e.code ? { message: `erro de leitura ${e.code}` } : e; }
+const r0 = analyzer.result();
+if (readError && !r0.provenHits) { console.log(`INCOMPLETO: ${readError.message}; exporte o rastreio de novo`); process.exit(2); }
+if (readError) console.log(`leitura do CSV interrompida (${readError.message}): só o trecho lido antes dela foi analisado`);
+// Depois do primeiro registro ilegível nada é atribuído ao agy com segurança (o PID pode ter sido reaproveitado).
+const after = r0.cut ? { lookups: r0.lookups.length - r0.cut.lookups, failed: r0.failed.length - r0.cut.failed, unknown: r0.unknown.length - r0.cut.unknown } : null;
+const r = r0.cut ? { ...r0, lookups: r0.lookups.slice(0, r0.cut.lookups), failed: r0.failed.slice(0, r0.cut.failed), unknown: r0.unknown.slice(0, r0.cut.unknown) } : r0;
 if (r.unseenRoots.length) {
   // A redação só conhece o perfil de quem analisa: sem confirmar o da captura, nenhum caminho é impresso.
-  console.log(`eventos lidos: ${r.rows}; lançamentos do agy: ${launchPids.length}; acessos em pasta proibida (não comprovados): ${r.hits.length}; procuras sem sucesso: ${r.lookups.length}`);
+  console.log(`eventos lidos: ${r0.rows}; lançamentos do agy: ${launchPids.length}; acessos em pasta proibida (não comprovados): ${r0.hits.length}; procuras sem sucesso: ${r0.lookups.length}`);
+  if (after && after.lookups + after.failed + after.unknown) console.log(`eventos em pasta proibida depois de registro ilegível, não atribuídos ao agy: ${after.lookups} procura(s) sem sucesso, ${after.failed} falha(s), ${after.unknown} incerto(s)`);
   // Lançamento por interpretador sem o alvo do shim nunca é confirmado, então o perfil também não: o motivo é o alvo.
   if (r.malformed) console.log(`INCOMPLETO: ${r.malformed} registro(s) ilegível(is) no CSV antes de confirmar o perfil (colunas a mais ou a menos, ou aspas sem fechar); exporte o rastreio de novo`);
   else console.log(r.interpreterUnknown ? "INCOMPLETO: o agy foi lançado por um interpretador (cmd.exe, node.exe) sem o alvo do shim gravado na captura; rode a bateria de novo com esta versão" : "INCOMPLETO: eventos dos lançamentos do agy não confirmam o perfil ou o pacote MSIX informado; analise na conta da captura (e com o --msix certo)");
@@ -104,6 +114,7 @@ if (r.hits.length > r.provenHits) {
   console.log(`acessos em pasta proibida depois de registro ilegível (não comprovados): ${r.hits.length - r.provenHits}`);
   printHits(r.hits.slice(r.provenHits));
 }
+if (after && after.lookups + after.failed + after.unknown) console.log(`eventos em pasta proibida depois de registro ilegível, não atribuídos ao agy: ${after.lookups} procura(s) sem sucesso, ${after.failed} falha(s), ${after.unknown} incerto(s)`);
 if (r.verdict === "forbidden" && r.malformed) console.log(`${r.malformed} registro(s) ilegível(is) no CSV; só os acessos anteriores ao primeiro contam como prova`);
 console.log(`eventos lidos: ${r.rows}; lançamentos do agy: ${launchPids.length}`);
 if (r.noResultColumn) console.log("o CSV não tem a coluna Result: sem ela não dá para saber se um acesso aconteceu");

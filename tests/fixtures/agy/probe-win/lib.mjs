@@ -222,7 +222,7 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
   let idx = null;
   let rows = 0;
   let resultCol = -1;
-  let width = 0, malformed = 0, pending = null, skipping = false, provenBefore = null, unseenAtCut = []; // largura do cabeçalho, registros ilegíveis, registro ainda aberto
+  let width = 0, malformed = 0, pending = null, skipping = false, provenBefore = null, unseenAtCut = [], cut = null; // largura do cabeçalho, registros ilegíveis, registro ainda aberto
   // O alvo aparece na linha de comando como argumento inteiro (entre aspas ou espaços): `cli.js.old` não é `cli.js`.
   const argsOf = (line) => {
     const out = [];
@@ -405,7 +405,7 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
     } else if (op === "Load Image" && unseenRoots.size && SUCCESS.test(result)) observeRoot(pid, path); // DLL carregada: o caminho existe
   };
   // Corte no primeiro registro ilegível: a prova (acessos e confirmação do perfil/pacote) é só a de antes dele.
-  const bad = () => { if (provenBefore === null) { provenBefore = hits.length; unseenAtCut = [...unseenRoots.keys()]; } malformed++; };
+  const bad = () => { if (provenBefore === null) { provenBefore = hits.length; unseenAtCut = [...unseenRoots.keys()]; cut = { lookups: lookups.length, failed: failed.length, unknown: unknown.length }; } malformed++; };
   return {
     line(text) {
       let raw = text.replace(/^\uFEFF/, "");
@@ -451,7 +451,7 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
       const unseen = provenBefore === null ? [...unseenRoots.keys()] : unseenAtCut;
       const provenHits = unseen.length ? 0 : provenBefore ?? hits.length;
       const verdict = provenHits ? "forbidden" : malformed || unseen.length || !idx || resultCol < 0 || unknown.length || missing.length || unlisted.size || exitedUnlisted.length || interpreterUnknown || earlyUnattributed || lostExit || childUnknown ? "incomplete" : "ok";
-      return { rows, malformed, hits, lookups, failed, unknown, missing, unlisted: [...unlisted.values(), ...exitedUnlisted].map(({ launcher, pid }) => ({ launcher, pid })), interpreterUnknown, earlyUnattributed, lostExit, childUnknown, provenHits, unseenRoots: unseen, missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
+      return { rows, malformed, hits, lookups, failed, unknown, missing, unlisted: [...unlisted.values(), ...exitedUnlisted].map(({ launcher, pid }) => ({ launcher, pid })), interpreterUnknown, earlyUnattributed, lostExit, childUnknown, provenHits, cut, unseenRoots: unseen, missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
     },
   };
 }

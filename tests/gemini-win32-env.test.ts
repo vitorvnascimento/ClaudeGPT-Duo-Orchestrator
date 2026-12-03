@@ -135,6 +135,19 @@ describe("perfil privado no Windows", () => {
     }
   });
 
+  it("um node lançado com o ambiente do agy não herda NODE_COMPILE_CACHE nem NODE_REDIRECT_WARNINGS da ponte", () => {
+    const keys = ["NODE_COMPILE_CACHE", "NODE_REDIRECT_WARNINGS"] as const;
+    const saved = keys.map((k) => process.env[k]);
+    for (const k of keys) process.env[k] = tempDir("duo-nodeenv-");
+    try {
+      const { env } = agyChildEnv(process.env);
+      const out = spawnSync(process.execPath, ["-e", `process.stdout.write(JSON.stringify(${JSON.stringify(keys)}.map((k) => process.env[k] ?? null)))`], { env, encoding: "utf8" });
+      assert.equal(out.stdout, "[null,null]", out.stderr);
+    } finally {
+      keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+    }
+  });
+
   it("no macOS a sonda --help do agy também perde credenciais AGY_/GOOGLE_ herdadas", () => {
     const d = mkdtempSync(join(tmpdir(), "duo-agy-cred-"));
     const out = join(d, "env.txt");
@@ -202,6 +215,33 @@ describe("perfil privado no Windows", () => {
     assert.equal(agyConfigAbove("D:\\link\\.duo\\worktrees\\_", { platform: "win32", env: { LOCALAPPDATA: local },
       realpath: p => p.replace(/^D:\\link/i, proj), list: () => ["Claude"], exists: p => p === config,
       stat: p => ({ isDirectory: () => p === cache + "\\proj" }) }), config);
+  });
+
+  it("gêmeo MSIX parcial que é junção: a config acima do destino físico dele também bloqueia", () => {
+    const local = "C:\\Users\\V\\AppData\\Local", cache = local + "\\Packages\\Claude\\LocalCache\\Local";
+    const config = "E:\\alvo\\codeium.yaml";
+    assert.equal(agyConfigAbove(local + "\\proj\\.duo\\worktrees\\_", { platform: "win32", env: { LOCALAPPDATA: local },
+      realpath: p => p.replace(/^.*LocalCache\\Local\\proj/i, "E:\\alvo\\proj"), list: () => ["Claude"], exists: p => p === config,
+      stat: p => { if (p === cache + "\\proj") return { isDirectory: () => true }; throw Object.assign(new Error(), { code: "ENOENT" }); } }), config);
+  });
+
+  it("LOCALAPPDATA por junção e worktree pelo caminho canônico: o cache MSIX ainda é conferido", () => {
+    const local = "C:\\Users\\V\\AppData\\Local", cache = local + "\\Packages\\Claude\\LocalCache\\Local";
+    const config = cache + "\\proj\\codeium.yaml";
+    const phys = (p: string) => p.replace(/^C:\\Users\\V\\AppData\\Local/i, "D:\\real\\Local");
+    assert.equal(agyConfigAbove("D:\\real\\Local\\proj\\.duo\\worktrees\\_", { platform: "win32", env: { LOCALAPPDATA: local },
+      realpath: phys, list: () => ["Claude"], exists: p => p === config,
+      stat: p => { if (p === cache + "\\proj") return { isDirectory: () => true }; throw Object.assign(new Error(), { code: "ENOENT" }); } }), config);
+  });
+
+  it("nada abaixo da pasta mais funda que existe no cache MSIX é sondado", () => {
+    const local = "C:\\Users\\V\\AppData\\Local";
+    const looked: string[] = [];
+    const out = agyConfigAbove(local + "\\duo\\gemini-state\\probes\\p1\\home", { platform: "win32", env: { LOCALAPPDATA: local },
+      realpath: p => p, list: () => Array.from({ length: 100 }, (_, i) => `Pkg${i}`), exists: p => { looked.push(p); return false; },
+      stat: p => { if (/LocalCache\\Local$/i.test(p)) return { isDirectory: () => true }; throw Object.assign(new Error(), { code: "ENOENT" }); } });
+    assert.equal(out, null);
+    assert.deepEqual(looked.filter((p) => /\\Packages\\[^\\]+\\LocalCache\\Local\\duo/i.test(p)), []);
   });
 
   it("pasta futura (ainda inexistente) sob um link: confere os ancestrais físicos da pasta existente mais próxima", { skip: process.platform === "win32" }, () => {

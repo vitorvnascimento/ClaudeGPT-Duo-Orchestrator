@@ -344,11 +344,16 @@ function diffMaps(a: Dict, b: Dict, same = (x?: string, y?: string) => x === y):
 }
 
 // assinatura de raiz: tipo:tamanho:mtime:ctime[:hash|?]; com conteúdo não lido num lado, valem só os metadados
+/** Link gravado sem o destino (marcador de uma build anterior, retomado depois da atualização): só os metadados do
+ * link são comparáveis, e o destino fica não verificado. */
+const legacyLink = (s?: string) => !!s && s.startsWith("l:") && s.split(":").length === 4;
+const partialSig = (x?: string, y?: string) => !!x && !!y && (x.endsWith(":?") || y.endsWith(":?") || (x.startsWith("l:") && y.startsWith("l:") && legacyLink(x) !== legacyLink(y)));
+
 function sameSig(x?: string, y?: string): boolean {
   if (x === y) return true;
   if (x?.startsWith("d") && y?.startsWith("d")) return true; // "d" e "d?" (diretório não listado)
   if (x === "?" || y === "?") return true; // metadados ilegíveis num lado: desconhecido (errors deixa incompleto)
-  if (!x || !y || !(x.endsWith(":?") || y.endsWith(":?"))) return false;
+  if (!x || !y || !partialSig(x, y)) return false;
   const meta = (s: string) => s.split(":").slice(0, 4).join(":");
   return meta(x) === meta(y);
 }
@@ -409,10 +414,10 @@ export function compareDrift(before: DriftSnapshot, after: DriftSnapshot, applie
       if ((a[rel] === undefined && unlisted(a, rel)) || (b[rel] === undefined && unlisted(b, rel))) continue;
       changed.add(abs(rel));
     }
-    for (const rel of Object.keys(a)) if (b[rel] !== undefined && (a[rel]!.endsWith("?") || b[rel]!.endsWith("?")) && sameSig(a[rel], b[rel])) unverified.add(abs(rel));
+    for (const rel of Object.keys(a)) if (b[rel] !== undefined && (a[rel]!.endsWith("?") || b[rel]!.endsWith("?") || partialSig(a[rel], b[rel])) && sameSig(a[rel], b[rel])) unverified.add(abs(rel));
   }
   const list = [...changed].sort();
   // o apply registra caminhos relativos ao checkout principal; ele não absolve o caminho (outro escritor pode ter mexido depois)
   const appliedNotes = list.flatMap((path) => applies.filter((ap) => ap.files.some((f) => normalize(resolve(ap.root, f)) === path)).map((ap) => ({ path, taskId: ap.taskId })));
-  return { changed: list, appliedNotes, hiddenUnchecked: [...hidden].sort(), unverified: [...unverified].sort(), incomplete: before.errors.length > 0 || after.errors.length > 0 };
+  return { changed: list, appliedNotes, hiddenUnchecked: [...hidden].sort(), unverified: [...unverified].sort(), incomplete: before.errors.length > 0 || after.errors.length > 0 || unverified.size > 0 };
 }

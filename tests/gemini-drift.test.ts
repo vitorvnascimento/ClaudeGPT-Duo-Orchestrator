@@ -395,6 +395,22 @@ describe("drift snapshot", () => {
     assert.deepEqual(out.unverified, []);
   });
 
+  it("a marker from before link targets were hashed leaves an unchanged linked helper unverified, not changed", { skip: process.platform === "win32" }, () => {
+    const r = repo();
+    g(r, "config", "core.hooksPath", ".git/hooks");
+    const target = join(tmp("duo-drift-helper-"), "helper.sh");
+    writeFileSync(target, "echo 1\n");
+    const link = join(r, ".git", "hooks", "helper.sh");
+    symlinkSync(target, link);
+    const before = snap([r]);
+    // Assinatura do formato anterior: só os metadados do link, sem o destino.
+    let legacy = 0;
+    for (const sigs of Object.values(before.roots)) if (sigs !== "absent") for (const [rel, sig] of Object.entries(sigs)) if (sig.startsWith("l:")) { sigs[rel] = sig.split(":").slice(0, 4).join(":"); legacy++; }
+    assert.ok(legacy > 0);
+    const out = compareDrift(before, snap([r]), []);
+    assert.deepEqual([out.changed, out.unverified.includes(link), out.incomplete], [[], true, true]);
+  });
+
   it("changes to the repository's hooks and config are reported", () => {
     const r = repo();
     g(r, "config", "core.hooksPath", ".git/hooks"); // isola de um core.hooksPath global

@@ -1383,6 +1383,67 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
     assert.match(r.message, new RegExp(t.taskId));
   });
 
+  it("cancel with an unreadable Chain still cancels the readable tasks and reports the Chain", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    t.state = "blocked";
+    t.pids = { bridge: null, child: null };
+    store.saveTask(t);
+    const broken = join(store.runDir(t.runId), "chains", "task-broken1.d");
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(join(broken, "000000000001.json"), "{");
+    // JSON válido com tentativas malformadas também é Chain ilegível, não um erro que derruba o cancel
+    const malformed = join(store.runDir(t.runId), "chains", "task-broken2.d");
+    mkdirSync(malformed, { recursive: true });
+    writeFileSync(join(malformed, "000000000001.json"), JSON.stringify({ rev: 1, attempts: [null] }));
+    const r = await cancelRun(s.root, t.runId, 0, s.env);
+    assert.equal(r.ok, false);
+    assert.match(r.message, /não foi possível ler a Chain .*task-broken1/);
+    assert.match(r.message, /task-broken2 \(tentativas malformadas\)/);
+    assert.deepEqual(r.cancelled, [t.taskId]);
+    assert.equal(task(s, t.taskId).state, "cancelled");
+  });
+
+  it("cancel stops the executor of a task whose own Chain is unreadable", { skip: process.platform === "win32" }, async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", detached: true });
+    const exited = new Promise((r) => child.once("exit", r));
+    try {
+      t.state = "blocked";
+      t.pids = { bridge: null, child: child.pid! };
+      store.saveTask(t);
+      const revs = join(store.runDir(t.runId), "chains", `${t.selection?.chainId ?? t.taskId}.d`);
+      const head = Math.max(...readdirSync(revs).map((f) => Number(f.slice(0, 12)) || 0));
+      writeFileSync(join(revs, `${String(head + 1).padStart(12, "0")}.json`), "{");
+      const r = await cancelRun(s.root, t.runId, 0, s.env);
+      assert.equal(r.ok, false);
+      assert.match(r.message, new RegExp(`não foi possível ler a Chain .*${t.taskId}`));
+      await Promise.race([exited, new Promise((_, no) => setTimeout(() => no(new Error("executor ainda vivo")), 5000))]);
+      assert.equal(store.readTask(t.runId, t.taskId)?.state, "cancelled");
+    } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* já saiu */ } }
+  });
+
+  it("cancel goes on with the run's tasks when the chains folder cannot be listed", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    t.state = "blocked";
+    t.pids = { bridge: null, child: null };
+    store.saveTask(t);
+    const chains = join(store.runDir(t.runId), "chains");
+    chmodSync(chains, 0o000);
+    try {
+      const r = await cancelRun(s.root, t.runId, 0, s.env);
+      assert.equal(r.ok, false);
+      assert.match(r.message, /não foi possível ler a Chain .*chains \(/);
+      assert.deepEqual(r.cancelled, [t.taskId]);
+    } finally { chmodSync(chains, 0o755); }
+    assert.equal(task(s, t.taskId).state, "cancelled");
+  });
+
   it("a task unreadable during the cancel loop but readable afterwards is still reported as not cancelled", async (ctx) => {
     const s = setup();
     const store = new Store(s.root);

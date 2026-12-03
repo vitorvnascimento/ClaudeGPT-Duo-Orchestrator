@@ -42,6 +42,45 @@ test("acesso depois de registro ilegível sai à parte, como não comprovado, e 
   assert.match(r.stdout, /PROIBIDO: 1 acesso/);
 });
 
+test("cabeçalho ilegível sai como INCOMPLETO (código 2), nunca como acesso comprovado", () => {
+  const res = { probePid: 50, root: "%USERPROFILE%\\AppData\\Local\\duo-probe-win\\run1", launches: [{ pid: 100, image: "agy.exe", label: "models" }] };
+  const dir = mkdtempSync(join(tmpdir(), "analyze-trace-"));
+  writeFileSync(join(dir, "t.csv"), '"Time of Day"x,"Process Name"\n');
+  writeFileSync(join(dir, "r.json"), JSON.stringify(res));
+  const r = spawnSync(process.execPath, [cli, join(dir, "t.csv"), join(dir, "r.json")], { env, encoding: "utf8" });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /INCOMPLETO: cabeçalho do CSV ilegível/);
+});
+
+test("CSV que não abre sai como INCOMPLETO pelo código do erro, sem o caminho", () => {
+  const res = { probePid: 50, root: "%USERPROFILE%\\AppData\\Local\\duo-probe-win\\run1", launches: [{ pid: 100, image: "agy.exe", label: "models" }] };
+  const dir = mkdtempSync(join(tmpdir(), "analyze-trace-"));
+  writeFileSync(join(dir, "r.json"), JSON.stringify(res));
+  const r = spawnSync(process.execPath, [cli, join(dir, "sumiu.csv"), join(dir, "r.json")], { env, encoding: "utf8" });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /INCOMPLETO: erro de leitura ENOENT/);
+  assert.doesNotMatch(r.stdout, /sumiu\.csv/);
+});
+
+test("procura sem sucesso depois de registro ilegível não é atribuída ao agy", () => {
+  const res = { probePid: 50, root: "%USERPROFILE%\\AppData\\Local\\duo-probe-win\\run1", launches: [{ pid: 100, image: "agy.exe", label: "models" }] };
+  const miss = (path) => ["09:00:01", "agy.exe", "100", "CreateFile", path, "NAME NOT FOUND", ""];
+  const r = analyze([born(50, 100), read(100, `${LOCAL}\\duo-probe-win\\run1\\home\\a`), miss(`${HOME}\\.gemini\\antes.json`), ["09:00:01", "agy.exe"], miss(`${HOME}\\.gemini\\depois.json`), died(100)], res);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /antes\.json/);
+  assert.doesNotMatch(r.stdout, /depois\.json/);
+  assert.match(r.stdout, /não atribuídos ao agy: 1 procura/);
+});
+
+test("perfil sem confirmação antes do registro ilegível: as contagens depois do corte aparecem, sem caminhos", () => {
+  const res = { probePid: 50, root: "%USERPROFILE%\\AppData\\Local\\duo-probe-win\\run1", launches: [{ pid: 100, image: "agy.exe", label: "models" }] };
+  const miss = ["09:00:01", "agy.exe", "100", "CreateFile", `${HOME}\\.gemini\\depois.json`, "NAME NOT FOUND", ""];
+  const r = analyze([born(50, 100), ["09:00:01", "agy.exe"], read(100, `${LOCAL}\\duo-probe-win\\run1\\home\\a`), miss, died(100)], res);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /não atribuídos ao agy: 1 procura/);
+  assert.doesNotMatch(r.stdout, /depois\.json/);
+});
+
 test("formato da bateria do duo (lançadores + pastas por lançamento): OK, PROIBIDO e INCOMPLETO", () => {
   const state = `${LOCAL}\\duo\\gemini-state`;
   const node = "C:\\Program Files\\nodejs\\node.exe";

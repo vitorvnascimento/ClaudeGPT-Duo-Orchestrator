@@ -325,9 +325,13 @@ export class Store {
     });
   }
   loadTask(runId: string, taskId: string): Task | null {
-    const task = readJson<Task>(join(this.taskDir(runId, taskId), "task.json"));
+    const task = this.readTask(runId, taskId);
     if (task) this.chainForTask(task);
     return task;
+  }
+  /** Só o task.json, sem ler nem criar a Chain (o cancelamento não pode depender dela). */
+  readTask(runId: string, taskId: string): Task | null {
+    return readJson<Task>(join(this.taskDir(runId, taskId), "task.json"));
   }
   chainPath(runId: string, chainId: string): string {
     if (!/^run-[a-z0-9-]{6,64}$/.test(runId) || !/^task-[a-z0-9-]{6,64}$/.test(chainId)) throw new Error("identificador de Chain inválido");
@@ -395,8 +399,18 @@ export class Store {
   listChains(runId: string): Chain[] {
     const run = this.loadRun(runId);
     if (run) this.listTasks(run); // cria somente Chains implícitas ausentes
+    return this.chainIds(runId).map((id) => this.loadChain(runId, id)).filter((c): c is Chain => c !== null);
+  }
+  /** Ids das Chains gravadas no run, sem ler o conteúdo delas. */
+  chainIds(runId: string, errors?: Set<string>): string[] {
+    return [...new Set(this.chainFiles(runId, errors).filter((f) => /^task-[a-z0-9-]{6,64}\.(json|d)$/.test(f)).map((f) => f.replace(/\.(json|d)$/, "")))];
+  }
+  /** errors: quando passado, uma pasta chains/ ilegível é anotada nele (senão, lança). */
+  private chainFiles(runId: string, errors?: Set<string>): string[] {
     const dir = join(this.runDir(runId), "chains");
-    return existsSync(dir) ? [...new Set(readdirSync(dir).filter((f) => /^task-[a-z0-9-]{6,64}\.(json|d)$/.test(f)).map((f) => f.replace(/\.(json|d)$/, "")))].map((id) => this.loadChain(runId, id)).filter((c): c is Chain => c !== null) : [];
+    if (!existsSync(dir)) return [];
+    try { return readdirSync(dir); }
+    catch (error) { if (!errors) throw error; errors.add(`chains (${(error as Error).message})`); return []; }
   }
   findTask(taskId: string): Task | null {
     if (!/^task-[a-z0-9-]{6,64}$/.test(taskId)) return null;
@@ -418,17 +432,21 @@ export class Store {
     return this.listTaskIds(run).map((id) => this.loadTask(run.runId, id)).filter((t): t is Task => t !== null);
   }
   /** Ids de toda tentativa registrada no run ou nas Chains dele, inclusive as de task ilegível. */
-  listTaskIds(run: Run): string[] {
+  /** errors: quando passado, uma Chain ilegível é anotada nele e a listagem segue com as demais (senão, lança). */
+  listTaskIds(run: Run, errors?: Set<string>): string[] {
     // Toda tentativa registrada numa Chain do run conta, mesmo que a gravação no run tenha sido interrompida:
     // cancelamento e status nunca podem perder de vista uma tentativa que pode executar.
     const ids = new Set((this.loadRun(run.runId) ?? run).taskIds);
     const dir = join(this.runDir(run.runId), "chains");
-    if (existsSync(dir)) {
-      for (const name of readdirSync(dir)) {
-        const m = /^(task-[a-z0-9-]{6,64})\.(?:json|d)$/.exec(name);
-        const chain = m ? readVersioned<Chain>(join(dir, `${m[1]}.json`)) : null;
-        for (const a of chain?.attempts ?? []) ids.add(a.taskId);
-      }
+    for (const name of this.chainFiles(run.runId, errors)) {
+      const m = /^(task-[a-z0-9-]{6,64})\.(?:json|d)$/.exec(name);
+      if (!m) continue;
+      try {
+        // Revisão com JSON válido e tentativas malformadas também é ilegível: nada dela entra pela metade.
+        const attempts = readVersioned<Chain>(join(dir, `${m[1]}.json`))?.attempts ?? [];
+        if (!Array.isArray(attempts) || attempts.some((a) => typeof a?.taskId !== "string")) throw new Error("tentativas malformadas");
+        for (const a of attempts) ids.add(a.taskId);
+      } catch (error) { if (!errors) throw error; errors.add(`${m[1]} (${(error as Error).message})`); }
     }
     return [...ids];
   }

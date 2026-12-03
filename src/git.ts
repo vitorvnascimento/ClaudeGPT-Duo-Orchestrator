@@ -662,6 +662,34 @@ export function linkIntoWorktree(root: string, wt: string, rels: string[], exclu
 }
 
 /** Patch das mudanças do worktree descartável (o índice alterado é o do worktree, não o do usuário). */
+/** O destino de um link em `rel` fica dentro de `root`, seguindo de verdade cada link (ou junção) no caminho? */
+function linkStaysInside(root: string, rel: string, dest: string): boolean {
+  if (!dest || /[\0\uFFFD]/.test(dest) || isAbsolute(dest) || winPath.isAbsolute(dest) || /^[\\/]/.test(dest)) return false;
+  try {
+    const top = realpathSync.native(root);
+    let cur = realpathSync.native(dirname(join(root, rel)));
+    const segs = dest.split(process.platform === "win32" ? /[\\/]/ : "/");
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i]!;
+      if (!seg || seg === ".") continue;
+      if (seg === "..") { cur = dirname(cur); continue; }
+      const next = join(cur, seg);
+      let link: boolean;
+      try { link = lstatSync(next).isSymbolicLink(); }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        // O resto ainda não existe: vale o texto, menos um ".." (o que vier a existir ali decide para onde ele sobe).
+        if ((code !== "ENOENT" && code !== "ENOTDIR") || segs.slice(i + 1).includes("..")) return false;
+        cur = resolve(next, ...segs.slice(i + 1));
+        break;
+      }
+      cur = link ? realpathSync.native(next) : next;
+    }
+    const inside = relative(top, cur);
+    return !!inside && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
+  } catch { return false; }
+}
+
 export function worktreePatch(wt: string, base: string, exclude: string[] = [], checkout?: string, head?: string): { ok: boolean; patch: string; patchBytes?: Buffer; files: string[]; error?: string } {
   const paths = ["--", ".", ...exclude.map((rel) => `:(exclude,literal)${rel}`)];
   // Antes do primeiro `git add`: arquivo alterado ou novo com filtro do git nunca entra cru no banco de objetos.
@@ -703,7 +731,10 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = [], 
   }
   // Hard link na worktree: o conteúdo é o de outro arquivo (talvez de fora); nunca entra no patch nem no banco de objetos.
   for (const rel of present) {
-    try { const s = lstatSync(join(wt, rel)); if (s.isFile() && s.nlink > 1) return { ok: false, patch: "", files: touched, error: `arquivo com mais de um link (hard link) na worktree: ${rel}; o patch não é gerado` }; }
+    try {
+      const s = lstatSync(join(wt, rel));
+      if (s.isFile() && s.nlink > 1) return { ok: false, patch: "", files: touched, error: `arquivo com mais de um link (hard link) na worktree: ${rel}; o patch não é gerado` };
+    }
     // ENOTDIR: a pasta virou arquivo e os filhos dela são remoções
     catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code !== "ENOENT" && code !== "ENOTDIR") throw error; }
   }
@@ -718,6 +749,20 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = [], 
   // Uma leitura só do índice: a lista conferida e o patch saem da mesma árvore, nunca de dois estados.
   const tree = git(wt, ["write-tree"]);
   if (!tree.ok) return { ok: false, patch: "", files: [], error: tree.stderr };
+  // Link simbólico novo ou alterado: o destino é o blob da árvore do patch (com core.symlinks=false o link é um arquivo
+  // comum no disco, e o modo 120000 continua no índice) e vira link no checkout do usuário. Absoluto, ou saindo da
+  // árvore pelo texto ou por um link no caminho, ele levaria um caminho autorizado para fora dela.
+  const raw = git(wt, ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", base, tree.stdout.trim(), ...paths]);
+  if (!raw.ok) return { ok: false, patch: "", files: [], error: raw.stderr };
+  const fields = raw.stdout.split("\0");
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const m = /^:\d{6} (\d{6}) [0-9a-f]+ ([0-9a-f]+) /.exec(fields[i]!);
+    if (m?.[1] !== "120000") continue;
+    const blob = git(wt, ["cat-file", "blob", m[2]!]);
+    if (!blob.ok || !linkStaysInside(wt, fields[i + 1]!, blob.stdout)) {
+      return { ok: false, patch: "", files: touched, error: `link simbólico que aponta para fora da worktree: ${fields[i + 1]}; o patch não é gerado` };
+    }
+  }
   const names = git(wt, ["diff", "--name-only", "--no-renames", "-z", base, tree.stdout.trim(), ...paths]);
   const patch = git(wt, ["diff", "--binary", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base, tree.stdout.trim(), ...paths]);
   if (!names.ok || !patch.ok) return { ok: false, patch: "", files: [], error: names.stderr || patch.stderr };

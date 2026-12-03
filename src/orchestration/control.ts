@@ -1,7 +1,7 @@
 // Comandos de controle determinísticos: cancelamento, integração de worktree, decisões e detecção de interrupção.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, fchmodSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, symlinkSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fchownSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, isPidTreeAlive, killPidTree, runQuick } from "../adapters/process.js";
@@ -312,7 +312,9 @@ export function patchChangesGitlink(patch: Buffer): boolean {
 
 /** Estado de um caminho: ausente, pasta, ou o blob dos bytes crus (link: o destino) com o modo. */
 export type PathState = null | "dir" | { id: string; mode: number; link?: Buffer };
-export type Planned = { rel: string; abs: string; before: PathState; dirModes?: Map<string, number> };
+export type Planned = { rel: string; abs: string; before: PathState; dirModes?: Map<string, DirMeta> };
+/** Acesso de uma pasta: modo, dono e grupo (o grupo de uma pasta recriada vem da pasta acima, não da original). */
+export type DirMeta = { mode: number; uid: number; gid: number };
 
 /**
  * Estado atual de cada caminho, pelos bytes crus (sem conversão de fim de linha ou filtro); com write, o conteúdo
@@ -382,7 +384,7 @@ function parents(root: string, rel: string): "ok" | "absent" | "link" | { error:
 }
 
 /** Pastas de `rel` até a raiz: cria as que faltam; null se alguma é link (ou junção) ou não é pasta. */
-function realParent(root: string, rel: string, modes: Map<string, number> = new Map()): string | null {
+function realParent(root: string, rel: string, modes: Map<string, DirMeta> = new Map()): string | null {
   const posix = process.platform !== "win32";
   let cur = root, sub = "";
   for (const seg of rel.split("/").slice(0, -1)) {
@@ -392,7 +394,7 @@ function realParent(root: string, rel: string, modes: Map<string, number> = new 
       const st = lstatSync(cur);
       if (!st.isDirectory()) return null;
       // pasta que o git já recriou com outro acesso: o arquivo não volta para dentro dela (relatado)
-      if (posix && want !== undefined && (st.mode & 0o7777) !== (want & 0o7777)) return null;
+      if (posix && want && ((st.mode & 0o7777) !== (want.mode & 0o7777) || st.uid !== want.uid || st.gid !== want.gid)) return null;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null;
       // fechada primeiro; o modo anterior vai pelo descritor, sem seguir um link que tenha tomado o lugar
@@ -400,7 +402,12 @@ function realParent(root: string, rel: string, modes: Map<string, number> = new 
         mkdirSync(cur, { mode: 0o700 });
         if (posix) {
           const fd = openSync(cur, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-          try { fchmodSync(fd, (want ?? 0o700) & 0o7777); } finally { closeSync(fd); }
+          try {
+            // dono e grupo antes de abrir o modo; sem poder devolvê-los, a pasta fica fechada e o arquivo não volta
+            const f = fstatSync(fd);
+            if (want && (f.uid !== want.uid || f.gid !== want.gid)) fchownSync(fd, want.uid, want.gid);
+            fchmodSync(fd, (want?.mode ?? 0o700) & 0o7777);
+          } finally { closeSync(fd); }
         }
       } catch { return null; }
     }
@@ -409,14 +416,14 @@ function realParent(root: string, rel: string, modes: Map<string, number> = new 
 }
 
 /** Modo de cada pasta acima dos caminhos, para recriar com o mesmo acesso a pasta que o git apaga ao esvaziar. */
-export function parentModes(root: string, rels: string[]): Map<string, number> {
-  const out = new Map<string, number>();
+export function parentModes(root: string, rels: string[]): Map<string, DirMeta> {
+  const out = new Map<string, DirMeta>();
   for (const rel of rels) {
     const segs = rel.split("/").slice(0, -1);
     for (let i = 1; i <= segs.length; i++) {
       const sub = segs.slice(0, i).join("/");
       if (out.has(sub)) continue;
-      try { const st = lstatSync(join(root, sub)); if (st.isDirectory()) out.set(sub, st.mode); } catch { break; }
+      try { const st = lstatSync(join(root, sub)); if (st.isDirectory()) out.set(sub, { mode: st.mode, uid: st.uid, gid: st.gid }); } catch { break; }
     }
   }
   return out;
@@ -523,11 +530,11 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   if (drift.length) return { ok: false, message: `arquivos do patch mudaram desde a base: ${redact(drift.join(", "))}. Rejeitado para não sobrescrever alterações.` };
   // Arquivo com filtro (git-crypt etc.) está em claro no checkout: o backup gravaria esse texto no banco de objetos.
   // A verificação só confere os que ficam (uma exclusão passa), então todo caminho do patch é conferido aqui.
-  // Todas as fontes de regra: disco, índice vivo (pela árvore dele), HEAD e o snapshot da delegação.
-  const indexTree = git(projectRoot, ["write-tree"]);
-  const filterHit = !indexTree.ok ? { error: `git write-tree: ${indexTree.stderr.trim()}` }
-    : [undefined, indexTree.stdout.trim(), head, task.base?.snapshot].filter((t, i, a) => i === 0 || (!!t && a.indexOf(t) === i))
-      .reduce<ReturnType<typeof gitFilterHit>>((hit, tree) => hit ?? gitFilterHit(projectRoot, patchFiles, false, tree ?? undefined), null);
+  // Todas as fontes de regra: disco, índice vivo (--cached), HEAD e o snapshot da delegação. Conflito fora do patch não
+  // impede; um .gitattributes em conflito o git não lê do índice, então ele recusa.
+  const filterHit = gitFilterHit(projectRoot, patchFiles) ?? gitFilterHit(projectRoot, patchFiles, false, undefined, true)
+      ?? [head, task.base?.snapshot].filter((t, i, a) => !!t && a.indexOf(t) === i)
+        .reduce<ReturnType<typeof gitFilterHit>>((hit, tree) => hit ?? gitFilterHit(projectRoot, patchFiles, false, tree!), null);
   if (filterHit) return { ok: false, message: "error" in filterHit ? `não foi possível conferir os filtros do git dos arquivos do patch: ${redact(filterHit.error)}; nada foi aplicado` : `o patch mexe num arquivo com filtro do git (filter=${filterHit.filter}): ${redact(filterHit.path)}; nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
   // Estado anterior de cada caminho no banco de objetos do repositório (fica fora dos artefatos da task, sem cópia extra).
   // Só depois da conferência (um conteúdo local que mudou não vai para lá), que se repete para valer também para o guardado.

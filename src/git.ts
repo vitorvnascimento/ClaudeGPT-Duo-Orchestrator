@@ -409,16 +409,22 @@ function configuredAttrTree(cwd: string): { tree?: string } | { error: string } 
   return { tree: id };
 }
 
-export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTree?: string): { path: string; filter: string } | { error: string } | null {
+export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTree?: string, cached = false): { path: string; filter: string } | { error: string } | null {
   if (!list.length) return null;
   // As sondas de disco/índice ignoram o attr.tree (ele esconderia o .gitattributes); a árvore configurada do próprio
   // checkout vira uma sonda à parte. Qualquer das fontes recusa o arquivo.
-  if (!baseTree) {
+  if (!baseTree && !cached) {
     const configured = configuredAttrTree(cwd);
     if ("error" in configured) return configured;
     if (configured.tree) { const hit = gitFilterHit(cwd, list, false, configured.tree); if (hit) return hit; }
   }
   const off = [...noHooks(cwd), "-c", "attr.tree="];
+  // Índice vivo: um .gitattributes em conflito o git não lê do índice (a regra dele sumiria), então recusa.
+  if (cached && !baseTree) {
+    const u = spawnSync(gitBin(), [...off, "ls-files", "-u", "-z"], { cwd, env: gitEnv(), encoding: "utf8", timeout: 60_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+    if (u.status !== 0 || u.error) return { error: `git ls-files -u: ${u.error?.message ?? u.stderr.trim()}` };
+    if (u.stdout.split("\0").some((l) => /(^|\/)\.gitattributes$/.test(l.slice(l.indexOf("\t") + 1)))) return { error: "há .gitattributes em conflito no índice; resolva o conflito antes" };
+  }
   // Sem rastreio: ele vai para o stderr, que aqui só pode trazer aviso de atributo ilegível. O Trace2 também
   // liga pela config global/de sistema (trace2.*Target); a variável de ambiente vence a config.
   const base = { ...Object.fromEntries(Object.entries(gitEnv()).filter(([key]) => !/^GIT_TRACE/i.test(key))), GIT_TRACE2: "0", GIT_TRACE2_EVENT: "0", GIT_TRACE2_PERF: "0" };
@@ -432,7 +438,7 @@ export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, 
       if (read.status !== 0 || read.error) return { error: `não foi possível conferir os atributos de filtro da base: ${read.error?.message ?? read.stderr.trim()}` };
     }
     // --all omite o atributo não especificado (um driver chamado "unspecified" não se confunde com ausência)
-    attrs = spawnSync(gitBin(), [...off, "check-attr", ...(baseTree ? ["--cached"] : []), "-z", "--stdin", "--all"], {
+    attrs = spawnSync(gitBin(), [...off, "check-attr", ...(baseTree || cached ? ["--cached"] : []), "-z", "--stdin", "--all"], {
       cwd, env, input: list.join("\0") + "\0", encoding: "utf8", timeout: 60_000, windowsHide: true,
       maxBuffer: 64 * 1024 * 1024,
     });
@@ -473,12 +479,13 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     const paths = [...allowedTracked, ...newFiles];
     // Atributos efetivos dos dois lados: a origem decide o que mudou, a worktree (com os .gitattributes copiados)
     // decide o que o `git add` sem filtros gravaria; um .gitattributes ignorado só existe na origem.
-    const filtered = (cwd: string, list: string[], worktreeOnly = false, baseTree?: string): { ok: false; error: string } | null => {
-      const hit = gitFilterHit(cwd, list, worktreeOnly, baseTree);
+    const filtered = (cwd: string, list: string[], worktreeOnly = false, baseTree?: string, cached = false): { ok: false; error: string } | null => {
+      const hit = gitFilterHit(cwd, list, worktreeOnly, baseTree, cached);
       return !hit ? null : { ok: false, error: "error" in hit ? hit.error : `arquivo com filtro do git (filter=${hit.filter}) alterado no checkout: ${hit.path}; commite ou descarte antes de delegar` };
     };
-    // Também a regra do commit-base: uma mudança local pode ter tirado a linha de filtro do .gitattributes.
-    const sourceFiltered = filtered(root, paths) ?? filtered(root, paths, false, baseCommit);
+    // Também a regra do commit-base (uma mudança local pode ter tirado a linha de filtro do .gitattributes) e a do
+    // índice vivo (regra só staged: o disco sem ela e o git então não consulta o índice).
+    const sourceFiltered = filtered(root, paths) ?? filtered(root, paths, false, undefined, true) ?? filtered(root, paths, false, baseCommit);
     if (sourceFiltered) return sourceFiltered;
     // Hard link: outro nome do mesmo arquivo pode ser um caminho negado; a cópia viraria arquivo comum legível.
     const sizes = new Map<string, number>();
@@ -731,8 +738,9 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = [], 
   // Na recusa, files ainda lista o que mudou: a retomada mostra ao executor as edições parciais.
   // O checkout do usuário também: um .gitattributes ignorado lá (fora do snapshot) ainda pede filtro para o caminho.
   // E o HEAD do projeto, quando o snapshot difere dele: uma regra tirada só no snapshot ainda vale no commit.
-  for (const [cwd, worktreeOnly, baseTree] of [[wt, false], [wt, true], [wt, false, base], ...(head && head !== base ? [[wt, false, head]] : []), ...(checkout ? [[checkout, false]] : [])] as [string, boolean, string?][]) {
-    const hit = gitFilterHit(cwd, present, worktreeOnly, baseTree);
+  // E o índice vivo do checkout: uma regra só staged lá (o disco sem ela) não aparece nas outras consultas.
+  for (const [cwd, worktreeOnly, baseTree, cached] of [[wt, false], [wt, true], [wt, false, base], ...(head && head !== base ? [[wt, false, head]] : []), ...(checkout ? [[checkout, false], [checkout, false, undefined, true]] : [])] as [string, boolean, string?, boolean?][]) {
+    const hit = gitFilterHit(cwd, present, worktreeOnly, baseTree, cached);
     if (hit) return { ok: false, patch: "", files: touched, error: "error" in hit ? hit.error : `arquivo com filtro do git (filter=${hit.filter}) alterado pelo executor: ${hit.path}; o patch não é gerado` };
   }
   // Hard link na worktree: o conteúdo é o de outro arquivo (talvez de fora); nunca entra no patch nem no banco de objetos.

@@ -370,6 +370,22 @@ describe("snapshot de worktree", () => {
       assert.match(result.error, /filter=unset.*a\.bin/);
     } finally { s.cleanup(); }
   });
+  it("snapshot recusa arquivo com regra de filtro só no índice vivo, sem gravar o texto em claro", () => {
+    const s = makeSandbox();
+    try {
+      const wt = join(s.tmp, "wt");
+      s.write("a.txt", "a\n"); s.git("add", "a.txt"); s.git("commit", "-qm", "sem regra");
+      assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+      // regra staged antes da delegação; o disco e o HEAD não a têm (e então o git não consulta o índice)
+      s.write(".gitattributes", "*.sec filter=crypt\n"); s.git("add", ".gitattributes"); s.write(".gitattributes", "# sem regra\n");
+      s.write("x.sec", "texto-claro-do-indice\n");
+      const result = worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 1024 });
+      assert.ok(!result.ok);
+      assert.match(result.error, /filter=crypt.*x\.sec/);
+      const id = childProcess.spawnSync("git", ["hash-object", "--stdin"], { cwd: s.root, input: "texto-claro-do-indice\n", encoding: "utf8" }).stdout.trim();
+      assert.notEqual(childProcess.spawnSync("git", ["cat-file", "-e", id], { cwd: s.root }).status, 0);
+    } finally { s.cleanup(); }
+  });
   it("snapshot confere os atributos da worktree: .gitattributes ignorado na origem não libera arquivo LFS", () => {
     const s = makeSandbox();
     try {

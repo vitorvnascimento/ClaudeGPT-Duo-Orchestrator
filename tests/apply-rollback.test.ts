@@ -1,6 +1,6 @@
 // Depois de um git apply que falhou no meio: só volta o que sumiu; nada é apagado nem sobrescrito.
 import { strict as assert } from "node:assert";
-import { chmodSync, existsSync, readlinkSync, statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, readlinkSync, statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -111,12 +111,39 @@ describe("rollback do apply", () => {
     assert.equal(existsSync(join(root, "priv", "x")), false);
   });
 
+  // Grupo da pasta diferente do da pasta acima (a que uma pasta nova herda): precisa de dois grupos do usuário.
+  const otherGroup = (dir: string) => (process.getgroups?.() ?? []).find((g) => g !== statSync(dir).gid);
+  const groupSkip = { skip: process.platform === "win32" || otherGroup(tmpdir()) === undefined };
+
+  it("a shared folder the apply emptied comes back with its own group before its mode", groupSkip, () => {
+    const root = repo(), g = otherGroup(root)!;
+    mkdirSync(join(root, "shared")); writeFileSync(join(root, "shared", "x"), "x\n");
+    chownSync(join(root, "shared"), process.getuid!(), g); chmodSync(join(root, "shared"), 0o770);
+    const p = plan(root, ["shared/x"]).map((e) => ({ ...e, dirModes: parentModes(root, ["shared/x"]) }));
+    rmSync(join(root, "shared"), { recursive: true });
+    assert.deepEqual(rollbackApply(root, p).restored, ["shared/x"]);
+    assert.equal(statSync(join(root, "shared")).gid, g);
+    assert.equal(statSync(join(root, "shared")).mode & 0o777, 0o770);
+  });
+
+  it("a folder the apply recreated with another group does not get the file back", groupSkip, () => {
+    const root = repo(), g = otherGroup(root)!;
+    mkdirSync(join(root, "shared")); writeFileSync(join(root, "shared", "x"), "x\n");
+    chownSync(join(root, "shared"), process.getuid!(), g); chmodSync(join(root, "shared"), 0o770);
+    const p = plan(root, ["shared/x"]).map((e) => ({ ...e, dirModes: parentModes(root, ["shared/x"]) }));
+    rmSync(join(root, "shared"), { recursive: true }); mkdirSync(join(root, "shared")); chmodSync(join(root, "shared"), 0o770);
+    assert.deepEqual(rollbackApply(root, p), { restored: [], changed: [], lost: ["shared/x"] });
+  });
+
   it("a replace ref does not change the bytes restored", () => {
     const root = repo();
     writeFileSync(join(root, "a.txt"), "original\n");
     const p = plan(root, ["a.txt"]);
     const other = spawnSync("git", ["hash-object", "-w", "--stdin"], { cwd: root, input: "substituto\n", encoding: "utf8" }).stdout.trim();
-    spawnSync("git", ["replace", (p[0]!.before as { id: string }).id, other], { cwd: root });
+    const orig = (p[0]!.before as { id: string }).id;
+    assert.equal(spawnSync("git", ["replace", orig, other], { cwd: root }).status, 0);
+    // a troca vale para o cat-file comum: só o --no-replace-objects devolve o original
+    assert.equal(spawnSync("git", ["cat-file", "blob", orig], { cwd: root, encoding: "utf8" }).stdout, "substituto\n");
     rmSync(join(root, "a.txt"));
     assert.deepEqual(rollbackApply(root, p).restored, ["a.txt"]);
     assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "original\n");

@@ -599,6 +599,31 @@ describe("delegação ao gemini", () => {
     assert.match(r.message, /filter=crypt/);
   });
 
+  // Conflito de merge (entradas em estágio 1/2 no índice) num arquivo fora do patch não impede o apply.
+  const unmerge = (s: ReturnType<typeof setup>, path: string) => {
+    const id = (t: string) => spawnSync("git", ["hash-object", "-w", "--stdin"], { cwd: s.root, input: t, encoding: "utf8" }).stdout.trim();
+    const r = spawnSync("git", ["update-index", "--index-info"], { cwd: s.root, input: `0 ${"0".repeat(40)}\t${path}\n100644 ${id("base\n")} 1\t${path}\n100644 ${id("nosso\n")} 2\t${path}\n`, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(spawnSync("git", ["ls-files", "-u"], { cwd: s.root, encoding: "utf8" }).stdout, new RegExp(path.replace(".", "\\.")));
+  };
+
+  it("a merge conflict in a file outside the patch does not block the apply", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 5;\n" }) });
+    unmerge(s, "outro.txt");
+    const r = applyTask(s.root, String(out.summary.taskId), s.env);
+    assert.equal(r.ok, true, r.message);
+  });
+
+  it("an unresolved .gitattributes in the index refuses the patch", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 6;\n" }) });
+    unmerge(s, ".gitattributes");
+    const r = applyTask(s.root, String(out.summary.taskId), s.env);
+    assert.equal(r.ok, false);
+    assert.match(r.message, /\.gitattributes em conflito/);
+  });
+
   it("a patch file changed since the base is refused before its bytes reach the object database", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 3;\n" }) });

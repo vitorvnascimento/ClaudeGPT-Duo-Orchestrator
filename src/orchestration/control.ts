@@ -320,9 +320,10 @@ export type DirMeta = { mode: number; uid: number; gid: number };
  * Estado atual de cada caminho, pelos bytes crus (sem conversão de fim de linha ou filtro); com write, o conteúdo
  * também entra no banco de objetos do repositório, de onde o rollback o restaura sem cópia extra.
  */
-export function pathStates(root: string, rels: string[], write: boolean): PathState[] | { error: string } {
+export function pathStates(root: string, rels: string[], write: boolean, refuse?: (mode: number) => boolean): PathState[] | { error: string; refused?: string[] } {
   const out: PathState[] = [];
   const files: number[] = [];
+  const refused: string[] = [];
   for (const rel of rels) {
     const abs = join(root, rel);
     // Pasta acima que é link (ou junção) levaria a leitura, e a restauração, para fora da raiz.
@@ -343,6 +344,8 @@ export function pathStates(root: string, rels: string[], write: boolean): PathSt
       if (!st.isFile()) return { error: `${rel} não é arquivo, link nem pasta` };
       // outro nome do mesmo arquivo: o rollback devolveria uma cópia independente, não o link
       if (write && st.nlink > 1) return { error: `${rel}: arquivo com mais de um link (hard link)` };
+      // a mesma observação que decide a recusa impede o backup: nada vai para o banco de objetos
+      if (refuse?.(st.mode & 0o7777)) refused.push(rel);
       out.push({ id: "", mode: st.mode, ...(process.platform !== "win32" ? { uid: st.uid, gid: st.gid } : {}) });
       files.push(out.length - 1);
     } catch (error) {
@@ -350,6 +353,7 @@ export function pathStates(root: string, rels: string[], write: boolean): PathSt
       out.push(null);
     }
   }
+  if (refused.length) return { error: "recusado", refused };
   // Caminhos como argumentos (nunca uma linha por caminho: nome com quebra de linha ou aspas seria outro arquivo), em lotes.
   for (let k = 0; k < files.length;) {
     const batch: number[] = [];
@@ -545,15 +549,20 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
       ?? [head, task.base?.snapshot].filter((t, i, a) => !!t && a.indexOf(t) === i)
         .reduce<ReturnType<typeof gitFilterHit>>((hit, tree) => hit ?? gitFilterHit(projectRoot, patchFiles, false, tree!), null);
   if (filterHit) return { ok: false, message: "error" in filterHit ? `não foi possível conferir os filtros do git dos arquivos do patch: ${redact(filterHit.error)}; nada foi aplicado` : `o patch mexe num arquivo com filtro do git (filter=${filterHit.filter}): ${redact(filterHit.path)}; nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
+  // O git recriaria um arquivo do patch mais aberto que o atual? Antes de gravar qualquer blob, e de novo na mesma
+  // leitura do backup, antes do hash-object -w (um chmod no meio não passa nem deixa blob).
+  const mask = process.platform === "win32" ? null : (() => { const m = process.umask(0o022); process.umask(m); return m; })();
+  const refusal = (hit: string[]) => `o git apply recriaria ${redact(hit.join(", "))} com acesso além do de agora (umask ${mask!.toString(8).padStart(3, "0")}); nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}`;
+  const early = mask === null ? [] : modeWidening(patchFiles.flatMap((rel) => {
+    try { const st = lstatSync(join(projectRoot, rel)); return st.isFile() ? [{ rel, mode: st.mode & 0o7777 }] : []; }
+    catch { return []; }
+  }), mask);
+  if (early.length) return { ok: false, message: refusal(early) };
   // Estado anterior de cada caminho no banco de objetos do repositório (fica fora dos artefatos da task, sem cópia extra).
   // Só depois da conferência (um conteúdo local que mudou não vai para lá), que se repete para valer também para o guardado.
-  const before = pathStates(projectRoot, patchFiles, true);
+  const before = pathStates(projectRoot, patchFiles, true, mask === null ? undefined : (mode) => widens(mode, mask));
+  if ("error" in before && before.refused) return { ok: false, message: refusal(before.refused) };
   if ("error" in before) return { ok: false, message: `não foi possível guardar o estado anterior dos arquivos do patch: ${redact(before.error)}; nada foi aplicado` };
-  if (process.platform !== "win32") {
-    const mask = process.umask(0o022); process.umask(mask);
-    const wider = modeWidening(before.map((b, i) => ({ rel: patchFiles[i]!, abs: join(projectRoot, patchFiles[i]!), before: b })), task.worktree, mask);
-    if (wider.length) return { ok: false, message: `o git apply recriaria ${redact(wider.join(", "))} com leitura ou escrita além das de agora (umask ${mask.toString(8).padStart(3, "0")}); nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
-  }
   const dirModes = parentModes(projectRoot, patchFiles);
   const plan: Planned[] = patchFiles.map((rel, i) => ({ rel, abs: join(projectRoot, rel), before: before[i]!, dirModes }));
   const late = driftOf();
@@ -612,18 +621,15 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   };
 }
 
-/** POSIX: o git recria o arquivo editado com 0666 menos o umask (um 0600 viraria 0644). Arquivo que o patch mantém e
- * cujo modo atual é mais fechado que isso, em leitura ou escrita, é listado (o apply recusa). Caminho que some na
- * worktree da tarefa é exclusão (não é recriado); sem a worktree, conta como edição. */
-export function modeWidening(plan: Planned[], worktree: string | undefined, mask: number): string[] {
-  const open = 0o666 & ~mask;
-  return plan.filter((p) => {
-    const b = p.before;
-    if (!b || b === "dir" || b.link || !(open & ~b.mode & 0o666)) return false;
-    if (!worktree) return true;
-    try { lstatSync(join(worktree, p.rel)); return true; }
-    catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
-  }).map((p) => p.rel);
+/** POSIX: o git recria o arquivo editado com 0666 (0777 se executável) menos o umask; um 0600 viraria 0644. Lista os
+ * arquivos do patch que ficariam com acesso além do atual. Exclusão conta igual (sem ler a saída do git: nome com
+ * quebra de linha ou troca de tipo no mesmo caminho não confundem a decisão). */
+export function modeWidening(files: { rel: string; mode: number }[], mask: number): string[] {
+  return files.filter(({ mode }) => widens(mode, mask)).map(({ rel }) => rel);
+}
+/** O git decide a execução pelo bit do dono (100755 vs 100644) e recria com 0777 ou 0666 menos o umask. */
+export function widens(mode: number, mask: number): boolean {
+  return ((((mode & 0o100) ? 0o777 : 0o666) & ~mask) & ~mode & 0o777) !== 0;
 }
 
 export function acceptTask(projectRoot: string, taskId: string, accepted: boolean, note: string, env: NodeJS.ProcessEnv = process.env): { ok: boolean; message: string } {

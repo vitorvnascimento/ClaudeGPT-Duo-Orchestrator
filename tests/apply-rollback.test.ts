@@ -155,15 +155,22 @@ describe("rollback do apply", () => {
     assert.equal(existsSync(join(root, "s.txt")), false);
   });
 
-  it("a kept file more private than git would recreate it is listed; a deletion and an open file are not", posix, () => {
-    const root = repo(), wt = mkdtempSync(join(tmpdir(), "duo-wt-"));
-    for (const f of ["priv.txt", "grp.txt", "open.txt", "del.txt"]) { writeFileSync(join(root, f), "x\n"); writeFileSync(join(wt, f), "y\n"); }
-    chmodSync(join(root, "priv.txt"), 0o600); chmodSync(join(root, "grp.txt"), 0o640); chmodSync(join(root, "open.txt"), 0o644); chmodSync(join(root, "del.txt"), 0o600);
-    rmSync(join(wt, "del.txt"));
-    const p = plan(root, ["priv.txt", "grp.txt", "open.txt", "del.txt"]);
-    assert.deepEqual(modeWidening(p, wt, 0o022), ["priv.txt", "grp.txt"]);
-    assert.deepEqual(modeWidening(p, wt, 0o027), ["priv.txt"]);
-    assert.deepEqual(modeWidening(p, undefined, 0o022), ["priv.txt", "grp.txt", "del.txt"], "sem a worktree, conta como edição");
+  it("a file git would recreate more open than it is now is listed, executables included", () => {
+    const files = [{ rel: "priv.txt", mode: 0o600 }, { rel: "grp.txt", mode: 0o640 }, { rel: "open.txt", mode: 0o644 },
+      { rel: "run.sh", mode: 0o744 }, { rel: "tool.sh", mode: 0o755 }, { rel: "gx.txt", mode: 0o654 }];
+    // execução pelo bit do dono, como o git: 0654 é 100644 e volta 0644 (nada alarga)
+    assert.deepEqual(modeWidening(files, 0o022), ["priv.txt", "grp.txt", "run.sh"]);
+    assert.deepEqual(modeWidening(files, 0o027), ["priv.txt", "run.sh"]);
+    assert.deepEqual(modeWidening(files, 0o077), []);
+  });
+
+  it("a mode change between the first check and the backup refuses before any blob is written", posix, () => {
+    const root = repo();
+    writeFileSync(join(root, "s.txt"), "conteudo-privado-sentinela\n"); chmodSync(join(root, "s.txt"), 0o600);
+    const r = pathStates(root, ["s.txt"], true, (mode) => (mode & 0o077) === 0);
+    assert.deepEqual(r, { error: "recusado", refused: ["s.txt"] });
+    const id = spawnSync("git", ["hash-object", "--stdin"], { cwd: root, input: "conteudo-privado-sentinela\n", encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", id], { cwd: root }).status, 0);
   });
 
   it("a file with another hard link refuses the backup", posix, () => {

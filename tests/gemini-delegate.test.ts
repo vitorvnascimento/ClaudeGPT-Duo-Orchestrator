@@ -680,15 +680,22 @@ describe("delegação ao gemini", () => {
     try {
       const r = applyTask(s.root, String(edit.summary.taskId), s.env);
       assert.equal(r.ok, false, r.message);
-      assert.match(r.message, /recriaria priv\.txt com leitura ou escrita além das de agora \(umask 022\); nada foi aplicado/);
+      assert.match(r.message, /recriaria priv\.txt com acesso além do de agora \(umask 022\); nada foi aplicado/);
       assert.equal(s.read("priv.txt"), "p0\n");
       assert.equal(statSync(join(s.root, "priv.txt")).mode & 0o777, 0o600);
-      // exclusão de um arquivo privado não recria nada: segue
+      // exclusão também recusa (sem ler nomes da saída do git); o arquivo fica
       const del = await run(s, req({ scope: { allowedPaths: ["del.txt"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "del.txt": null }) });
       assert.equal(del.summary.state, "succeeded", JSON.stringify(del.summary));
       const d = applyTask(s.root, String(del.summary.taskId), s.env);
-      assert.equal(d.ok, true, d.message);
-      assert.equal(existsSync(join(s.root, "del.txt")), false);
+      assert.equal(d.ok, false, d.message);
+      assert.equal(s.read("del.txt"), "d0\n");
+      // sem a worktree descartável o resumo do patch verificado ainda decide: a edição continua recusada
+      rmSync(String(task(s, edit.summary.taskId).worktree), { recursive: true, force: true });
+      spawnSync("git", ["worktree", "prune"], { cwd: s.root });
+      const again = applyTask(s.root, String(edit.summary.taskId), s.env);
+      assert.equal(again.ok, false, again.message);
+      assert.match(again.message, /recriaria priv\.txt/);
+      assert.equal(statSync(join(s.root, "priv.txt")).mode & 0o777, 0o600);
     } finally { process.umask(prev); }
   });
 

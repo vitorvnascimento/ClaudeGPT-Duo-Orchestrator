@@ -1,7 +1,7 @@
 // Fluxo determinístico de uma delegação: valida, aplica restrições, aciona a CLI do executor,
 // verifica o resultado de forma independente e registra estado e métricas. Não é um segundo cérebro.
 import { createHash, randomBytes } from "node:crypto";
-import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, constants as fsConstants, cpSync, fchmodSync, openSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AGY_FLAGS, CODEX_EXEC_FLAGS, CLAUDE_FLAGS, probe, probeAgy, type Capabilities } from "../adapters/capabilities.js";
 import { findModel, loadCatalog, modelKey, reportedMatchesRequested, sameBaseModel, sameModelIdentity, type Catalog, type ModelInfo } from "../adapters/catalog.js";
@@ -960,7 +960,17 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     if (!task.worktree && !existsSync(wt)) {
       // Pasta das worktrees só do dono: a cópia de um arquivo privado (modo, grupo ou pasta fechada na origem) não fica
       // ao alcance de quem não lia a origem.
-      if (process.platform !== "win32") { mkdirSync(dirname(wt), { recursive: true, mode: 0o700 }); chmodSync(dirname(wt), 0o700); }
+      if (process.platform !== "win32") {
+        // Sem seguir link: uma pasta do estado que é link levaria o chmod para fora do projeto.
+        const parent = dirname(wt);
+        for (let dir = parent; dir.startsWith(projectRoot + sep); dir = dirname(dir)) {
+          try { if (lstatSync(dir).isSymbolicLink()) return block(`a pasta de estado ${dir} é um link; remova o link antes de delegar`); }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+        }
+        mkdirSync(parent, { recursive: true, mode: 0o700 });
+        const fd = openSync(parent, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
+        try { fchmodSync(fd, 0o700); } finally { closeSync(fd); }
+      }
       const r = worktreeAdd(projectRoot, wt, task.base.head as string);
       if (!r.ok) return block(`falha ao criar worktree: ${redact(r.stderr.slice(0, 300))}`);
       const snapshot = worktreeSnapshot(projectRoot, wt, { excludePaths: ctx.excludePaths, deny: cfg.scope.deny, maxBytes: cfg.limits.maxSnapshotBytes });

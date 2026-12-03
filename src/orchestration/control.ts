@@ -574,7 +574,9 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
     // O backup guarda o conteúdo de agora no banco de objetos antes do apply.
     const access = objectAccess(projectRoot, mask);
     if ("error" in access) return { ok: false, message: `não foi possível conferir o banco de objetos: ${redact(access.error)}; nada foi aplicado` };
-    const exposed = existing.filter((f) => objectExposes({ read: reachableRead(projectRoot, f.rel, f), gid: f.gid }, access)).map((f) => f.rel);
+    // o backup guarda também o texto de um link do patch
+    const links = patchFiles.flatMap((rel) => { try { const st = lstatSync(join(projectRoot, rel)); return st.isSymbolicLink() ? [{ rel, mode: 0o644, gid: st.gid }] : []; } catch { return []; } });
+    const exposed = [...existing, ...links].filter((f) => objectExposes({ read: reachableRead(projectRoot, f.rel, f, access.outside), gid: f.gid }, access)).map((f) => f.rel);
     if (exposed.length) return { ok: false, message: `o backup no banco de objetos do git deixaria ${redact(exposed.join(", "))} legível além do arquivo de agora (umask ou core.sharedRepository); nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
   }
   // Estado anterior de cada caminho no banco de objetos do repositório (fica fora dos artefatos da task, sem cópia extra).

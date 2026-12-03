@@ -723,6 +723,18 @@ describe("delegação ao gemini", () => {
     } finally { process.umask(prev); }
   });
 
+  it("a state folder that is a link is refused before any chmod reaches outside the project", { skip: process.platform === "win32" }, async () => {
+    const s = setup();
+    const outside = mkdtempSync(join(s.tmp, "fora-"));
+    chmodSync(outside, 0o755);
+    mkdirSync(join(s.root, ".duo"), { recursive: true });
+    symlinkSync(outside, join(s.root, ".duo", "worktrees"));
+    const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) });
+    assert.notEqual(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    assert.match(JSON.stringify(out.summary), /é um link; remova o link antes de delegar/);
+    assert.equal(statSync(outside).mode & 0o777, 0o755);
+  });
+
   it("an edit that would move group access to another group is refused before anything is written", { skip: process.platform !== "darwin" }, async (t) => {
     const s = setup();
     s.write("g.txt", "g0\n"); s.git("add", "g.txt"); s.git("commit", "-qm", "grupo");

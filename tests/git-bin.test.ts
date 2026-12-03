@@ -725,7 +725,7 @@ it("um filtro só na config herdada por ambiente (GIT_CONFIG_COUNT/GIT_CONFIG_PA
     Object.assign(process.env, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.attributesFile", GIT_CONFIG_VALUE_0: attrs });
     const snap = worktreeSnapshot(repo, wt1, { deny: [], maxBytes: 1024 * 1024 });
     assert.equal(snap.ok, false);
-    assert.match("error" in snap ? snap.error : "", /config do git herdada por ambiente \(GIT_CONFIG_COUNT\)/);
+    assert.match("error" in snap ? snap.error : "", /variável do git herdada por ambiente \(GIT_CONFIG_COUNT\)/);
     const clear = spawnSync("git", ["hash-object", "--no-filters", join(repo, "segredo.txt")], { cwd: repo, encoding: "utf8" }).stdout.trim();
     assert.notEqual(spawnSync("git", ["cat-file", "-e", clear], { cwd: repo }).status, 0);
     for (const k of keys) delete process.env[k];
@@ -733,10 +733,17 @@ it("um filtro só na config herdada por ambiente (GIT_CONFIG_COUNT/GIT_CONFIG_PA
     const wt2 = join(dir, "wt2");
     assert.ok(worktreeAdd(repo, wt2, "HEAD").ok);
     writeFileSync(join(wt2, "segredo.txt"), "texto-sentinela-envcfg-wt\n");
+    process.env.GIT_CONFIG_COUNT = "0"; // nenhuma chave: não recusa
+    assert.equal(worktreePatch(wt2, "HEAD").ok, true);
+    delete process.env.GIT_CONFIG_COUNT;
+    const prevIndex = process.env.GIT_INDEX_FILE;
+    process.env.GIT_INDEX_FILE = join(dir, "indice-alternativo"); // regra de filtro só num índice alternativo
+    try { assert.match(worktreePatch(wt2, "HEAD").error ?? "", /variável do git herdada por ambiente \(GIT_INDEX_FILE\)/); }
+    finally { if (prevIndex === undefined) delete process.env.GIT_INDEX_FILE; else process.env.GIT_INDEX_FILE = prevIndex; }
     process.env.GIT_CONFIG_PARAMETERS = `'core.attributesfile'='${attrs}'`;
     const p = worktreePatch(wt2, "HEAD");
     assert.equal(p.ok, false);
-    assert.match(p.error ?? "", /config do git herdada por ambiente \(GIT_CONFIG_PARAMETERS\)/);
+    assert.match(p.error ?? "", /variável do git herdada por ambiente \(GIT_CONFIG_PARAMETERS\)/);
   } finally {
     for (const k of keys) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
     rmSync(dir, { recursive: true, force: true });
@@ -768,14 +775,14 @@ it("config herdada por ambiente recusa a conferência (macro, driver unset) sem 
     Object.assign(process.env, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.attributesFile", GIT_CONFIG_VALUE_0: attrs });
     const p = worktreePatch(wt, "HEAD");
     assert.equal(p.ok, false, "macro do ambiente com regra da base");
-    assert.match(p.error ?? "", /config do git herdada por ambiente/);
+    assert.match(p.error ?? "", /variável do git herdada por ambiente/);
     clear();
     // driver "unset" só no ambiente: -filter sai "unset" e o git não distingue
     writeFileSync(join(wt, ".gitattributes"), "segredo.txt -filter\n");
     process.env.GIT_CONFIG_PARAMETERS = `'filter.unset.clean'='cat'`;
     const u = worktreePatch(wt, "HEAD");
     assert.equal(u.ok, false, "driver unset do ambiente");
-    assert.match(u.error ?? "", /config do git herdada por ambiente/);
+    assert.match(u.error ?? "", /variável do git herdada por ambiente/);
     clear();
     // hook da config do ambiente não roda na sonda (attr.tree força o read-tree num índice temporário)
     const marker = join(dir, "hook-rodou");

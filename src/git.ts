@@ -2,7 +2,7 @@
 // ou qualquer comando que descarte alterações do usuário.
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, chmodSync, closeSync, fchmodSync, constants as fsConstants, copyFileSync, fstatSync, openSync, readSync, writeSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync, statSync, rmSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, fchmodSync, constants as fsConstants, copyFileSync, fstatSync, openSync, readSync, writeSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync, statSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, relative, sep, resolve, win32 as winPath, posix as posixPath } from "node:path";
 import { tmpdir } from "node:os";
 import { isDenied, normalizeRel } from "./permissions/scope.js";
@@ -412,8 +412,10 @@ function resolveAttrTree(cwd: string, value: string, label: string): { tree: str
  * chamada interna, mas o git do usuário a lê, e qualquer chave dela pode mudar os atributos (core.attributesFile,
  * attr.tree, core.ignoreCase, includes condicionais): a conferência de filtros recusa em vez de reproduzir uma parte. */
 function inheritedConfigRefusal(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): { error: string } | null {
-  const hit = Object.entries(env).find(([k, v]) => v && /^GIT_CONFIG_(PARAMETERS|COUNT)$/.test(platform === "win32" ? k.toUpperCase() : k));
-  return hit ? { error: `config do git herdada por ambiente (${hit[0]}) pode mudar os atributos de filtro e não é conferida; rode o duo sem ela` } : null;
+  // GIT_CONFIG_COUNT=0 não traz chave nenhuma. Índice, repositório ou worktree alternativos também mudam de onde o
+  // git do usuário lê o .gitattributes (o gitEnv os remove das sondas).
+  const hit = Object.entries(env).find(([k, v]) => { const key = platform === "win32" ? k.toUpperCase() : k; return v && (/^GIT_(CONFIG_PARAMETERS|INDEX_FILE|DIR|WORK_TREE|COMMON_DIR)$/.test(key) || (key === "GIT_CONFIG_COUNT" && !/^\s*0+\s*$/.test(v))); });
+  return hit ? { error: `variável do git herdada por ambiente (${hit[0]}) pode mudar os atributos de filtro e não é conferida; rode o duo sem ela` } : null;
 }
 
 function configuredAttrTree(cwd: string): { tree?: string } | { error: string } {
@@ -507,36 +509,50 @@ export function regroups(st: { mode: number; gid: number }, dir: { mode: number;
 }
 
 /** Leitura de grupo e de outros que o arquivo tem de fato na origem: os bits dele e o x de cada pasta acima dentro do
- * projeto (acima do projeto, a worktree e o banco ficam atrás das mesmas pastas). Pasta de outro grupo só deixa o
- * grupo do arquivo passar pelo x de outros. */
-export function reachableRead(root: string, rel: string, f: { mode: number; gid: number }): number {
+ * projeto, mais as pastas `outside` (acima do projeto que não protegem também o banco de objetos). Cota por baixo, pela
+ * classe POSIX: quem é do grupo da pasta usa o x de grupo dela (sem cair no de outros). */
+export function reachableRead(root: string, rel: string, f: { mode: number; gid: number }, outside: readonly string[] = []): number {
   let read = f.mode & 0o044;
   const segs = rel.split("/").slice(0, -1);
-  for (let i = 1; i <= segs.length && read; i++) {
-    const d = lstatSync(join(root, segs.slice(0, i).join("/")));
-    read &= ((d.mode & 0o001) ? 0o044 : 0) | (d.gid === f.gid && (d.mode & 0o010) ? 0o040 : 0);
+  const dirs = [...outside, ...segs.map((_, i) => join(root, segs.slice(0, i + 1).join("/")))];
+  for (const path of dirs) {
+    if (!read) break;
+    const d = lstatSync(path), gx = (d.mode & 0o010) !== 0, ox = (d.mode & 0o001) !== 0, same = d.gid === f.gid;
+    read &= (ox && (same || gx) ? 0o004 : 0) | ((same ? gx : gx && ox) ? 0o040 : 0);
   }
   return read;
 }
 
 /** Como um objeto solto do banco sai (blob do snapshot ou do backup do apply): 0444 menos o umask, mais o
  * core.sharedRepository, com o grupo da pasta de objetos. */
-export type ObjectAccess = { read: number; gids: number[] };
-export function objectAccess(cwd: string, mask: number): ObjectAccess | { error: string } {
+export type ObjectAccess = { read: number; gids: number[]; outside: string[] };
+/** `cwd`: o checkout cujo git grava os objetos (config dele, worktree incluída); `source`: o checkout da origem. */
+export function objectAccess(cwd: string, mask: number, source: string = cwd): ObjectAccess | { error: string } {
   const shared = runQuick(gitBin(), ["config", "--get", "core.sharedRepository"], { cwd, env: gitEnv() });
   if (!shared.ok && !(shared.code === 1 && !shared.error)) return { error: `não foi possível ler o core.sharedRepository: ${shared.error ?? shared.stderr.trim()}` };
-  const v = shared.ok ? shared.stdout.trim().toLowerCase() : "";
-  // valor desconhecido conta como o mais aberto
-  const extra = /^(|false|no|off|umask|0)$/.test(v) ? 0 : /^(group|true|yes|on|1)$/.test(v) ? 0o040 : /^0[0-7]+$/.test(v) ? parseInt(v, 8) & 0o044 : 0o044;
+  const v = shared.ok ? shared.stdout.trim().toLowerCase() : null;
+  // ausente: só o umask; chave sem valor vale group; valor desconhecido conta como o mais aberto
+  const extra = v === null || /^(false|no|off|umask|0)$/.test(v) ? 0 : /^(|group|true|yes|on|1)$/.test(v) ? 0o040 : /^0[0-7]+$/.test(v) ? parseInt(v, 8) & 0o044 : 0o044;
   const objects = runQuick(gitBin(), ["rev-parse", "--path-format=absolute", "--git-path", "objects"], { cwd, env: gitEnv() });
-  try { if (!objects.ok) throw new Error(objects.stderr.trim()); return { read: ((0o444 & ~mask) | extra) & 0o044, gids: newGids(lstatSync(objects.stdout.trim())) }; }
-  catch (error) { return { error: `não foi possível ler a pasta de objetos do git: ${(error as Error).message}` }; }
+  try {
+    if (!objects.ok) throw new Error(objects.stderr.trim());
+    const dir = objects.stdout.trim();
+    // o blob nasce em objects/xx: o grupo vem dela (as que já existem) ou, numa nova, de objects/
+    const fan = readdirSync(dir).filter((n) => /^[0-9a-f]{2}$/.test(n)).map((n) => lstatSync(join(dir, n)));
+    const gids = [...new Set([lstatSync(dir), ...fan].flatMap((d) => newGids(d)))];
+    // pastas acima da origem que não estão acima do banco (worktree ligada, .git em outro lugar) não o protegem
+    const src = realpathSync(source), obj = realpathSync(dir), outside: string[] = [];
+    for (let d = src; !(obj === d || obj.startsWith(d.endsWith(sep) ? d : d + sep)); d = dirname(d)) { outside.push(d); if (dirname(d) === d) break; }
+    return { read: ((0o444 & ~mask) | extra) & 0o044, gids, outside };
+  } catch (error) { return { error: `não foi possível ler a pasta de objetos do git: ${(error as Error).message}` }; }
 }
 /** Os bytes ficariam legíveis além da origem no banco de objetos (outros, ou outro grupo)? `read`: a leitura de grupo e
  * de outros que a origem dá de fato (reachableRead). */
-export function objectExposes(f: { read: number; gid: number }, access: ObjectAccess): boolean {
-  return (access.read & ~f.read & 0o044) !== 0
-    || ((access.read & 0o040) !== 0 && (f.read & 0o004) === 0 && access.gids.some((g) => g !== f.gid));
+export function objectExposes(f: { read: number; gid: number }, access: Pick<ObjectAccess, "read" | "gids">): boolean {
+  const og = access.read & 0o040, oo = access.read & 0o004, sg = f.read & 0o040, so = f.read & 0o004;
+  if (oo && !so) return true;
+  // com outro grupo: o grupo novo (antes "outros") e o antigo (agora "outros") não podem ganhar leitura
+  return access.gids.some((g) => g === f.gid ? !!og && !sg : (!!og && !so) || (!!oo && !sg));
 }
 
 /** O git decide a execução pelo bit do dono (100755 vs 100644) e recria com 0777 ou 0666 menos o umask. */
@@ -577,7 +593,7 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     // Hard link: outro nome do mesmo arquivo pode ser um caminho negado; a cópia viraria arquivo comum legível.
     const sizes = new Map<string, number>();
     const mask = process.platform === "win32" ? null : (() => { const m = process.umask(0o022); process.umask(m); return m; })();
-    const access = mask === null ? null : objectAccess(root, mask);
+    const access = mask === null ? null : objectAccess(wt, mask, root);
     const hardLinked = (rel: string): { ok: false; error: string } | number => {
       try {
         const st = lstatSync(join(root, rel));
@@ -585,9 +601,10 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
         // Um rastreado alterado vai para a worktree e para o banco de objetos como o git o cria (0666/0777 menos o
         // umask): os bytes locais de um arquivo mais fechado que isso ficariam abertos.
         // A cópia fica na worktree, só do dono; o blob vai para o banco de objetos, que pode ser mais aberto.
-        if (mask !== null && st.isFile()) {
+        // o texto de um link também vira blob; lê-lo só depende das pastas acima
+        if (mask !== null && (st.isFile() || st.isSymbolicLink())) {
           if ("error" in access!) return { ok: false, error: access!.error };
-          if (objectExposes({ read: reachableRead(root, rel, st), gid: st.gid }, access!)) return { ok: false, error: `o banco de objetos do git deixaria ${rel} legível além do arquivo de agora (umask ou core.sharedRepository); o snapshot é recusado` };
+          if (objectExposes({ read: reachableRead(root, rel, { mode: st.isFile() ? st.mode : 0o644, gid: st.gid }, access!.outside), gid: st.gid }, access!)) return { ok: false, error: `o banco de objetos do git deixaria ${rel} legível além do arquivo de agora (umask ou core.sharedRepository); o snapshot é recusado` };
         }
         return st.isFile() && st.nlink > 1 ? { ok: false, error: `arquivo com mais de um link (hard link) no checkout: ${rel}; o snapshot é recusado` } : st.size;
       } catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code !== "ENOENT" && code !== "ENOTDIR") throw error; return 0; }

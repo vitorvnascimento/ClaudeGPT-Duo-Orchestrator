@@ -1,12 +1,12 @@
 // Depois de um git apply que falhou no meio: só volta o que sumiu; nada é apagado nem sobrescrito.
 import { strict as assert } from "node:assert";
-import { chmodSync, chownSync, existsSync, linkSync, readlinkSync, statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, linkSync, readlinkSync, statSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import { modeWidening, parentModes, pathStates, rollbackApply, type Planned } from "../src/orchestration/control.js";
-import { objectExposes, reachableRead, regroups } from "../src/git.js";
+import { objectAccess, objectExposes, reachableRead, regroups } from "../src/git.js";
 
 function repo(): string {
   const d = mkdtempSync(join(tmpdir(), "duo-rollback-"));
@@ -178,7 +178,7 @@ describe("rollback do apply", () => {
     assert.equal(regroups({ mode: 0o604, gid: 20 }, { mode: 0o755, gid: 20 }, 0o062, "darwin", 20), false);
   });
 
-  it("a file whose bytes the object database would show beyond it is flagged (umask, sharedRepository, group)", () => {
+  it("a file whose bytes the object database would show beyond it is flagged (umask, sharedRepository, group both ways)", () => {
     const plain = { read: 0o044, gids: [20] }; // umask 022
     assert.equal(objectExposes({ read: 0o044, gid: 20 }, plain), false);
     assert.equal(objectExposes({ read: 0, gid: 20 }, plain), true); // 0600, ou 0644 numa pasta 0700
@@ -187,6 +187,24 @@ describe("rollback do apply", () => {
     assert.equal(objectExposes({ read: 0o040, gid: 20 }, group), true); // o grupo da pasta de objetos leria
     assert.equal(objectExposes({ read: 0o044, gid: 20 }, group), false); // outros já leem a origem
     assert.equal(objectExposes({ read: 0, gid: 20 }, { read: 0, gids: [80] }), false); // umask 077
+    // 0604 na origem, objeto 0404 de outro grupo: o grupo antigo vira "outros" e passa a ler
+    assert.equal(objectExposes({ read: 0o004, gid: 20 }, { read: 0o004, gids: [80] }), true);
+    assert.equal(objectExposes({ read: 0o004, gid: 20 }, { read: 0o004, gids: [20] }), false);
+  });
+
+  it("objectAccess reads a valueless sharedRepository as group and lists checkout folders that do not cover the objects", posix, () => {
+    const root = repo();
+    writeFileSync(join(root, ".git", "config"), readFileSync(join(root, ".git", "config"), "utf8") + "[core]\n\tsharedRepository\n");
+    const a = objectAccess(root, 0o077);
+    assert.ok(!("error" in a), JSON.stringify(a));
+    assert.equal(a.read, 0o040);
+    assert.deepEqual(a.outside, []);
+    spawnSync("git", ["-c", "user.name=duo", "-c", "user.email=duo@localhost", "commit", "-q", "--allow-empty", "-m", "b"], { cwd: root });
+    const linked = join(mkdtempSync(join(tmpdir(), "duo-linked-")), "wt");
+    assert.equal(spawnSync("git", ["worktree", "add", "-q", linked], { cwd: root }).status, 0);
+    const b = objectAccess(linked, 0o077);
+    assert.ok(!("error" in b), JSON.stringify(b));
+    assert.ok(b.outside.includes(realpathSync(linked)), JSON.stringify(b.outside));
   });
 
   it("the read a file really gives counts the folders above it inside the project", posix, () => {
@@ -198,6 +216,8 @@ describe("rollback do apply", () => {
     chmodSync(join(root, "fechada"), 0o750);
     assert.equal(reachableRead(root, "fechada/a.txt", { mode: 0o644, gid }), 0o040);
     assert.equal(reachableRead(root, "fechada/a.txt", { mode: 0o644, gid: gid + 1 }), 0); // pasta de outro grupo
+    chmodSync(join(root, "fechada"), 0o701); // o grupo da pasta usa o x de grupo (sem cair no de outros); outros passam
+    assert.equal(reachableRead(root, "fechada/a.txt", { mode: 0o644, gid }), 0o004);
     chmodSync(join(root, "fechada"), 0o755);
     assert.equal(reachableRead(root, "fechada/a.txt", { mode: 0o644, gid }), 0o044);
   });

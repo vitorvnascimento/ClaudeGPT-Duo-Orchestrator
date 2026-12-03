@@ -718,8 +718,10 @@ export function pruneGeminiStates(
     const gone = (e: unknown) => ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
     try { statSync(projectRoot); } catch (e) { return gone(e) ? "resumable" : "active"; }
     // Projeto acessível: só a ausência confirmada do .duo faz órfã; sem acesso ao .duo, o HOME fica.
-    try { statSync(join(projectRoot, ".duo")); }
+    // A entrada .duo é conferida sem seguir link (lstat): um .duo que é link para um volume desmontado ainda existe.
+    try { lstatSync(join(projectRoot, ".duo")); }
     catch (e) { return gone(e) ? "orphan" : "active"; }
+    try { statSync(join(projectRoot, ".duo")); } catch (e) { return gone(e) ? "resumable" : "active"; }
     return opts.classify(projectRoot, chainId);
   };
   const eligible = (cls: ChainClass, mtimeMs: number) =>

@@ -462,6 +462,13 @@ describe("delegação ao gemini", () => {
       assert.match(r.message, /destino de um link simbólico/);
       assert.equal(s.read("src/app.ts") === "export const app = 3;\n", false);
     } finally { rmSync(join(s.root, "fora")); rmSync(outside, { recursive: true, force: true }); }
+    // componente que a redação da gravação alterou: sem prova, recusa
+    t.verification!.patchLinkComponents = [`ghp_${"a".repeat(36)}`];
+    store.saveTask(t);
+    assert.match(String(store.readTask(t.runId, t.taskId)?.verification?.patchLinkComponents?.[0]), /<redacted>/);
+    assert.match(applyTask(s.root, t.taskId, s.env).message, /destino de um link simbólico/);
+    t.verification!.patchLinkComponents = [];
+    store.saveTask(t);
     const ok = applyTask(s.root, t.taskId, s.env);
     assert.ok(ok.ok, ok.message);
   });

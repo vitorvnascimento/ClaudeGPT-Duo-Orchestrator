@@ -414,6 +414,19 @@ describe("prune", () => {
     assert.deepEqual(pruneGeminiStates({ classify: () => "orphan", olderThanDays: 0 }, env), [dir]);
   });
 
+  it("a .duo that is a link to an unavailable target keeps its chain until --older-than", { skip: process.platform === "win32" }, () => {
+    const env = fakeEnv();
+    const project = tmp("duo-gs-linked-");
+    const target = tmp("duo-gs-volume-");
+    symlinkSync(target, join(project, ".duo"));
+    const dir = chainStateDir(project, "resumable", env);
+    createPrivateHome(dir, env);
+    rmSync(target, { recursive: true, force: true });
+    assert.deepEqual(pruneGeminiStates({ classify: () => "orphan" }, env), []);
+    assert.ok(existsSync(dir));
+    assert.deepEqual(pruneGeminiStates({ classify: () => "orphan", olderThanDays: 0 }, env), [dir]);
+  });
+
   it("a chain whose recorded executor child is alive counts as active", () => {
     const env = fakeEnv();
     const { dirsBy } = setupChains(env);

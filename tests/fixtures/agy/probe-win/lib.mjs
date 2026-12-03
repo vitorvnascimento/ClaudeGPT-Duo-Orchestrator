@@ -230,6 +230,91 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
   const interpreterUnknown = cover.some((c) => !c.image.startsWith("agy")) && !targets.length;
   const isAgy = (image, detail) => agyImages.has(image) && (image.startsWith("agy") || targets.some((t) => detail.toLowerCase().includes(t)));
   const unlisted = new Map(); // pid do filho → registro (Process Create e Process Start do mesmo filho contam uma vez)
+  // Eventos de um filho visto só pelo Process Start (e dos descendentes dele) até o Process Create do lançador chegar:
+  // guardados na ordem e reprocessados quando o lançamento é confirmado; sem confirmação o veredito já é incompleto.
+  const pendingRoot = new Map(); // pid → pid do filho pendente de que descende
+  const buffered = new Map(); // pid do filho pendente → linhas (células) na ordem
+  // Teto de linhas guardadas: estourar deixa o rastreio incompleto (linha descartada nunca vira "ok").
+  const MAX_BUFFERED = 200_000;
+  let bufferedRows = 0, bufferOverflow = false;
+  const pendingOf = (pid, op, detail) => {
+    if (live.has(pid)) return undefined;
+    if (unlisted.has(pid)) return pid;
+    if (pendingRoot.has(pid)) return pendingRoot.get(pid);
+    if (op !== "Process Start") return undefined;
+    const parent = /Parent PID: (\d+)/.exec(detail)?.[1];
+    return parent && !live.has(parent) ? (unlisted.has(parent) ? parent : pendingRoot.get(parent)) : undefined;
+  };
+  const handle = (cells) => {
+    const pid = cells[idx.pid];
+    const op = cells[idx.op];
+    const detail = cells[idx.detail] ?? "";
+    const path = (cells[idx.path] ?? "").replaceAll("/", "\\");
+    const result = cells[resultCol] ?? "";
+    const forbiddenHit = (origin) => {
+      if (policy(path, origin) !== "forbidden") return;
+      const ev = { time: cells[idx.time], process: cells[idx.process], pid, op, path, result };
+      (SUCCESS.test(result) ? hits : NOT_FOUND.test(result) ? lookups : KNOWN_FAILURE.test(result) ? failed : unknown).push(ev);
+    };
+    const root = pendingOf(pid, op, detail);
+    if (root !== undefined) {
+      const created = op === "Process Create" ? /\bPID: (\d+)/.exec(detail)?.[1] : op === "Process Start" ? pid : undefined;
+      if (created && created !== root) pendingRoot.set(created, root);
+      // Fim do filho pendente: um Process Create posterior com o mesmo PID é outro processo, não este.
+      if (op === "Process Exit" && pid === root && unlisted.has(root)) unlisted.get(root).exited = true;
+      if (++bufferedRows > MAX_BUFFERED) { bufferOverflow = true; return; }
+      (buffered.get(root) ?? buffered.set(root, []).get(root)).push(cells);
+      return;
+    }
+    if (op === "Process Create") {
+      const child = /\bPID: (\d+)/.exec(detail)?.[1];
+      if (child && isLauncher(pid, cells[idx.process]) && !live.has(pid)) {
+        // Process Start pode vir antes: o filho já ancorado não é "sem registro"; o que casa agora desfaz a marca.
+        if (live.has(child)) unlisted.delete(child);
+        else if (startRoot(pid, child, path)) {
+          const pend = unlisted.get(child);
+          // Só reprocessa o que é deste lançamento: mesmo lançador e processo ainda vivo. Outro processo com o mesmo PID
+          // (de outro lançador, ou já encerrado) fica sem registro e o rastreio sai incompleto.
+          if (!pend || (pend.launcher === pid && !pend.exited)) {
+            unlisted.delete(child);
+            const held = buffered.get(child) ?? [];
+            buffered.delete(child);
+            for (const [k, v] of pendingRoot) if (v === child) pendingRoot.delete(k);
+            for (const c of held) handle(c);
+          }
+        }
+        else if (isAgy(imageOf(path), detail)) unlisted.set(child, { launcher: pid, pid: child });
+      }
+      else if (child && live.has(pid)) { forbiddenHit(live.get(pid)); live.set(child, live.get(pid)); }
+      return;
+    }
+    if (op === "Process Start") {
+      const parent = /Parent PID: (\d+)/.exec(detail)?.[1];
+      // Process Start não traz o executável do pai: só o formato antigo (um lançador, a sonda) o aceita como âncora; com
+      // vários lançadores, só o Process Create do lançador certo (PID e executável) ancora o lançamento.
+      if (parent && isLauncher(parent, null) && !live.has(pid) && !live.has(parent)) {
+        if (!(!launchers && startRoot(parent, pid, cells[idx.process])) && isAgy(imageOf(cells[idx.process]), detail)) unlisted.set(pid, { launcher: parent, pid });
+      } else if (parent && live.has(parent) && !live.has(pid)) live.set(pid, live.get(parent));
+      return;
+    }
+    if (!live.has(pid)) return;
+    const origin = live.get(pid);
+    if (op === "Process Exit") {
+      if (cover[origin].pid === pid && !cover[origin].exited) cover[origin].exited = true;
+      live.delete(pid);
+      return;
+    }
+    if (!path) return;
+    // Qualquer operação com caminho proibido é evidência (inclusive Load Image e o executável de um filho); só
+    // operações de arquivo contam como cobertura de acesso a arquivos.
+    forbiddenHit(origin);
+    // Cobertura por lançamento só com operação de arquivo reconhecida: outra operação com caminho não prova que o
+    // rastreio viu os acessos a arquivo daquele lançamento.
+    if (ROOT_FS_OP.test(op)) {
+      cover[origin].fs++;
+      if (unseenRoots.size && SUCCESS.test(result)) observeRoot(pid, path);
+    } else if (op === "Load Image" && unseenRoots.size && SUCCESS.test(result)) observeRoot(pid, path); // DLL carregada: o caminho existe
+  };
   return {
     line(text) {
       const raw = text.replace(/^\uFEFF/, "");
@@ -243,53 +328,7 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
         return;
       }
       rows++;
-      const pid = cells[idx.pid];
-      const op = cells[idx.op];
-      const detail = cells[idx.detail] ?? "";
-      const path = (cells[idx.path] ?? "").replaceAll("/", "\\");
-      const result = cells[resultCol] ?? "";
-      const forbiddenHit = (origin) => {
-        if (policy(path, origin) !== "forbidden") return;
-        const ev = { time: cells[idx.time], process: cells[idx.process], pid, op, path, result };
-        (SUCCESS.test(result) ? hits : NOT_FOUND.test(result) ? lookups : KNOWN_FAILURE.test(result) ? failed : unknown).push(ev);
-      };
-      if (op === "Process Create") {
-        const child = /\bPID: (\d+)/.exec(detail)?.[1];
-        if (child && isLauncher(pid, cells[idx.process]) && !live.has(pid)) {
-          // Process Start pode vir antes: o filho já ancorado não é "sem registro"; o que casa agora desfaz a marca.
-          if (live.has(child)) unlisted.delete(child);
-          else if (startRoot(pid, child, path)) unlisted.delete(child);
-          else if (isAgy(imageOf(path), detail)) unlisted.set(child, { launcher: pid, pid: child });
-        }
-        else if (child && live.has(pid)) { forbiddenHit(live.get(pid)); live.set(child, live.get(pid)); }
-        return;
-      }
-      if (op === "Process Start") {
-        const parent = /Parent PID: (\d+)/.exec(detail)?.[1];
-        // Process Start não traz o executável do pai: só o formato antigo (um lançador, a sonda) o aceita como âncora; com
-        // vários lançadores, só o Process Create do lançador certo (PID e executável) ancora o lançamento.
-        if (parent && isLauncher(parent, null) && !live.has(pid) && !live.has(parent)) {
-          if (!(!launchers && startRoot(parent, pid, cells[idx.process])) && isAgy(imageOf(cells[idx.process]), detail)) unlisted.set(pid, { launcher: parent, pid });
-        } else if (parent && live.has(parent) && !live.has(pid)) live.set(pid, live.get(parent));
-        return;
-      }
-      if (!live.has(pid)) return;
-      const origin = live.get(pid);
-      if (op === "Process Exit") {
-        if (cover[origin].pid === pid && !cover[origin].exited) cover[origin].exited = true;
-        live.delete(pid);
-        return;
-      }
-      if (!path) return;
-      // Qualquer operação com caminho proibido é evidência (inclusive Load Image e o executável de um filho); só
-      // operações de arquivo contam como cobertura de acesso a arquivos.
-      forbiddenHit(origin);
-      // Cobertura por lançamento só com operação de arquivo reconhecida: outra operação com caminho não prova que o
-      // rastreio viu os acessos a arquivo daquele lançamento.
-      if (ROOT_FS_OP.test(op)) {
-        cover[origin].fs++;
-        if (unseenRoots.size && SUCCESS.test(result)) observeRoot(pid, path);
-      } else if (op === "Load Image" && unseenRoots.size && SUCCESS.test(result)) observeRoot(pid, path); // DLL carregada: o caminho existe
+      handle(cells);
     },
     result() {
       // Ajudante ainda vivo no fim da captura: o que ele fez depois ficou de fora.
@@ -298,8 +337,8 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
         .filter((m, i) => !(m.created && m.fs > 0 && m.exited && pendingCount(i) === 0));
       // Perfil da captura não confirmado: as pastas permitidas vêm do perfil de quem analisa, então nenhum acesso é prova.
       const provenHits = unseenRoots.size ? 0 : hits.length;
-      const verdict = provenHits ? "forbidden" : unseenRoots.size || !idx || resultCol < 0 || unknown.length || missing.length || unlisted.size || interpreterUnknown ? "incomplete" : "ok";
-      return { rows, hits, lookups, failed, unknown, missing, unlisted: [...unlisted.values()], interpreterUnknown, provenHits, unseenRoots: [...unseenRoots.keys()], missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
+      const verdict = provenHits ? "forbidden" : unseenRoots.size || !idx || resultCol < 0 || unknown.length || missing.length || unlisted.size || interpreterUnknown || bufferOverflow ? "incomplete" : "ok";
+      return { rows, hits, lookups, failed, unknown, missing, unlisted: [...unlisted.values()], interpreterUnknown, bufferOverflow, provenHits, unseenRoots: [...unseenRoots.keys()], missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
     },
   };
 }

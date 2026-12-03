@@ -487,6 +487,20 @@ describe("delegação ao gemini", () => {
     assert.notEqual(s.read("src/app.ts"), "export const app = 3;\n");
   });
 
+  it("apply integrates a tracked link stored as a file (core.symlinks=false, core.fileMode=true), like the snapshot", requiresSymlink, async () => {
+    const s = setup();
+    s.git("config", "core.symlinks", "false"); s.git("config", "core.fileMode", "true");
+    s.write("alvo.txt", "a\n"); s.write("outro.txt", "b\n"); s.write("link", "alvo.txt");
+    s.git("add", "alvo.txt", "outro.txt");
+    s.git("update-index", "--add", "--cacheinfo", `120000,${s.git("hash-object", "-w", "link").trim()},link`);
+    s.git("commit", "-qm", "link");
+    const out = await run(s, req({ scope: { allowedPaths: ["link"] } }), { FAKE_AGY_WRITES: JSON.stringify({ link: "outro.txt" }) });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    const r = applyTask(s.root, String(out.summary.taskId), s.env);
+    assert.ok(r.ok, r.message);
+    assert.equal(s.read("link"), "outro.txt");
+  });
+
   // MSIX no Windows (AppData\Local virtualizado) e /var no macOS: a mesma pasta por outro caminho.
   it("chain state is removed after apply even when the project is reached by a non-canonical path", requiresSymlink, async () => {
     const s = setup();

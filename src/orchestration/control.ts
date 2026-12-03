@@ -206,8 +206,9 @@ export function classifyGeminiChain(projectRoot: string, chainId: string): Chain
   const latest = tasks.find((t) => t.taskId === chain.latestTaskId) ?? null;
   // Dono vivo da cadeia, ou executor vivo enquanto a tentativa roda; marcas de uso são vistas pela própria limpeza.
   if ((chain.owner && isPidAlive(chain.owner.pid)) || (latest && childSignalable(latest.pids) && isPidTreeAlive(latest.pids.child!))) return "active";
-  // Só o fim do processo principal (Windows): descendentes podem seguir usando a HOME da cadeia; nunca podar.
-  if (latest?.pids.child && latest.pids.leaderExited && !latest.pids.childExited) return "active";
+  // Só o fim do processo principal (Windows), em qualquer tentativa da cadeia (a HOME é compartilhada): descendentes
+  // podem seguir usando a HOME; nunca podar.
+  if (tasks.some((t) => t.pids.child && t.pids.leaderExited && !t.pids.childExited)) return "active";
   // Só a última tentativa decide: uma anterior aplicada não encerra uma cadeia que seguiu (retomada ou retentativa).
   if (latest?.applied || latest?.accepted) return "terminal";
   // Estado persistido da cadeia: blocked e running interrompido (inclui tentativa planned) são retomáveis.
@@ -310,9 +311,14 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   if (!wsConfig.ok && wsConfig.code !== 1) return { ok: false, message: `não foi possível ler apply.whitespace: ${redact(wsConfig.stderr.trim())}; nada foi aplicado` };
   const ws = wsConfig.stdout.trim().toLowerCase();
   const wsArgs = [`--whitespace=${ws === "error" || ws === "error-all" ? ws : "nowarn"}`];
-  const check = git(projectRoot, ["apply", "--check", ...wsArgs, "-"], 60_000, patchBytes);
+  // Como no snapshot: com core.symlinks=false o link rastreado está no disco como arquivo comum, e o apply sem índice
+  // daria "wrong type"; fileMode=false faz o arquivo assumir o modo antigo do patch (o conteúdo continua conferido).
+  const symlinks = git(projectRoot, ["config", "--bool", "--get", "core.symlinks"]);
+  if (!symlinks.ok && symlinks.code !== 1) return { ok: false, message: `não foi possível ler core.symlinks: ${redact(symlinks.stderr.trim())}; nada foi aplicado` };
+  const modeArgs = symlinks.stdout.trim() === "false" ? ["-c", "core.fileMode=false"] : [];
+  const check = git(projectRoot, [...modeArgs, "apply", "--check", ...wsArgs, "-"], 60_000, patchBytes);
   if (!check.ok) return { ok: false, message: `git apply --check falhou: ${check.stderr.slice(0, 400)}` };
-  const applied = git(projectRoot, ["apply", ...wsArgs, "-"], 60_000, patchBytes);
+  const applied = git(projectRoot, [...modeArgs, "apply", ...wsArgs, "-"], 60_000, patchBytes);
   if (!applied.ok) return { ok: false, message: `git apply falhou: ${applied.stderr.slice(0, 400)}` };
   task.applied = true;
   task.appliedAt = new Date().toISOString();

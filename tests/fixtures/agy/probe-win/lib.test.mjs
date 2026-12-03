@@ -508,6 +508,31 @@ test("trace: shim por interpretador só conta como agy quando a linha de comando
   assert.deepEqual(onlyStart.unlisted.map((u) => u.pid), ["202"]);
 });
 
+test("trace duo: leitura proibida entre o Process Start e o Process Create do lançamento não some (nem a do neto)", () => {
+  const startOf = (parent, pid) => rowR("09:59:58", "agy.exe", String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${parent}, Command line: agy`);
+  const mk = () => createTraceAnalyzer({ launchers: DUO_LAUNCHERS, launches: [DUO_LAUNCHES[0]], policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [DUO_LAUNCHES[0]]) });
+  const a = mk();
+  for (const l of [HEADER_R, startOf(60, 100), read(100, "C:\\Users\\v\\.gemini\\settings.json"), bornBy(60, 100), read(100, `${L}\\probe\\duo-agy-meta-a\\x`), died(100)]) a.line(l);
+  assert.equal(a.result().verdict, "forbidden");
+  assert.deepEqual(a.result().hits.map((h) => h.pid), ["100"]);
+  const b = mk();
+  for (const l of [HEADER_R, startOf(60, 100), row("09:59:59", "agy.exe", "100", "Process Create", "C:\\x\\helper.exe", "PID: 300, Command line: helper"), read(300, "C:\\Users\\v\\.gemini\\settings.json", "09:59:59", "helper.exe"), bornBy(60, 100), read(100, `${L}\\probe\\duo-agy-meta-a\\x`), died(100)]) b.line(l);
+  assert.equal(b.result().verdict, "forbidden");
+  assert.deepEqual(b.result().hits.map((h) => h.pid), ["300"]);
+});
+
+test("trace duo: eventos guardados de outro processo com o mesmo PID (outro lançador ou já encerrado) não certificam o lançamento", () => {
+  const startOf = (parent, pid) => rowR("09:59:58", "agy.exe", String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${parent}, Command line: agy`);
+  const mk = () => createTraceAnalyzer({ launchers: DUO_LAUNCHERS, launches: [DUO_LAUNCHES[0]], policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [DUO_LAUNCHES[0]]) });
+  const ok = `${L}\\probe\\duo-agy-meta-a\\x`;
+  const other = mk(); // filho do lançador 61 lê e sai; o lançador 60 cria depois outro processo com o mesmo PID
+  for (const l of [HEADER_R, startOf(61, 100), read(100, ok), died(100), bornBy(60, 100)]) other.line(l);
+  assert.equal(other.result().verdict, "incomplete");
+  const ended = mk(); // mesmo lançador, mas o processo pendente já tinha saído
+  for (const l of [HEADER_R, startOf(60, 100), read(100, ok), died(100), bornBy(60, 100)]) ended.line(l);
+  assert.equal(ended.result().verdict, "incomplete");
+});
+
 test("trace: Process Start antes do Process Create do mesmo lançamento não vira 'sem registro' (nos dois formatos)", () => {
   const startOf = (parent, pid) => rowR("09:59:58", "agy.exe", String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${parent}, Command line: agy`);
   const legacy = createTraceAnalyzer({ probePid: PROBE, launches: [{ pid: 100, image: "agy.exe" }], policy: POLICY });

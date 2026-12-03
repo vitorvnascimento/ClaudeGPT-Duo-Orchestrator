@@ -2,7 +2,7 @@
 // limites de saída, timeout e encerramento da árvore de processos.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, win32 } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 const IS_WINDOWS = process.platform === "win32";
@@ -167,13 +167,20 @@ function groupIsAlive(child: ChildProcess): boolean {
   }
 }
 
+/** taskkill.exe pelo caminho absoluto do System32: pelo nome, o Windows podia achar uma cópia no diretório atual ou no PATH. */
+function taskkillPath(): string {
+  // Só raiz absoluta com letra de unidade: SystemRoot vazio ou relativo resolveria pelo diretório atual da ponte.
+  const root = [process.env.SystemRoot, process.env.windir].find((r) => !!r && /^[A-Za-z]:\\/.test(r)) ?? "C:\\Windows";
+  return win32.join(root, "System32", "taskkill.exe");
+}
+
 function signalTree(child: ChildProcess, sig: NodeJS.Signals): void {
   if (!live.has(child) || child.pid === undefined) return;
   if (IS_WINDOWS && (child.exitCode !== null || child.signalCode !== null)) return;
   if (!IS_WINDOWS && !groupIsAlive(child)) return;
   try {
     if (IS_WINDOWS) {
-      spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      spawnSync(taskkillPath(), ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
     } else {
       process.kill(-child.pid, sig);
     }
@@ -194,7 +201,7 @@ function signalTree(child: ChildProcess, sig: NodeJS.Signals): void {
 export function killPidTree(pid: number, sig: NodeJS.Signals = "SIGTERM"): boolean {
   try {
     if (IS_WINDOWS) {
-      const r = spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      const r = spawnSync(taskkillPath(), ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
       return r.status === 0;
     }
     try {

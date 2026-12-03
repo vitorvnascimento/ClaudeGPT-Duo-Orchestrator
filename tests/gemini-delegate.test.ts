@@ -760,9 +760,35 @@ describe("delegação ao gemini", () => {
     let again;
     try { again = await resume(s, String(out.summary.taskId), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) }, win); }
     finally { if (prev === undefined) delete process.env.GIT_INDEX_FILE; else process.env.GIT_INDEX_FILE = prev; }
-    assert.notEqual(again.summary.state, "succeeded", JSON.stringify(again.summary));
+    assert.equal(again.summary.state, "rejected", JSON.stringify(again.summary)); // antes da reserva e das sondas
     assert.match(JSON.stringify(again.summary), /\(GIT_INDEX_FILE\)/);
     assert.equal(agyRuns(s).length, 0);
+  });
+
+  it("a finished taskKey is still returned while an inherited git index refuses new work", async () => {
+    const s = setup();
+    const first = await run(s, req({ taskKey: "k-env" }), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) });
+    assert.equal(first.summary.state, "succeeded", JSON.stringify(first.summary));
+    const prev = process.env.GIT_INDEX_FILE;
+    process.env.GIT_INDEX_FILE = "";
+    let again;
+    try { again = await run(s, req({ taskKey: "k-env", runId: first.summary.runId })); }
+    finally { if (prev === undefined) delete process.env.GIT_INDEX_FILE; else process.env.GIT_INDEX_FILE = prev; }
+    assert.equal(again.summary.reused, true, JSON.stringify(again.summary));
+    assert.equal(again.summary.taskId, first.summary.taskId);
+  });
+
+  it("a target inside an untracked nested repository is refused; an unrelated nested repository is skipped", async () => {
+    const s = setup();
+    mkdirSync(join(s.root, "sub"));
+    assert.equal(spawnSync("git", ["init", "-q"], { cwd: join(s.root, "sub") }).status, 0);
+    s.write("sub/x.txt", "x\n");
+    const inside = await run(s, req({ scope: { allowedPaths: ["sub/x.txt"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "sub/x.txt": "y\n" }) });
+    assert.notEqual(inside.summary.state, "succeeded", JSON.stringify(inside.summary));
+    assert.match(JSON.stringify(inside.summary), /repositório aninhado sub\//);
+    assert.equal(agyRuns(s).length, 0);
+    const other = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) });
+    assert.equal(other.summary.state, "succeeded", JSON.stringify(other.summary));
   });
 
   it("an edit that would move group access to another group is refused before anything is written", { skip: process.platform !== "darwin" }, async (t) => {

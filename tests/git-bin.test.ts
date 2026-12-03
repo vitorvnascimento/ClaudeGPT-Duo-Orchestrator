@@ -766,7 +766,7 @@ it("repositório aninhado não rastreado fica fora da cópia do snapshot em vez 
     mkdirSync(repo);
     const g = (cwd: string, ...a: string[]) => assert.equal(spawnSync("git", a, { cwd, encoding: "utf8" }).status, 0, a.join(" "));
     g(repo, "init", "-q"); writeFileSync(join(repo, "a.txt"), "a\n"); g(repo, "add", "a.txt");
-    g(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "i");
+    g(repo, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-qm", "i");
     mkdirSync(join(repo, "sub")); g(join(repo, "sub"), "init", "-q"); writeFileSync(join(repo, "sub", "x.txt"), "x\n");
     writeFileSync(join(repo, "novo.txt"), "n\n");
     const wt = join(dir, "wt");

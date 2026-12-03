@@ -564,7 +564,7 @@ export function widens(mode: number, mask: number): boolean {
   return ((((mode & 0o100) ? 0o777 : 0o666) & ~mask) & ~mode & 0o777) !== 0;
 }
 
-export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[]; maxBytes: number; excludePaths?: readonly string[] }): { ok: true; snapshot: string | null; copiedBytes: number } | { ok: false; error: string } {
+export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[]; maxBytes: number; excludePaths?: readonly string[] }): { ok: true; snapshot: string | null; copiedBytes: number; nested: string[] } | { ok: false; error: string } {
   // Tudo é comparado com o commit da worktree (o capturado), não com o HEAD vivo do projeto: se ele já trocou, recusa
   // antes de ler qualquer conteúdo, e um HEAD que troque depois não muda a base dos diffs nem dos filtros.
   // Antes de enumerar: com checkout limpo pela visão sem as variáveis, a lista sairia vazia e nada recusaria.
@@ -582,6 +582,7 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
   if ("bad" in trackedNames || "bad" in untrackedNames) return { ok: false, error: `nome de arquivo que não é UTF-8 válido: ${"bad" in trackedNames ? trackedNames.bad : (untrackedNames as { bad: string }).bad}` };
   const trackedFiles = trackedNames.names;
   // "pasta/" é um repositório aninhado: fica fora da cópia (a conferência do Gemini o lista como não verificado)
+  const nested = untrackedNames.names.filter((rel) => allowed(rel) && rel.endsWith("/"));
   const newFiles = untrackedNames.names.filter((rel) => allowed(rel) && !rel.endsWith("/"));
   let copiedBytes = 0;
   try {
@@ -766,10 +767,10 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     if (!add.ok) return { ok: false, error: add.stderr };
     const changed = git(wt, ["diff", "--cached", "--name-only", "-z"]);
     if (!changed.ok) return { ok: false, error: changed.stderr };
-    if (!changed.stdout) return { ok: true, snapshot: null, copiedBytes };
+    if (!changed.stdout) return { ok: true, snapshot: null, copiedBytes, nested };
     const commit = git(wt, ["-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "-c", `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`, "commit", "--no-verify", "-q", "-m", "duo: snapshot"]);
     if (!commit.ok) return { ok: false, error: commit.stderr };
-    return { ok: true, snapshot: headCommit(wt), copiedBytes };
+    return { ok: true, snapshot: headCommit(wt), copiedBytes, nested };
   } catch (error) { return { ok: false, error: (error as Error).message }; }
 }
 

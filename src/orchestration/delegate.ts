@@ -444,6 +444,9 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
     }
     if (["planned", "approved", "running"].includes(task.state)) blockTask(task, "interrompida: o processo da ponte não está mais ativo");
     if (task.state !== "blocked") return invalid(`só tarefas em blocked podem ser retomadas (estado atual: ${task.state})`);
+    // Depois de assentar a tentativa anterior (mesma visão do git da base), antes da reserva, da avaliação e das sondas.
+    const inherited = task.isolation === "worktree" ? inheritedConfigRefusal() : null;
+    if (inherited) return invalid(inherited.error, [], EXIT.blocked);
     const previousOwner = chain.owner;
     let refused: DelegateOutcome | null = null;
     chain = store.updateChain(run.runId, chain.chainId, (fresh) => {
@@ -474,10 +477,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
     if (req.runId && !existing) return invalid(`run não encontrado: ${req.runId}`);
     run = existing ?? newRun(req, cfg);
     task = newTask(req, run, store, cfg);
-    // Isolamento já fixado pelo pedido: recusa antes da avaliação (que percorre o escopo), das sondas e da reserva.
-    const inherited = task.isolation === "worktree" ? inheritedConfigRefusal() : null;
-    if (inherited) return invalid(inherited.error, [], EXIT.blocked);
-    const floor = assessmentFor(req).floor;
+    let floor: ReturnType<typeof assessmentFor>["floor"] | undefined;
     const changed = new Error("run alterado durante a reserva de taskKey");
     let pending: Chain | undefined;
     // I/O fora do callback: se o run mudou, recarrega as Chains antes de decidir.
@@ -489,6 +489,11 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
         const hash = stableHash(hashable);
         const reuse = matches.find((c) => c.requestHash === hash && chainPolicy(c).succeeded);
         if (reuse) return reused(reuse);
+        // Isolamento já fixado pelo pedido: recusa antes da avaliação (que percorre o escopo), das sondas e da reserva;
+        // um resultado concluído da mesma taskKey continua sendo devolvido.
+        const inherited = task.isolation === "worktree" ? inheritedConfigRefusal() : null;
+        if (inherited) return invalid(inherited.error, [], EXIT.blocked);
+        floor ??= assessmentFor(req).floor;
         for (const prior of matches) {
           if (prior.status === "running") return invalid(`taskKey ${req.taskKey} já está em execução (${prior.latestTaskId})`);
           if (prior.status === "blocked") {
@@ -981,12 +986,16 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
       if (!r.ok) return block(`falha ao criar worktree: ${redact(r.stderr.slice(0, 300))}`);
       const snapshot = worktreeSnapshot(projectRoot, wt, { excludePaths: ctx.excludePaths, deny: cfg.scope.deny, maxBytes: cfg.limits.maxSnapshotBytes });
       const drift = !snapshot.ok ? [] : diffStates(projectRoot, baseState(task), scopeRels).changed.filter((rel) => !rel.startsWith(".duo/") && inScope(rel, entries));
-      if (!snapshot.ok || headCommit(projectRoot) !== task.base.head || drift.length) {
+      // Alvo explícito dentro de um repositório aninhado não rastreado: a worktree não o teria (a cópia o deixa de fora).
+      const hidden = snapshot.ok ? scopeRels.flatMap((rel) => snapshot.nested.filter((n) => (rel + "/").startsWith(n)).map((n) => `${rel} (repositório aninhado ${n})`)) : [];
+      if (!snapshot.ok || hidden.length || headCommit(projectRoot) !== task.base.head || drift.length) {
         // Só descarta a cópia recém-criada; nenhum executor chegou a escrever nela.
         const removed = git(projectRoot, ["worktree", "remove", "--force", wt]);
         if (!removed.ok) task.limitations.push(`não foi possível remover snapshot incompleto: ${wt}`);
         task.base = null;
-        return block(snapshot.ok ? `o projeto mudou durante o snapshot: ${drift.join(", ") || "HEAD"}; tente novamente` : `falha no snapshot da worktree: ${redact(snapshot.error)}`);
+        return block(!snapshot.ok ? `falha no snapshot da worktree: ${redact(snapshot.error)}`
+          : hidden.length ? `alvo dentro de repositório aninhado não rastreado, que não entra na worktree: ${hidden.join(", ")}; tire-o do escopo ou commite/registre o repositório`
+          : `o projeto mudou durante o snapshot: ${drift.join(", ") || "HEAD"}; tente novamente`);
       }
       task.base.snapshot = snapshot.snapshot;
       try { task.worktreeId = dirIdent(wt); } catch { /* sem identidade: a retomada fica só com o registro do git */ }

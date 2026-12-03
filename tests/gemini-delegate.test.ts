@@ -567,6 +567,24 @@ describe("delegação ao gemini", () => {
     assert.equal(s.read("link"), "outro.txt");
   });
 
+  // Arquivo que não se substitui (aberto sem compartilhar exclusão no Windows; imutável no macOS): o git apply já removeu
+  // os outros originais quando falha, e o duo devolve o estado anterior de cada caminho do patch.
+  it("a git apply that fails midway restores the other files of the patch", { skip: process.platform !== "darwin" }, async () => {
+    const s = setup();
+    s.write("a.txt", "a0\n"); s.write("b.txt", "b0\n");
+    s.git("add", "a.txt", "b.txt"); s.git("commit", "-qm", "dois");
+    const out = await run(s, req({ scope: { allowedPaths: ["a.txt", "b.txt"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "a.txt": "a1\n", "b.txt": "b1\n" }) });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    spawnSync("chflags", ["uchg", join(s.root, "a.txt")]);
+    try {
+      const r = applyTask(s.root, String(out.summary.taskId), s.env);
+      assert.equal(r.ok, false);
+      assert.match(r.message, /git apply falhou/);
+      assert.equal(s.read("a.txt"), "a0\n");
+      assert.equal(s.read("b.txt"), "b0\n");
+    } finally { spawnSync("chflags", ["nouchg", join(s.root, "a.txt")]); }
+  });
+
   // MSIX no Windows (AppData\Local virtualizado) e /var no macOS: a mesma pasta por outro caminho.
   it("chain state is removed after apply even when the project is reached by a non-canonical path", requiresSymlink, async () => {
     const s = setup();

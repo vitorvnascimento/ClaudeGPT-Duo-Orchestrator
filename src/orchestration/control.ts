@@ -1,7 +1,7 @@
 // Comandos de controle determinísticos: cancelamento, integração de worktree, decisões e detecção de interrupção.
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, isPidTreeAlive, killPidTree } from "../adapters/process.js";
 import { loadConfig } from "../config.js";
@@ -309,6 +309,51 @@ export function patchChangesGitlink(patch: Buffer): boolean {
   return /(?:^|\n)(?:index [0-9a-f]+\.\.[0-9a-f]+ 160000|(?:old|new|new file|deleted file) mode 160000)\r?(?=\n|$)/.test(patch.toString("latin1"));
 }
 
+type Original = { rel: string; abs: string; link?: string; bytes?: Buffer; mode?: number };
+
+/**
+ * Cada caminho do patch como está antes do git apply. O git remove todos os originais antes de recriá-los: uma falha
+ * no meio (arquivo aberto sem compartilhar exclusão no Windows, disco cheio) deixaria os outros apagados.
+ */
+function saveOriginals(root: string, rels: string[]): Original[] | { error: string } {
+  const out: Original[] = [];
+  for (const rel of rels) {
+    const abs = join(root, rel);
+    try {
+      const st = lstatSync(abs);
+      if (st.isSymbolicLink()) out.push({ rel, abs, link: readlinkSync(abs) });
+      else if (st.isFile()) out.push({ rel, abs, bytes: readFileSync(abs), mode: st.mode & 0o7777 });
+      else return { error: `${rel} não é arquivo nem link` };
+    } catch (error) {
+      if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return { error: `${rel}: ${(error as Error).message}` };
+      out.push({ rel, abs });
+    }
+  }
+  return out;
+}
+
+/** Devolve ao disco o que o apply mudou; o que não volta tem os bytes copiados para `rescue`. Retorna esses caminhos. */
+function restoreOriginals(saved: Original[], before: Record<string, string | null>, rescue: string): string[] {
+  const lost: string[] = [];
+  for (const o of saved) {
+    if (hashPath(o.abs) === (before[o.rel] ?? null)) continue;
+    try {
+      rmSync(o.abs, { force: true });
+      if (o.link !== undefined || o.bytes) mkdirSync(dirname(o.abs), { recursive: true });
+      if (o.link !== undefined) symlinkSync(o.link, o.abs);
+      else if (o.bytes) { writeFileSync(o.abs, o.bytes, { flag: "wx" }); chmodSync(o.abs, o.mode!); }
+    } catch {
+      lost.push(o.rel);
+      try {
+        const copy = join(rescue, o.rel);
+        mkdirSync(dirname(copy), { recursive: true });
+        if (o.link !== undefined) writeFileSync(copy, `link -> ${o.link}\n`); else if (o.bytes) writeFileSync(copy, o.bytes);
+      } catch { /* a mensagem já lista o caminho */ }
+    }
+  }
+  return lost;
+}
+
 function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): { ok: boolean; message: string } {
   const store = new Store(projectRoot);
   const task = store.findTask(taskId);
@@ -389,8 +434,15 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   const modeArgs = symlinks.stdout.trim() === "false" ? ["-c", "core.fileMode=false"] : [];
   const check = git(projectRoot, [...modeArgs, "apply", "--check", ...wsArgs, "-"], 60_000, patchBytes);
   if (!check.ok) return { ok: false, message: `git apply --check falhou: ${check.stderr.slice(0, 400)}` };
+  const saved = saveOriginals(projectRoot, patchFiles);
+  if ("error" in saved) return { ok: false, message: `não foi possível guardar o estado anterior dos arquivos do patch: ${redact(saved.error)}; nada foi aplicado` };
   const applied = git(projectRoot, [...modeArgs, "apply", ...wsArgs, "-"], 60_000, patchBytes);
-  if (!applied.ok) return { ok: false, message: `git apply falhou: ${applied.stderr.slice(0, 400)}` };
+  if (!applied.ok) {
+    const rescue = join(task.artifactsDir, "apply-recovery");
+    const lost = restoreOriginals(saved, hashes, rescue);
+    const state = lost.length ? ` Não voltaram ao estado anterior: ${redact(lost.join(", "))}; cópia do conteúdo anterior em ${rescue}.` : " Os arquivos do patch voltaram ao estado anterior.";
+    return { ok: false, message: `git apply falhou: ${applied.stderr.slice(0, 400)}${state}` };
+  }
   task.applied = true;
   task.appliedAt = new Date().toISOString();
   store.saveTask(task);

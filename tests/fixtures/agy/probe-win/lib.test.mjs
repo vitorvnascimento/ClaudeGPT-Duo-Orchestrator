@@ -26,6 +26,13 @@ test("privateEnv: limpa cobrança do Google em qualquer caixa e troca o perfil i
   assert.equal(env.Path, "x");
 });
 
+test("privateEnv: o updater do agy fica desligado mesmo com a variável herdada em outra grafia ou ausente", () => {
+  assert.equal(privateEnv({}, "D:\\R").AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+  const env = privateEnv({ agy_cli_disable_auto_update: "false" }, "D:\\R");
+  assert.deepEqual(Object.keys(env).filter((k) => /^agy_cli_disable_auto_update$/i.test(k)), ["AGY_CLI_DISABLE_AUTO_UPDATE"]);
+  assert.equal(env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+});
+
 test("authVerdict: só consumer com fonte reconhecida prossegue; fonte nova vai para revisão", () => {
   const ok = "x authMethod=consumer y\nChainedAuth: authenticated via keyring (effective: keyring)\n";
   assert.equal(authVerdict(ok).verdict, "proceed");

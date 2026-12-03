@@ -37,6 +37,8 @@ export function privateEnv(base, root, pathApi = win32) {
     LOCALAPPDATA: pathApi.join(home, "AppData", "Local"),
     TEMP: tmp,
     TMP: tmp,
+    // O prefixo AGY_ acima também leva a trava do updater: sem ela o agy compartilhado se atualizaria fora do perfil.
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
   };
   if (pathApi.sep === "\\") {
     const drive = pathApi.parse(home).root.replace(/\\$/, "");

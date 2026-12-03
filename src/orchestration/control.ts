@@ -1,11 +1,12 @@
 // Comandos de controle determinísticos: cancelamento, integração de worktree, decisões e detecção de interrupção.
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, rmdirSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, isPidTreeAlive, killPidTree } from "../adapters/process.js";
 import { loadConfig } from "../config.js";
-import { captureState, componentsAreReal, git, patchTouchesLink, hashPath, headCommit, patchPaths, repoRoot } from "../git.js";
+import { captureState, componentsAreReal, git, gitBin, gitEnv, patchTouchesLink, hashPath, headCommit, patchPaths, repoRoot } from "../git.js";
 import { redact } from "../redact.js";
 import { inScope, isDenied, validateScope } from "../permissions/scope.js";
 import { TRANSITIONS, canTransition, isTerminal, transition } from "../state/machine.js";
@@ -309,49 +310,114 @@ export function patchChangesGitlink(patch: Buffer): boolean {
   return /(?:^|\n)(?:index [0-9a-f]+\.\.[0-9a-f]+ 160000|(?:old|new|new file|deleted file) mode 160000)\r?(?=\n|$)/.test(patch.toString("latin1"));
 }
 
-type Original = { rel: string; abs: string; link?: string; bytes?: Buffer; mode?: number };
+/** Estado de um caminho: ausente, pasta, ou o blob do conteúdo (link: o destino) com o modo. */
+export type PathState = null | "dir" | { id: string; mode: number; link?: string };
+/** Depois do patch: ausente, um blob com modo, ou o mesmo conteúdo com outro modo (só modo). */
+export type After = { kind: "absent" } | { kind: "blob"; id: string } | { kind: "same" };
+export type Planned = { rel: string; abs: string; before: PathState; after: After; mode: number | null };
 
-/**
- * Cada caminho do patch como está antes do git apply. O git remove todos os originais antes de recriá-los: uma falha
- * no meio (arquivo aberto sem compartilhar exclusão no Windows, disco cheio) deixaria os outros apagados.
- */
-function saveOriginals(root: string, rels: string[]): Original[] | { error: string } {
-  const out: Original[] = [];
+/** O que cada bloco do patch (na ordem do --numstat) deixa no caminho. null: forma inesperada. */
+export function patchAfter(patch: Buffer, rels: string[]): { after: After; oldId: string | null; mode: number | null }[] | null {
+  const blocks = patch.toString("latin1").split(/^(?=diff --git )/m).filter((b) => b.startsWith("diff --git "));
+  if (blocks.length !== rels.length) return null;
+  return blocks.map((b) => {
+    const end = b.search(/^(?:--- |GIT binary patch|Binary files )/m);
+    const head = end < 0 ? b : b.slice(0, end);
+    const idx = /^index ([0-9a-f]+)\.\.([0-9a-f]+)(?: (\d+))?$/m.exec(head);
+    const zero = (id: string) => /^0+$/.test(id);
+    const m = /^(?:new file mode|new mode) (\d+)$/m.exec(head)?.[1] ?? idx?.[3];
+    const after: After = /^deleted file mode /m.test(head) ? { kind: "absent" } : idx && !zero(idx[2]!) ? { kind: "blob", id: idx[2]! } : { kind: "same" };
+    return { after, oldId: idx && !zero(idx[1]!) ? idx[1]! : null, mode: m ? parseInt(m, 8) : null };
+  });
+}
+
+/** Estado atual de cada caminho; com write, os conteúdos também entram no banco de objetos (para restaurar depois). */
+export function pathStates(root: string, rels: string[], write: boolean): PathState[] | { error: string } {
+  const out: PathState[] = [];
+  const files: number[] = [];
   for (const rel of rels) {
     const abs = join(root, rel);
     try {
       const st = lstatSync(abs);
-      if (st.isSymbolicLink()) out.push({ rel, abs, link: readlinkSync(abs) });
-      else if (st.isFile()) out.push({ rel, abs, bytes: readFileSync(abs), mode: st.mode & 0o7777 });
-      else return { error: `${rel} não é arquivo nem link` };
+      if (st.isDirectory()) { out.push("dir"); continue; }
+      if (st.isSymbolicLink()) {
+        const link = readlinkSync(abs);
+        const h = git(root, ["hash-object", ...(write ? ["-w"] : []), "--no-filters", "--stdin"], 60_000, Buffer.from(link));
+        if (!h.ok) return { error: `${rel}: ${h.stderr.trim()}` };
+        out.push({ id: h.stdout.trim(), mode: 0o120000, link });
+        continue;
+      }
+      if (!st.isFile()) return { error: `${rel} não é arquivo, link nem pasta` };
+      out.push({ id: "", mode: st.mode });
+      files.push(out.length - 1);
     } catch (error) {
       if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return { error: `${rel}: ${(error as Error).message}` };
-      out.push({ rel, abs });
+      out.push(null);
     }
+  }
+  if (files.length) {
+    const h = git(root, ["hash-object", ...(write ? ["-w"] : []), "--no-filters", "--stdin-paths"], 120_000, Buffer.from(files.map((i) => rels[i]).join("\n") + "\n"));
+    const ids = h.stdout.split("\n").filter(Boolean);
+    if (!h.ok || ids.length !== files.length) return { error: h.stderr.trim() || "saída inesperada do git hash-object" };
+    files.forEach((i, k) => { (out[i] as { id: string }).id = ids[k]!; });
   }
   return out;
 }
 
-/** Devolve ao disco o que o apply mudou; o que não volta tem os bytes copiados para `rescue`. Retorna esses caminhos. */
-function restoreOriginals(saved: Original[], before: Record<string, string | null>, rescue: string): string[] {
-  const lost: string[] = [];
-  for (const o of saved) {
-    if (hashPath(o.abs) === (before[o.rel] ?? null)) continue;
-    try {
-      rmSync(o.abs, { force: true });
-      if (o.link !== undefined || o.bytes) mkdirSync(dirname(o.abs), { recursive: true });
-      if (o.link !== undefined) symlinkSync(o.link, o.abs);
-      else if (o.bytes) { writeFileSync(o.abs, o.bytes, { flag: "wx" }); chmodSync(o.abs, o.mode!); }
-    } catch {
-      lost.push(o.rel);
-      try {
-        const copy = join(rescue, o.rel);
-        mkdirSync(dirname(copy), { recursive: true });
-        if (o.link !== undefined) writeFileSync(copy, `link -> ${o.link}\n`); else if (o.bytes) writeFileSync(copy, o.bytes);
-      } catch { /* a mensagem já lista o caminho */ }
+/** Pastas acima dos caminhos que ainda não são pastas (ausentes ou um arquivo que o patch troca por pasta). */
+export function foldersToCreate(root: string, rels: string[]): string[] {
+  const isDir = (d: string) => { try { return lstatSync(d).isDirectory(); } catch { return false; } };
+  const out = new Set<string>();
+  for (const rel of rels) for (let d = dirname(join(root, rel)); d.length > root.length && !isDir(d); d = dirname(d)) out.add(d);
+  return [...out];
+}
+
+/**
+ * Desfaz um git apply que falhou no meio: ele remove os originais antes de recriá-los, então um arquivo que não se
+ * substitui (aberto sem compartilhar exclusão no Windows, disco cheio) deixaria os outros apagados. Só volta o que o
+ * apply fez (caminho ausente ou com o conteúdo novo do patch); outra mudança no meio fica como está e é relatada.
+ */
+export function rollbackApply(root: string, plan: Planned[], createdDirs: string[]): { conflicts: string[]; lost: string[] } {
+  const conflicts: string[] = [], lost: string[] = [];
+  // relido a cada passo (os passos mudam o disco); undefined: não se lê, então não se toca
+  const now = (i: number): PathState | undefined => { const r = pathStates(root, [plan[i]!.rel], false); return "error" in r ? undefined : r[0]; };
+  // ids do patch de texto vêm abreviados: o prefixo identifica o conteúdo novo
+  const isNew = (p: Planned, cur: PathState | undefined) => !!cur && cur !== "dir" && p.after.kind === "blob" && cur.id.startsWith(p.after.id);
+  // 1) o que o apply criou onde não havia nada (inclusive arquivo no lugar de uma pasta) sai primeiro
+  plan.forEach((p, i) => {
+    if (p.before !== null && p.before !== "dir") return;
+    const cur = now(i);
+    if (cur === null || cur === "dir" || cur === undefined) return;
+    if (!isNew(p, cur)) { conflicts.push(p.rel); return; }
+    try { rmSync(p.abs); } catch { lost.push(p.rel); }
+  });
+  // 2) pastas que o apply criou e ficaram vazias (a mais funda primeiro); com conteúdo, ficam
+  for (const d of [...createdDirs].sort((a, b) => b.length - a.length)) { try { rmdirSync(d); } catch { /* não vazia ou já removida */ } }
+  // 3) os originais
+  plan.forEach((p, i) => {
+    const b = p.before;
+    if (b === null || b === "dir") return;
+    const cur = now(i);
+    if (cur === undefined) { conflicts.push(p.rel); return; }
+    if (cur && cur !== "dir" && cur.id === b.id) {
+      // mesmo conteúdo: só o modo pode ter mudado (git guarda só o bit de execução)
+      if (!b.link && (cur.mode & 0o111) !== (b.mode & 0o111)) { try { chmodSync(p.abs, b.mode & 0o7777); } catch { lost.push(p.rel); } }
+      return;
     }
-  }
-  return lost;
+    if (cur !== null && !isNew(p, cur)) { conflicts.push(p.rel); return; }
+    try {
+      if (cur !== null) rmSync(p.abs);
+      mkdirSync(dirname(p.abs), { recursive: true });
+      if (b.link !== undefined) { symlinkSync(b.link, p.abs); return; }
+      const fd = openSync(p.abs, "wx", b.mode & 0o7777);
+      try {
+        const r = spawnSync(gitBin(), ["cat-file", "blob", b.id], { cwd: root, env: gitEnv(), stdio: ["ignore", fd, "pipe"], timeout: 120_000, windowsHide: true });
+        if (r.status !== 0) throw new Error(String(r.stderr));
+      } finally { closeSync(fd); }
+      chmodSync(p.abs, b.mode & 0o7777);
+    } catch { lost.push(p.rel); }
+  });
+  return { conflicts, lost };
 }
 
 function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): { ok: boolean; message: string } {
@@ -434,13 +500,29 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   const modeArgs = symlinks.stdout.trim() === "false" ? ["-c", "core.fileMode=false"] : [];
   const check = git(projectRoot, [...modeArgs, "apply", "--check", ...wsArgs, "-"], 60_000, patchBytes);
   if (!check.ok) return { ok: false, message: `git apply --check falhou: ${check.stderr.slice(0, 400)}` };
-  const saved = saveOriginals(projectRoot, patchFiles);
-  if ("error" in saved) return { ok: false, message: `não foi possível guardar o estado anterior dos arquivos do patch: ${redact(saved.error)}; nada foi aplicado` };
+  // Estado anterior de cada caminho no banco de objetos do repositório (fica fora dos artefatos da task, sem cópia extra).
+  const sides = patchAfter(patchBytes, patchFiles);
+  const before = pathStates(projectRoot, patchFiles, true);
+  if ("error" in before) return { ok: false, message: `não foi possível guardar o estado anterior dos arquivos do patch: ${redact(before.error)}; nada foi aplicado` };
+  if (!sides) return { ok: false, message: "não foi possível ler os blocos do patch (forma inesperada); nada foi aplicado" };
+  const plan: Planned[] = patchFiles.map((rel, i) => ({ rel, abs: join(projectRoot, rel), before: before[i]!, after: sides[i]!.after, mode: sides[i]!.mode }));
+  // O lado antigo do patch tem de ser o disco de agora (o hash da base já conferiu; isto amarra cada bloco ao seu caminho).
+  const matchesOld = (p: Planned, oldId: string | null) => {
+    const cur = p.before && p.before !== "dir" ? p.before.id : null;
+    return oldId === null ? cur === null || p.after.kind === "same" : !!cur && cur.startsWith(oldId);
+  };
+  if (plan.some((p, i) => !matchesOld(p, sides[i]!.oldId))) {
+    return { ok: false, message: "o lado antigo do patch não é o conteúdo atual do checkout; nada foi aplicado" };
+  }
+  const createdDirs = foldersToCreate(projectRoot, patchFiles);
   const applied = git(projectRoot, [...modeArgs, "apply", ...wsArgs, "-"], 60_000, patchBytes);
   if (!applied.ok) {
-    const rescue = join(task.artifactsDir, "apply-recovery");
-    const lost = restoreOriginals(saved, hashes, rescue);
-    const state = lost.length ? ` Não voltaram ao estado anterior: ${redact(lost.join(", "))}; cópia do conteúdo anterior em ${rescue}.` : " Os arquivos do patch voltaram ao estado anterior.";
+    const back = rollbackApply(projectRoot, plan, createdDirs);
+    const id = (rel: string) => { const b = plan.find((p) => p.rel === rel)?.before; return b && b !== "dir" ? ` (anterior: git cat-file -p ${b.id})` : ""; };
+    const state = [
+      back.conflicts.length ? ` Mudaram durante o apply e ficaram como estão: ${back.conflicts.map((r) => redact(r) + id(r)).join(", ")}.` : "",
+      back.lost.length ? ` Não voltaram ao estado anterior: ${back.lost.map((r) => redact(r) + id(r)).join(", ")}.` : "",
+    ].join("") || " Os arquivos do patch voltaram ao estado anterior.";
     return { ok: false, message: `git apply falhou: ${applied.stderr.slice(0, 400)}${state}` };
   }
   task.applied = true;

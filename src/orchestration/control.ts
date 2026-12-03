@@ -103,7 +103,11 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
   const pid = (v: unknown) => v === null || v === undefined || (Number.isSafeInteger(v) && (v as number) > 0);
   const shaped = (t: Task | null, id: string) =>
     t && t.taskId === id && t.runId === run.runId && Object.hasOwn(TRANSITIONS, t.state) && !!t.pids && typeof t.pids === "object" && pid(t.pids.bridge) && pid(t.pids.child) ? t : null;
-  const load = (id: string): Task | null => { try { return shaped(store.loadTask(run.runId, id), id); } catch (error) { noteChain(id, error); return shaped(store.readTask(run.runId, id), id); } };
+  const load = (id: string): Task | null => {
+    if (typeof id !== "string" || !/^task-[a-z0-9-]{6,64}$/.test(id)) { chainErrors.add(`id de task inválido no run: ${JSON.stringify(id)}`); return null; }
+    try { return shaped(store.loadTask(run.runId, id), id); }
+    catch (error) { noteChain(id, error); try { return shaped(store.readTask(run.runId, id), id); } catch { return null; } }
+  };
   // saveTask grava o task.json antes de sincronizar a Chain: a falha dela não desfaz a task gravada.
   const save = (t: Task) => { try { store.saveTask(t); } catch (error) { noteChain(t.taskId, error); } };
   const recorded = (t: Task, pid: number) => { try { return recordChildExit(store, t, pid); } catch (error) { noteChain(t.taskId, error); return false; } };

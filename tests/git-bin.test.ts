@@ -481,6 +481,36 @@ it("com core.symlinks=false, o destino de um link rastreado editado como arquivo
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+it("link válido numa árvore grande (listagem inteira passaria do limite de saída) gera o patch", { skip: process.platform === "win32" }, () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-bigtree-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    plain("add", ".");
+    // ~20 mil entradas de nome longo (mais de 4 MiB no ls-tree -r) sem gravar 20 mil arquivos: só índice e árvore
+    const blob = plain("hash-object", "-w", "a.md").trim();
+    const long = "n".repeat(200);
+    const info = Array.from({ length: 20_000 }, (_, i) => `100644 ${blob}\tbig/${long}${i}`).join("\n") + "\n";
+    const r = spawnSync("git", ["update-index", "--index-info"], { cwd: repo, input: info, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const wt = join(dir, "wt");
+    // worktree sem os arquivos grandes no disco: o checkout esparso não importa para a árvore do patch
+    const add = spawnSync("git", ["worktree", "add", "-q", "--no-checkout", wt, "HEAD"], { cwd: repo, encoding: "utf8" });
+    assert.equal(add.status, 0, add.stderr);
+    spawnSync("git", ["read-tree", "HEAD"], { cwd: wt });
+    spawnSync("git", ["checkout-index", "-f", "--", "a.md"], { cwd: wt });
+    spawnSync("git", ["update-index", "--skip-worktree", "--stdin"], { cwd: wt, input: Array.from({ length: 20_000 }, (_, i) => `big/${long}${i}`).join("\n") + "\n" });
+    symlinkSync("a.md", join(wt, "elo"));
+    const out = worktreePatch(wt, "HEAD");
+    assert.ok(out.ok, out.error);
+    assert.deepEqual(out.files, ["elo"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 it("snapshot recusa hard link em arquivo novo dentro da pasta que substituiu um arquivo rastreado", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-snapunseen-")));
   try {

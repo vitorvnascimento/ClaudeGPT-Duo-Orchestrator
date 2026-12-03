@@ -1,7 +1,7 @@
 // HOME privado do executor Gemini (estado nativo do agy fora do .duo/) e seu ciclo de vida.
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
@@ -390,6 +390,16 @@ describe("prune", () => {
     const removed = pruneGeminiStates({ classify: flaky }, env);
     assert.ok(!removed.includes(dirsBy.terminal as string));
     assert.ok(existsSync(dirsBy.terminal as string));
+  });
+
+  it("a project that cannot be read is never treated as gone: its chains are kept", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+    const env = fakeEnv();
+    const { project, dirsBy } = setupChains(env);
+    chmodSync(project, 0o000);
+    let removed: string[];
+    try { removed = pruneGeminiStates({ classify }, env); } finally { chmodSync(project, 0o755); }
+    assert.deepEqual(removed, [dirsBy.orphan]);
+    for (const id of ["active", "resumable", "terminal"]) assert.ok(existsSync(dirsBy[id] as string), id);
   });
 
   it("a chain whose recorded executor child is alive counts as active", () => {

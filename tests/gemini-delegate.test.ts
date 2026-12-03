@@ -1448,9 +1448,11 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
         writeFileSync(join(store.taskDir(t.runId, bad), "task.json"), JSON.stringify({ ...t, taskId: bad, selection: undefined, ...over }));
         store.updateRun(t.runId, (r) => { r.taskIds.unshift(bad); });
       }
+      store.updateRun(t.runId, (r) => { r.taskIds.unshift(null as unknown as string); }); // id que nem é texto
       const r = await cancelRun(s.root, t.runId, 0, s.env);
       assert.equal(r.ok, false);
       for (const bad of Object.keys(bads)) assert.match(r.message, new RegExp(bad));
+      assert.match(r.message, /id de task inválido no run: null/);
       await Promise.race([exited, new Promise((_, no) => setTimeout(() => no(new Error("executor ainda vivo")), 5000))]);
       assert.equal(store.readTask(t.runId, t.taskId)?.state, "cancelled");
     } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* já saiu */ } }

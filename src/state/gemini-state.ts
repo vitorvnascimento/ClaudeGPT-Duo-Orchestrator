@@ -714,7 +714,9 @@ export function pruneGeminiStates(
   const removed: string[] = [];
   const effective = (projectRoot: string, chainId: string, dir: string): ChainClass => {
     if (anyAttemptAlive(dir) || anyClaimAlive(dir)) return "active";
-    if (!existsSync(join(projectRoot, ".duo"))) return "orphan";
+    // Só a ausência confirmada (ENOENT/ENOTDIR) faz órfã: sem acesso ao projeto, o HOME fica.
+    try { statSync(join(projectRoot, ".duo")); }
+    catch (e) { return ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "") ? "orphan" : "active"; }
     return opts.classify(projectRoot, chainId);
   };
   const eligible = (cls: ChainClass, mtimeMs: number) =>

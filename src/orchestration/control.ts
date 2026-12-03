@@ -575,18 +575,24 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   const again = pathStates(projectRoot, patchFiles, false);
   const moved = "error" in again ? patchFiles : plan.filter((p, i) => !samePath(again[i]!, p.before)).map((p) => p.rel);
   if (moved.length) return { ok: false, message: `arquivos do patch mudaram durante a integração: ${redact(moved.join(", "))}; nada foi aplicado` };
-  const applied = git(projectRoot, [...modeArgs, "apply", ...wsArgs, "-"], 60_000, patchBytes);
-  if (!applied.ok) {
+  // Rollback e relato do que ficou, com o id guardado de cada caminho que não voltou (conteúdo local não commitado).
+  const recover = () => {
     const back = rollbackApply(projectRoot, plan);
     const id = (rel: string) => { const b = plan.find((p) => p.rel === rel)?.before; return b && b !== "dir" ? ` (anterior: git --no-replace-objects cat-file -p ${b.id})` : ""; };
     const list = (rels: string[]) => rels.map((r) => redact(r) + id(r)).join(", ");
-    const state = [
+    return [
       back.restored.length ? ` Voltaram ao estado anterior: ${redact(back.restored.join(", "))}.` : "",
       back.changed.length ? ` Ficaram diferentes do estado anterior (conteúdo novo do patch ou mudança no meio; nada foi sobrescrito): ${list(back.changed)}.` : "",
       back.lost.length ? ` Não voltaram: ${list(back.lost)}.` : "",
     ].join("") || " Os arquivos do patch ficaram como estavam.";
-    return { ok: false, message: `git apply falhou: ${applied.stderr.slice(0, 400)}${state}` };
-  }
+  };
+  const applied = git(projectRoot, [...modeArgs, "apply", ...wsArgs, "-"], 60_000, patchBytes);
+  if (!applied.ok) return { ok: false, message: `git apply falhou: ${applied.stderr.slice(0, 400)}${recover()}` };
+  // Saída 0 não prova o apply inteiro: o git só avisa quando não consegue apagar um arquivo (aberto no Windows, imutável).
+  // O patch ao contrário tem de caber no disco de agora; senão a integração ficou pela metade.
+  // Só leitura: a política de espaço em branco vale para o que entra, não para o patch ao contrário (uma limpeza viraria erro).
+  const whole = git(projectRoot, [...modeArgs, "apply", "-R", "--check", "--whitespace=nowarn", "-"], 60_000, patchBytes);
+  if (!whole.ok) return { ok: false, message: `o git apply terminou sem aplicar o patch inteiro (${redact(whole.stderr.slice(0, 400))}); nada foi marcado como aplicado.${recover()}` };
   task.applied = true;
   task.appliedAt = new Date().toISOString();
   store.saveTask(task);

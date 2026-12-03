@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import childProcess = require("node:child_process");
 import { syncBuiltinESMExports } from "node:module";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 const lexists = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -114,7 +114,7 @@ describe("autenticação", () => {
     assert.equal(classifyCodexStatus("???").method, "unknown");
   });
   it("remove do ambiente do executor variáveis de API/gateway e da sessão do cérebro", () => {
-    const { env, removed } = childEnv({ PATH: "/bin", ANTHROPIC_API_KEY: "k", OPENAI_BASE_URL: "u", CLAUDE_CODE_MESSAGING_TOKEN: "t", CLAUDECODE: "1", CODEX_HOME: "/h" }, { DUO_DEPTH: "1" });
+    const { env, removed } = childEnv({ PATH: process.platform === "win32" ? "C:\\bin" : "/bin", ANTHROPIC_API_KEY: "k", OPENAI_BASE_URL: "u", CLAUDE_CODE_MESSAGING_TOKEN: "t", CLAUDECODE: "1", CODEX_HOME: "/h" }, { DUO_DEPTH: "1" });
     assert.deepEqual(Object.keys(env).sort(), ["CODEX_HOME", "DUO_DEPTH", "PATH"]);
     assert.deepEqual(removed, ["ANTHROPIC_API_KEY", "CLAUDECODE", "CLAUDE_CODE_MESSAGING_TOKEN", "OPENAI_BASE_URL"]);
   });
@@ -341,7 +341,7 @@ describe("snapshot de worktree", () => {
       s.write(".gitattributes", "*.bin filter=lfs\n");
       const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${"0".repeat(64)}\nsize 4\n`;
       s.git("config", "filter.lfs.process", "");
-      s.git("config", "filter.lfs.clean", "cat");
+      s.git("config", "filter.lfs.clean", "cat"); s.git("config", "filter.lfs.smudge", "cat"); s.git("config", "filter.lfs.required", "false"); // o git-lfs do sistema (Git for Windows) não roda no checkout
       s.write(rel, pointer);
       s.git("add", ".gitattributes", rel); s.git("commit", "-qm", "ponteiro");
       assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
@@ -393,7 +393,7 @@ describe("snapshot de worktree", () => {
       s.write(".gitattributes", "*.bin filter=lfs\n");
       s.write(".gitignore", "sub/.gitattributes\n");
       s.git("config", "filter.lfs.process", ""); // o process do usuário venceria o clean
-      s.git("config", "filter.lfs.clean", "cat");
+      s.git("config", "filter.lfs.clean", "cat"); s.git("config", "filter.lfs.smudge", "cat"); s.git("config", "filter.lfs.required", "false"); // o git-lfs do sistema (Git for Windows) não roda no checkout
       s.git("add", "."); s.git("commit", "-qm", "base");
       assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
       s.write("sub/.gitattributes", "*.bin -filter\n"); // só na origem: ignorado, não é copiado
@@ -411,7 +411,7 @@ describe("snapshot de worktree", () => {
       s.write(".gitignore", "sub/.gitattributes\n");
       s.write("sub/a.bin", "ponteiro\n");
       s.git("config", "filter.lfs.process", ""); // o process do usuário venceria o clean
-      s.git("config", "filter.lfs.clean", "cat");
+      s.git("config", "filter.lfs.clean", "cat"); s.git("config", "filter.lfs.smudge", "cat"); s.git("config", "filter.lfs.required", "false"); // o git-lfs do sistema (Git for Windows) não roda no checkout
       s.git("add", "."); s.git("commit", "-qm", "base");
       assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
       s.write("sub/.gitattributes", "*.bin -filter\n");
@@ -461,7 +461,7 @@ describe("snapshot de worktree", () => {
       const wt = join(s.tmp, "wt");
       s.write(".gitattributes", "*.bin filter=lfs\n"); s.write("a.bin", "ponteiro\n");
       s.git("config", "filter.lfs.process", ""); // o process do usuário venceria o clean
-      s.git("config", "filter.lfs.clean", "cat");
+      s.git("config", "filter.lfs.clean", "cat"); s.git("config", "filter.lfs.smudge", "cat"); s.git("config", "filter.lfs.required", "false"); // o git-lfs do sistema (Git for Windows) não roda no checkout
       s.git("add", "."); s.git("commit", "-qm", "base");
       assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
       s.git("rm", "-q", ".gitattributes");
@@ -480,7 +480,7 @@ describe("snapshot de worktree", () => {
       writeFileSync(attrs, "*.bin filter=lfs\n");
       s.git("config", "core.attributesFile", attrs);
       s.git("config", "filter.lfs.process", ""); // o process do usuário venceria o clean
-      s.git("config", "filter.lfs.clean", "cat");
+      s.git("config", "filter.lfs.clean", "cat"); s.git("config", "filter.lfs.smudge", "cat"); s.git("config", "filter.lfs.required", "false"); // o git-lfs do sistema (Git for Windows) não roda no checkout
       s.write("a.bin", "x\n"); s.git("add", "."); s.git("commit", "-qm", "base");
       assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
       chmodSync(attrs, 0);
@@ -705,6 +705,40 @@ describe("snapshot de worktree", () => {
       assert.equal(git(s.root, ["apply", "--check", patchFile]).ok, true);
       assert.equal(git(s.root, ["apply", patchFile]).ok, true);
       assert.equal(readFileSync(join(s.root, "texto.txt"), "utf8"), "a\r\nB\r\nc\r\nd\r\n");
+    } finally { s.cleanup(); }
+  });
+  it("worktreePatch recusa link com destino relativo a uma unidade (D:x)", { skip: !CAN_SYMLINK && "symlink indisponível" }, () => {
+    const s = makeSandbox();
+    try {
+      const wt = join(s.tmp, "wt"); worktreeAdd(s.root, wt, "HEAD");
+      symlinkSync("D:fora.txt", join(wt, "l"));
+      const p = worktreePatch(wt, "HEAD");
+      assert.equal(p.ok, false);
+      assert.match(String(p.error), /link simbólico que aponta para fora/);
+    } finally { s.cleanup(); }
+  });
+  it("cópia parcial de um arquivo privado no snapshot fica privada", { skip: process.platform === "win32" }, (t) => {
+    const s = makeSandbox();
+    try {
+      const wt = join(s.tmp, "wt"); assert.equal(worktreeAdd(s.root, wt, "HEAD").ok, true);
+      writeFileSync(join(s.root, "priv.txt"), Buffer.alloc(3 << 20, 1), { mode: 0o600 });
+      s.write("src/app.ts", "rascunho\n"); // mudança rastreada: o diff roda entre a contagem e a cópia
+      const original = childProcess.spawnSync;
+      let grown = false;
+      t.mock.method(childProcess, "spawnSync", ((cmd: string, args: readonly string[], opts: object) => {
+        const r = original(cmd, args, opts as never);
+        // depois da contagem de tamanhos e antes da cópia: o arquivo cresce e a cópia para no meio
+        if (!grown && args.includes("--binary")) { appendFileSync(join(s.root, "priv.txt"), Buffer.alloc(1 << 20, 2)); grown = true; }
+        return r;
+      }) as typeof childProcess.spawnSync);
+      syncBuiltinESMExports();
+      const snap = worktreeSnapshot(s.root, wt, { deny: [], maxBytes: 64 << 20 });
+      t.mock.restoreAll(); syncBuiltinESMExports();
+      assert.equal(grown, true);
+      assert.ok(!snap.ok);
+      assert.match(snap.error, /mudou durante o snapshot/);
+      assert.ok(statSync(join(wt, "priv.txt")).size > 0, "cópia parcial");
+      assert.equal(statSync(join(wt, "priv.txt")).mode & 0o077, 0);
     } finally { s.cleanup(); }
   });
   it("worktreePatch exclui links", () => {

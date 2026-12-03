@@ -633,10 +633,10 @@ describe("proxy local de loopback", () => {
   });
 
   it("remove ANTHROPIC_BASE_URL do ambiente do processo filho mesmo com proxy autorizado", () => {
-    const result = childEnv({ PATH: "/bin", ANTHROPIC_BASE_URL: "http://127.0.0.1:8787/v1" });
+    const result = childEnv({ PATH: process.platform === "win32" ? "C:\\bin" : "/bin", ANTHROPIC_BASE_URL: "http://127.0.0.1:8787/v1" });
     assert.equal(result.env.ANTHROPIC_BASE_URL, undefined);
     assert.ok(result.removed.includes("ANTHROPIC_BASE_URL"));
-    assert.equal(result.env.PATH, "/bin");
+    assert.equal(result.env.PATH, process.platform === "win32" ? "C:\\bin" : "/bin");
   });
   it("rodada 16: texto em string TOML multilinha nunca vira configuração", () => {
     const s = sandbox();

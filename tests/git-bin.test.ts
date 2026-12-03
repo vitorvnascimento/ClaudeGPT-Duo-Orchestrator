@@ -223,13 +223,13 @@ describe("resolução do git", () => {
 
   it("variáveis herdadas que mudam a leitura de pathspecs não chegam às consultas (:(literal) segue casando)", () => {
     const env = { PATH: "p", GIT_LITERAL_PATHSPECS: "1", GIT_GLOB_PATHSPECS: "1", GIT_NOGLOB_PATHSPECS: "1", GIT_ICASE_PATHSPECS: "1" };
-    assert.deepEqual(gitEnv(env, "darwin"), { PATH: "p", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" });
+    assert.deepEqual(gitEnv(env, "darwin"), { PATH: "p", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_NO_REPLACE_OBJECTS: "1" });
   });
 
   it("Windows: GIT_CONFIG herdado com outra caixa também sai da consulta", () => {
     // O ambiente do Windows não diferencia caixa: Git_Config chega ao git como GIT_CONFIG.
     const env = { Git_Config: "vazio.cfg", git_dir: "x", PATH: "p" };
-    const offline = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
+    const offline = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_NO_REPLACE_OBJECTS: "1" };
     assert.deepEqual(gitEnv({ ...env, Git_Allow_Protocol: "ssh" }, "win32"), { PATH: "p", ...offline });
     assert.deepEqual(gitEnv(env, "darwin"), { ...env, ...offline });
     // Integração: o GIT_CONFIG herdado (com a caixa que a plataforma aceita) não esconde o hook do repositório.

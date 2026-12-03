@@ -653,6 +653,47 @@ describe("delegação ao gemini", () => {
     } finally { spawnSync("chflags", ["nouchg", join(s.root, "a.txt")]); }
   });
 
+  it("a deletion git apply only warns about is not recorded as applied", { skip: process.platform !== "darwin" }, async () => {
+    const s = setup();
+    s.write("a.txt", "a0\n"); s.write("b.txt", "b0\n");
+    s.git("add", "a.txt", "b.txt"); s.git("commit", "-qm", "dois");
+    const out = await run(s, req({ scope: { allowedPaths: ["a.txt", "b.txt"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "a.txt": null, "b.txt": "b1\n" }) });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    spawnSync("chflags", ["uchg", join(s.root, "a.txt")]);
+    try {
+      const r = applyTask(s.root, String(out.summary.taskId), s.env);
+      assert.equal(r.ok, false, r.message);
+      assert.match(r.message, /sem aplicar o patch inteiro/);
+      assert.match(r.message, /b\.txt \(anterior: git --no-replace-objects cat-file -p [0-9a-f]+\)/);
+      assert.notEqual(task(s, out.summary.taskId).applied, true);
+    } finally { spawnSync("chflags", ["nouchg", join(s.root, "a.txt")]); }
+  });
+
+  it("with apply.whitespace=error a patch that removes trailing spaces is applied", requiresSymlink, async () => {
+    const s = setup();
+    s.write("src/app.ts", "export const app = 1;   \n"); s.git("add", "src/app.ts"); s.git("commit", "-qm", "espaços");
+    const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 1;\n" }) });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    s.git("config", "apply.whitespace", "error");
+    const r = applyTask(s.root, String(out.summary.taskId), s.env);
+    assert.equal(r.ok, true, r.message);
+    assert.equal(s.read("src/app.ts"), "export const app = 1;\n");
+  });
+
+  it("a replace ref on the target blob does not change the bytes a binary patch writes", requiresSymlink, async () => {
+    const s = setup();
+    const bin = "bin\u0000ario\n";
+    const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": bin }) });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    const target = spawnSync("git", ["hash-object", "--stdin"], { cwd: s.root, input: bin, encoding: "utf8" }).stdout.trim();
+    assert.equal(spawnSync("git", ["cat-file", "-e", target], { cwd: s.root }).status, 0, "o blob de destino já está no banco");
+    const other = spawnSync("git", ["hash-object", "-w", "--stdin"], { cwd: s.root, input: "troca\u0000da\n", encoding: "utf8" }).stdout.trim();
+    assert.equal(spawnSync("git", ["replace", target, other], { cwd: s.root }).status, 0);
+    const r = applyTask(s.root, String(out.summary.taskId), s.env);
+    assert.equal(r.ok, true, r.message);
+    assert.equal(s.read("src/app.ts"), bin);
+  });
+
   // MSIX no Windows (AppData\Local virtualizado) e /var no macOS: a mesma pasta por outro caminho.
   it("chain state is removed after apply even when the project is reached by a non-canonical path", requiresSymlink, async () => {
     const s = setup();

@@ -2,7 +2,7 @@
 // ou qualquer comando que descarte alterações do usuário.
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, chmodSync, closeSync, constants as fsConstants, copyFileSync, fstatSync, openSync, readSync, writeSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync, statSync, rmSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, fchmodSync, constants as fsConstants, copyFileSync, fstatSync, openSync, readSync, writeSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync, statSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, relative, sep, resolve, win32 as winPath, posix as posixPath } from "node:path";
 import { tmpdir } from "node:os";
 import { isDenied, normalizeRel } from "./permissions/scope.js";
@@ -56,7 +56,8 @@ export function gitEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Pl
     return !LOCAL_GIT_ENV.has(key) && key !== "GIT_NO_LAZY_FETCH" && key !== "GIT_ALLOW_PROTOCOL" && key !== "GIT_ATTR_SOURCE" && key !== "GIT_ATTR_NOSYSTEM" && key !== "GIT_DIFF_OPTS" && !/^GIT_(LITERAL|GLOB|NOGLOB|ICASE)_PATHSPECS$/.test(key);
   }));
   // Clone parcial: objeto ausente não autoriza baixar nem iniciar auxiliar de transporte.
-  return { ...clean, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
+  // Sem refs/replace em nenhuma leitura: o patch binário reaproveita o blob de destino, e um substituto trocaria os bytes.
+  return { ...clean, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_NO_REPLACE_OBJECTS: "1" };
 }
 
 /** NO_HOOKS mais filtros, drivers de diff e hooks de config. Um hook ignora core.hooksPath e roda até no
@@ -615,7 +616,8 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
           const st = fstatSync(fd);
           if (!st.isFile() || st.nlink > 1) return { ok: false, error: `arquivo com mais de um link (hard link) no checkout: ${rel}; o snapshot é recusado` };
           // Em blocos e no máximo o tamanho já contado no limite: arquivo que cresceu depois da contagem recusa.
-          const out = openSync(dest, "wx"); // nunca escreve através de um link já presente
+          // nunca escreve através de um link já presente; privada até o fim (uma cópia parcial não fica legível)
+          const out = openSync(dest, "wx", 0o600);
           try {
             const limit = sizes.get(rel) ?? 0;
             for (let total = 0, n; (n = readSync(fd, buf, 0, buf.length, null)) > 0;) {
@@ -623,8 +625,8 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
               if (total > limit) return { ok: false, error: `arquivo mudou durante o snapshot: ${rel}; o snapshot é recusado` };
               for (let off = 0; off < n;) off += writeSync(out, buf, off, n - off); // escrita curta continua, nunca trunca
             }
+            fchmodSync(out, st.mode & 0o777);
           } finally { closeSync(out); }
-          chmodSync(dest, st.mode & 0o777);
         } finally { closeSync(fd); }
       }
     }
@@ -675,7 +677,8 @@ export function linkIntoWorktree(root: string, wt: string, rels: string[], exclu
  */
 function linkComponents(rel: string, dest: string): string[] | null {
   // Com core.symlinks=false o destino é um arquivo comum, sem o limite do sistema: longo demais, nem é dividido.
-  if (!dest || dest.length > 4096 || /[\0\uFFFD]/.test(dest) || isAbsolute(dest) || winPath.isAbsolute(dest) || /^[\\/]/.test(dest)) return null;
+  if (!dest || dest.length > 4096 || /[\0\uFFFD]/.test(dest) || isAbsolute(dest) || winPath.isAbsolute(dest) || /^[\\/]/.test(dest) || /^[A-Za-z]:/.test(dest)) return null;
+  // ^ "D:x" no Windows é relativo à pasta atual da unidade D, não à do link
   const split = (p: string) => p.split(process.platform === "win32" ? /[\\/]/ : "/");
   const parts: string[] = [], out: string[] = [];
   for (const seg of [...split(rel).slice(0, -1), ...split(dest)]) {

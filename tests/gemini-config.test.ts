@@ -55,7 +55,7 @@ describe("config do executor gemini", () => {
 
   it("childEnv strips Google credentials", () => {
     const { env, removed } = childEnv({
-      PATH: "/bin",
+      PATH: process.platform === "win32" ? "C:\\bin" : "/bin",
       GEMINI_API_KEY: "x", GOOGLE_API_KEY: "x", GOOGLE_GENAI_USE_VERTEXAI: "true", GOOGLE_APPLICATION_CREDENTIALS: "/x.json",
       GOOGLE_CLOUD_PROJECT: "p", GOOGLE_CLOUD_LOCATION: "us", AGY_ADC_AUTH: "1",
     });
@@ -63,7 +63,7 @@ describe("config do executor gemini", () => {
       assert.ok(removed.includes(k), k);
       assert.equal(env[k], undefined, k);
     }
-    assert.equal(env.PATH, "/bin");
+    assert.equal(env.PATH, process.platform === "win32" ? "C:\\bin" : "/bin");
   });
 });
 

@@ -38,7 +38,9 @@ describe("resolveExecutable ignora entradas relativas do PATH", () => {
   });
 
   it("absolutePathDirs: só entradas absolutas (no Windows, com unidade ou UNC)", () => {
-    assert.deepEqual(absolutePathDirs(["C:\\tools", "\\tools", "/tools", "\\\\srv\\share", ".", "bin", "", "D:rel", "\"E:\\q\""].join(";"), "win32"), ["C:\\tools", "\\\\srv\\share", "\"E:\\q\""]);
+    assert.deepEqual(absolutePathDirs(["C:\\tools", "\\tools", "/tools", "\\\\srv\\share", ".", "bin", "", "D:rel", "\"E:\\q\""].join(";"), "win32"), ["C:\\tools", "\\\\srv\\share", "E:\\q"]);
+    // entrada entre aspas com ";" continua uma só, sem as aspas
+    assert.deepEqual(absolutePathDirs("\"C:\\Tools;Stable\";D:\\bin", "win32"), ["C:\\Tools;Stable", "D:\\bin"]);
     assert.deepEqual(absolutePathDirs(["/usr/bin", ".", "bin", "", "./x", "/opt/n"].join(":"), "linux"), ["/usr/bin", "/opt/n"]);
   });
 
@@ -52,6 +54,9 @@ describe("resolveExecutable ignora entradas relativas do PATH", () => {
     const abs = process.platform === "win32" ? "C:\\tools" : "/usr/bin";
     const { env } = childEnv({ PATH: [".", abs, "", "bin"].join(delimiter) });
     assert.equal(env.PATH, abs);
+    // só entradas relativas: sem PATH (vazio valeria a pasta atual no execvp)
+    assert.equal("PATH" in childEnv({ PATH: ["bin", "."].join(delimiter) }).env, false);
+    if (process.platform === "win32") assert.equal(childEnv({ PATH: "\"C:\\Tools;Stable\";bin" }).env.PATH, "\"C:\\Tools;Stable\"");
   });
 });
 

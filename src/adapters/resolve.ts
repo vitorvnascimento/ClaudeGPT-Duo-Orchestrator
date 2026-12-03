@@ -12,7 +12,16 @@ export type Resolved =
  */
 export function absolutePathDirs(value: string, platform: NodeJS.Platform = process.platform): string[] {
   const win = platform === "win32";
-  return value.split(win ? ";" : ":").filter((d) => d && (win ? /^"?(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(d) : posix.isAbsolute(d)));
+  // No Windows uma entrada entre aspas pode conter ";": as aspas só delimitam e saem do nome da pasta.
+  const entries = win ? [...value.matchAll(/(?:"[^"]*"?|[^;"])+/g)].map((m) => m[0].replace(/"/g, "")) : value.split(":");
+  return entries.filter((d) => d && (win ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(d) : posix.isAbsolute(d)));
+}
+
+/** PATH dos filhos só com as entradas absolutas (aspas de volta onde o nome tem ";"); null quando nenhuma sobra. */
+export function childPathValue(value: string): string | null {
+  const win = process.platform === "win32";
+  const dirs = absolutePathDirs(value).map((d) => (win && d.includes(";") ? `"${d}"` : d));
+  return dirs.length ? dirs.join(win ? ";" : ":") : null;
 }
 
 function isExecutableFile(p: string): boolean {

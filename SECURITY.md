@@ -47,6 +47,10 @@ On macOS and Linux, the executor runs in its own process group. Timeout, cancell
 
 Residual risk: between the group becoming empty and the next probe (~50 ms), the group ID could theoretically be reused by another process. The system does not reuse the ID while the group has members, so this would require a complete wraparound of the PID space during that window. On Windows, termination uses `taskkill /T /F`, without this wait (not tested).
 
+## Threat model
+
+The duo assumes a single owner per machine: the account that runs it owns the project, its `.git` and the duo state, and no other local account reads or writes them. Within that model, the worktree snapshot and `duo apply` refuse a change that would make a file readable by more people than before, through its mode or group in the checkout or in the Git object database (umask, `core.sharedRepository`, setgid folders; `.duo/worktrees` is owner-only). Cases that only matter when another local account can already read the repository are out of scope and not checked: overlapping group memberships, `objects/pack`, an `objects` folder that is a link, and races between a check and the write that follows it. If other accounts share the machine, keep the repository in a folder only you can read.
+
 ## Untrusted repositories
 
 - `claude -p` does not show the workspace trust dialog. By default the executor uses `--setting-sources user` and `--strict-mcp-config`, so project hooks, settings, and `.mcp.json` do not run. **User** hooks (`~/.claude/settings.json`) continue to run; `duo doctor` lists these hooks.
@@ -159,6 +163,10 @@ Não há isolamento de **leitura** para o executor Codex: o sandbox do Codex res
 No macOS e no Linux, o executor roda num grupo de processos próprio. Timeout, cancelamento e a saída da ponte encerram o grupo inteiro (primeiro sinal, SIGKILL após a carência), e a ponte só devolve o resultado quando o grupo está vazio, para que nenhum descendente continue alterando o projeto depois que o lock é liberado. Antes de cada sinal, a ponte confirma que o grupo ainda existe e o esquece ao observá-lo vazio. Se, ~2 s depois do SIGKILL, o grupo ainda não tiver sido visto vazio (ex.: processo preso em chamada de kernel), a ponte deixa de esperar e devolve o resultado, para não travar. Do mesmo modo, se o grupo já está vazio mas um processo que saiu dele (ex.: daemon com `setsid`) herdou stdout/stderr, a ponte solta os pipes ~2 s depois; esse processo não é encerrado pela ponte, por estar fora do grupo.
 
 Risco residual: entre o grupo ficar vazio e a próxima sondagem (~50 ms), o número do grupo poderia, em teoria, ser reutilizado por outro processo. O sistema não reutiliza o ID enquanto o grupo tem membros, então isso exigiria dar a volta completa no espaço de PIDs nessa janela. No Windows, o encerramento usa `taskkill /T /F`, sem essa espera (não testado).
+
+## Modelo de ameaça
+
+O duo assume um único dono por máquina: a conta que o roda é dona do projeto, do `.git` e do estado do duo, e nenhuma outra conta local lê ou grava neles. Dentro desse modelo, o snapshot da worktree e o `duo apply` recusam a mudança que deixaria um arquivo legível por mais gente do que antes, pelo modo ou pelo grupo no checkout ou no banco de objetos do Git (umask, `core.sharedRepository`, pastas com setgid; `.duo/worktrees` é só do dono). Casos que só importam quando outra conta local já consegue ler o repositório ficam fora do escopo e não são conferidos: grupos sobrepostos, `objects/pack`, uma pasta `objects` que é link e corridas entre uma conferência e a gravação que vem depois. Se outras contas usam a máquina, mantenha o repositório numa pasta que só você lê.
 
 ## Repositórios não confiáveis
 

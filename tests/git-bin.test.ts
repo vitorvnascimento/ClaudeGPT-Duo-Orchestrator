@@ -392,3 +392,149 @@ it("pasta rastreada que virou arquivo: os filhos removidos (ENOTDIR) não travam
     assert.deepEqual([...p.files].sort(), ["d", "d/x.md"]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+it("snapshot recusa hard link em arquivo novo dentro da pasta que substituiu um arquivo rastreado", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-snapunseen-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    const commit = (m: string) => plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", m);
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    writeFileSync(join(repo, "config"), "c\n");
+    plain("add", ".");
+    commit("base");
+    writeFileSync(join(repo, ".env"), "TOKEN=sentinela\n");
+    rmSync(join(repo, "config"));
+    mkdirSync(join(repo, "config"));
+    linkSync(join(repo, ".env"), join(repo, "config", "x.md"));
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    const snap = worktreeSnapshot(repo, wt, { deny: [".env"], maxBytes: 1024 * 1024 });
+    assert.equal(snap.ok, false);
+    assert.match("error" in snap ? snap.error : "", /hard link.*config\/x\.md/);
+    const blob = spawnSync("git", ["hash-object", "--no-filters", join(repo, ".env")], { cwd: repo, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", blob], { cwd: repo }).status, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("snapshot recusa quando o HEAD do projeto não é o commit da worktree, antes de indexar", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-snaphead-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    const commit = (m: string) => plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", m);
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    plain("add", ".");
+    commit("base");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    writeFileSync(join(repo, "b.md"), "b\n");
+    plain("add", ".");
+    commit("outro");
+    writeFileSync(join(repo, "a.md"), "conteudo-sentinela-head\n");
+    const snap = worktreeSnapshot(repo, wt, { deny: [], maxBytes: 1024 * 1024 });
+    assert.equal(snap.ok, false);
+    assert.match("error" in snap ? snap.error : "", /HEAD/);
+    const blob = spawnSync("git", ["hash-object", "--no-filters", join(repo, "a.md")], { cwd: repo, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", blob], { cwd: repo }).status, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("verificação repetida: arquivo indexado, apagado e com filtro novo no .gitattributes não recusa o patch", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-restagefilter-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    const commit = (m: string) => plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", m);
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    plain("add", ".");
+    commit("base");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    writeFileSync(join(wt, "dados.bin"), "primeira tentativa\n");
+    const first = worktreePatch(wt, "HEAD");
+    assert.ok(first.ok, first.error);
+    rmSync(join(wt, "dados.bin"));
+    writeFileSync(join(wt, ".gitattributes"), "dados.bin filter=lfs\n");
+    const second = worktreePatch(wt, "HEAD");
+    assert.ok(second.ok, second.error);
+    assert.deepEqual(second.files, [".gitattributes"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("verificação repetida: arquivo indexado que virou pasta sai como remoção e só os filhos entram", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-restagedir-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    writeFileSync(join(wt, "dados.bin"), "primeira tentativa\n");
+    assert.ok(worktreePatch(wt, "HEAD").ok);
+    rmSync(join(wt, "dados.bin"));
+    mkdirSync(join(wt, "dados.bin"));
+    writeFileSync(join(wt, "dados.bin", "a.txt"), "filho\n");
+    writeFileSync(join(wt, ".gitattributes"), "dados.bin filter=lfs\n");
+    const second = worktreePatch(wt, "HEAD");
+    assert.ok(second.ok, second.error);
+    assert.deepEqual(second.files.sort(), [".gitattributes", "dados.bin/a.txt"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("verificação repetida na mesma worktree: arquivo indexado antes e apagado depois sai do patch", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-reindex-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    writeFileSync(join(wt, "novo.md"), "primeira tentativa\n");
+    const first = worktreePatch(wt, "HEAD");
+    assert.ok(first.ok, first.error);
+    assert.deepEqual(first.files, ["novo.md"]);
+    rmSync(join(wt, "novo.md"));
+    const second = worktreePatch(wt, "HEAD");
+    assert.ok(second.ok, second.error);
+    assert.deepEqual(second.files, []);
+    assert.equal(second.patch, "");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("snapshot recusa arquivo com hard link no checkout (outro nome pode ser um caminho negado)", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-snaplink-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    writeFileSync(join(repo, ".env"), "TOKEN=sentinela\n");
+    linkSync(join(repo, ".env"), join(repo, "notas.md"));
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    const snap = worktreeSnapshot(repo, wt, { deny: [".env"], maxBytes: 1024 * 1024 });
+    assert.equal(snap.ok, false);
+    assert.match("error" in snap ? snap.error : "", /hard link.*notas\.md/);
+    assert.equal(existsSync(join(wt, "notas.md")), false);
+    const blob = spawnSync("git", ["hash-object", "--no-filters", join(repo, ".env")], { cwd: repo, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", blob], { cwd: repo }).status, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

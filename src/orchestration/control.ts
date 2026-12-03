@@ -6,6 +6,7 @@ import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/
 import { isPidAlive, killPidTree } from "../adapters/process.js";
 import { loadConfig } from "../config.js";
 import { captureState, git, hashPath, headCommit, repoRoot } from "../git.js";
+import { redact } from "../redact.js";
 import { inScope, validateScope } from "../permissions/scope.js";
 import { canTransition, isTerminal, transition } from "../state/machine.js";
 import { recoverSlotsLocked, withAdmission } from "../state/slots.js";
@@ -248,9 +249,12 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
     .filter((rel) => inScope(rel, scope.entries) && !patchFiles.includes(rel) && hashPath(join(projectRoot, rel)) !== (hashes[rel] ?? null));
   const warning = otherDrift.length ? ` Aviso: o projeto mudou fora do patch desde o snapshot: ${otherDrift.join(", ")}.` : "";
 
-  // Política de espaços do usuário vale (error recusa), mas fix/strip reescreveriam bytes verificados: viram nowarn.
-  const ws = git(projectRoot, ["config", "--get", "apply.whitespace"]).stdout.trim().toLowerCase();
-  const wsArgs = ws === "fix" || ws === "strip" ? ["--whitespace=nowarn"] : [];
+  // Política explícita nas duas chamadas (a config não é relida entre elas): error/error-all do usuário recusam;
+  // o resto vira nowarn, porque fix/strip reescreveriam bytes verificados. Chave ausente sai com código 1.
+  const wsConfig = git(projectRoot, ["config", "--get", "apply.whitespace"]);
+  if (!wsConfig.ok && wsConfig.code !== 1) return { ok: false, message: `não foi possível ler apply.whitespace: ${redact(wsConfig.stderr.trim())}; nada foi aplicado` };
+  const ws = wsConfig.stdout.trim().toLowerCase();
+  const wsArgs = [`--whitespace=${ws === "error" || ws === "error-all" ? ws : "nowarn"}`];
   const check = git(projectRoot, ["apply", "--check", ...wsArgs, "-"], 60_000, patchBytes);
   if (!check.ok) return { ok: false, message: `git apply --check falhou: ${check.stderr.slice(0, 400)}` };
   const applied = git(projectRoot, ["apply", ...wsArgs, "-"], 60_000, patchBytes);

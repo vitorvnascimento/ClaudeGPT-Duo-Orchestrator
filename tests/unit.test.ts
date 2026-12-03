@@ -645,7 +645,7 @@ describe("snapshot de worktree", () => {
       let mutated = false;
       t.mock.method(childProcess, "spawnSync", ((cmd: string, args: readonly string[], opts: object) => {
         const i = args.indexOf("diff"); // depois das opções globais (-c ...) que desligam os hooks
-        if (i >= 0 && args[i + 1] === "HEAD" && args.includes("--binary")) { writeFileSync(join(s.root, "negado.txt"), "SEGREDO\n"); mutated = true; }
+        if (i >= 0 && /^[0-9a-f]{40,64}$/.test(String(args[i + 1])) && args.includes("--binary")) { writeFileSync(join(s.root, "negado.txt"), "SEGREDO\n"); mutated = true; }
         return original(cmd, args, opts as never);
       }) as typeof childProcess.spawnSync);
       syncBuiltinESMExports();

@@ -2,7 +2,7 @@
 // ou qualquer comando que descarte alterações do usuário.
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, closeSync, constants as fsConstants, copyFileSync, openSync, readSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync, statSync, rmSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants as fsConstants, copyFileSync, fstatSync, openSync, readSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync, statSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, relative, sep, resolve, win32 as winPath, posix as posixPath } from "node:path";
 import { tmpdir } from "node:os";
 import { isDenied, normalizeRel } from "./permissions/scope.js";
@@ -400,7 +400,12 @@ function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTre
 }
 
 export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[]; maxBytes: number; excludePaths?: readonly string[] }): { ok: true; snapshot: string | null; copiedBytes: number } | { ok: false; error: string } {
-  const tracked = git(root, ["diff", "HEAD", "--name-only", "--no-renames", "-z"]);
+  // Tudo é comparado com o commit da worktree (o capturado), não com o HEAD vivo do projeto: se ele já trocou, recusa
+  // antes de ler qualquer conteúdo, e um HEAD que troque depois não muda a base dos diffs nem dos filtros.
+  const baseCommit = headCommit(wt);
+  if (!baseCommit) return { ok: false, error: "a worktree do snapshot não tem commit-base" };
+  if (headCommit(root) !== baseCommit) return { ok: false, error: "o HEAD do projeto mudou desde a criação da worktree; o snapshot é recusado" };
+  const tracked = git(root, ["diff", baseCommit, "--name-only", "--no-renames", "-z"]);
   const untracked = git(root, ["ls-files", "--others", "--exclude-standard", "-z"]);
   if (!tracked.ok || !untracked.ok) return { ok: false, error: tracked.stderr || untracked.stderr };
   const excluded = new Set(opts.excludePaths ?? []);
@@ -421,11 +426,19 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
       return !hit ? null : { ok: false, error: "error" in hit ? hit.error : `arquivo com filtro do git (filter=${hit.filter}) alterado no checkout: ${hit.path}; commite ou descarte antes de delegar` };
     };
     // Também a regra do commit-base: uma mudança local pode ter tirado a linha de filtro do .gitattributes.
-    const sourceFiltered = filtered(root, paths) ?? filtered(root, paths, false, "HEAD");
+    const sourceFiltered = filtered(root, paths) ?? filtered(root, paths, false, baseCommit);
     if (sourceFiltered) return sourceFiltered;
+    // Hard link: outro nome do mesmo arquivo pode ser um caminho negado; a cópia viraria arquivo comum legível.
+    const hardLinked = (rel: string): { ok: false; error: string } | number => {
+      try {
+        const st = lstatSync(join(root, rel));
+        return st.isFile() && st.nlink > 1 ? { ok: false, error: `arquivo com mais de um link (hard link) no checkout: ${rel}; o snapshot é recusado` } : st.size;
+      } catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code !== "ENOENT" && code !== "ENOTDIR") throw error; return 0; }
+    };
     for (const rel of paths) {
-      try { copiedBytes += lstatSync(join(root, rel)).size; }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      const r = hardLinked(rel);
+      if (typeof r !== "number") return r;
+      copiedBytes += r;
     }
     if (copiedBytes > opts.maxBytes) return { ok: false, error: `snapshot de ${copiedBytes} bytes excede limits.maxSnapshotBytes (${opts.maxBytes})` };
     // A clean, committed request already exists in the fresh checkout. Stage its
@@ -450,7 +463,7 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     };
     for (let i = 0; i < allowedTracked.length; i += 200) {
       const batch = allowedTracked.slice(i, i + 200).map((rel) => `:(literal)${rel}`);
-      const diff = spawnSync(gitBin(), [...noHooks(root), "diff", "HEAD", "--binary", "--no-color", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--", ...batch, ...excludes], {
+      const diff = spawnSync(gitBin(), [...noHooks(root), "diff", baseCommit, "--binary", "--no-color", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--", ...batch, ...excludes], {
         cwd: root, env: gitEnv(), encoding: "buffer", timeout: 60_000, maxBuffer: Math.max(4 * 1024 * 1024, opts.maxBytes * 4), windowsHide: true,
       });
       if (diff.status !== 0 || diff.error) return { ok: false, error: diff.error?.message ?? diff.stderr.toString("utf8") };
@@ -460,15 +473,21 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
     if (patch.length) {
       // Pathspec literal ainda casa descendentes (ex.: `config` virou diretório com `config/.env` negado):
       // confere cada caminho que o patch traz antes de aplicar qualquer coisa.
-      const listed = spawnSync(gitBin(), [...noHooks(wt), "apply", "--whitespace=nowarn", "--numstat", "-z", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
-      if (listed.status !== 0 || listed.error) return { ok: false, error: listed.error?.message ?? listed.stderr };
-      const emitted = listed.stdout.split("\0").filter(Boolean).map((entry) => entry.split("\t").slice(2).join("\t"));
+      const listed = spawnSync(gitBin(), [...noHooks(wt), "apply", "--whitespace=nowarn", "--numstat", "-z", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "buffer", timeout: 60_000, windowsHide: true });
+      if (listed.status !== 0 || listed.error) return { ok: false, error: listed.error?.message ?? listed.stderr.toString("utf8") };
+      // Nomes em UTF-8 estrito também aqui: um descendente novo com byte inválido seria conferido com outro nome.
+      const entries = zNames({ stdoutBytes: listed.stdout, stdout: "" });
+      if ("bad" in entries) return { ok: false, error: `nome de arquivo que não é UTF-8 válido: ${entries.bad}` };
+      const emitted = entries.names.map((entry) => entry.split("\t").slice(2).join("\t"));
       const forbidden = emitted.filter((rel) => !allowed(rel));
       if (forbidden.length) return { ok: false, error: `snapshot recusado: o diff traria caminhos negados ou de .duo/ (${forbidden.length})` };
       // pathspec literal casa descendentes não enumerados (arquivo que virou pasta): também passam pelos filtros
       const known = new Set(paths);
-      for (const rel of emitted) if (!known.has(rel)) { known.add(rel); paths.push(rel); }
-      const emittedFiltered = filtered(root, paths) ?? filtered(root, paths, false, "HEAD");
+      const unseen = emitted.filter((rel) => !known.has(rel) && known.add(rel));
+      paths.push(...unseen);
+      for (const rel of unseen) { const r = hardLinked(rel); if (typeof r !== "number") return r; }
+      // O commit-base não muda: na segunda passada ele só confere os caminhos novos.
+      const emittedFiltered = filtered(root, paths) ?? (unseen.length ? filtered(root, unseen, false, baseCommit) : null);
       if (emittedFiltered) return emittedFiltered;
       // Só a árvore de trabalho por enquanto: nada entra no banco de objetos compartilhado antes da conferência de
       // filtros da worktree; o índice (arquivos forçados, gitlinks) vem depois com `apply --cached`.
@@ -512,7 +531,16 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
         }
         const inWt = relative(realpathSync(wt), resolve(dirname(dest), raw));
         if (inWt.startsWith("..") || isAbsolute(inWt)) { rmSync(dest, { force: true }); continue; }
-      } else copyFileSync(src, dest, fsConstants.COPYFILE_EXCL); // nunca escreve através de um link já presente
+      } else {
+        // Lê pelo descritor já conferido: o arquivo copiado é o mesmo cujo número de links foi visto (sem seguir link).
+        const fd = openSync(src, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+        try {
+          const st = fstatSync(fd);
+          if (!st.isFile() || st.nlink > 1) return { ok: false, error: `arquivo com mais de um link (hard link) no checkout: ${rel}; o snapshot é recusado` };
+          writeFileSync(dest, readFileSync(fd), { flag: "wx" }); // nunca escreve através de um link já presente
+          chmodSync(dest, st.mode & 0o777);
+        } finally { closeSync(fd); }
+      }
     }
     const lateBad = deferredLinks.filter((rel) => unsafeLink(wt, rel, allowed));
     if (lateBad.length) return refuseLinks(lateBad);
@@ -560,25 +588,37 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = []):
   // Antes do primeiro `git add`: arquivo alterado ou novo com filtro do git nunca entra cru no banco de objetos.
   const tracked = git(wt, ["diff", "--name-only", "--no-renames", "-z", base, ...paths]);
   const untracked = git(wt, ["ls-files", "--others", "--exclude-standard", "-z", ...paths]);
-  if (!tracked.ok || !untracked.ok) return { ok: false, patch: "", files: [], error: tracked.stderr || untracked.stderr };
-  const listed = [zNames(tracked), zNames(untracked)];
+  // O índice guarda o que uma verificação anterior indexou: um arquivo indexado e depois apagado só aparece aqui.
+  const staged = git(wt, ["diff", "--cached", "--name-only", "--no-renames", "-z", base, ...paths]);
+  if (!tracked.ok || !untracked.ok || !staged.ok) return { ok: false, patch: "", files: [], error: tracked.stderr || untracked.stderr || staged.stderr };
+  const listed = [zNames(tracked), zNames(untracked), zNames(staged)];
   for (const l of listed) if ("bad" in l) return { ok: false, patch: "", files: [], error: `nome de arquivo que não é UTF-8 válido: ${l.bad}; o patch não é gerado` };
   const touched = [...new Set(listed.flatMap((l) => ("names" in l ? l.names : [])))];
+  // Filtro só importa para o que tem bytes a gravar: caminho apagado ou que virou pasta (inclusive um indexado antes)
+  // vira só remoção no índice, sem o git reler o disco; os filhos da pasta vêm na lista dos não rastreados.
+  const present: string[] = [], gone: string[] = [];
+  for (const rel of touched) {
+    try { (lstatSync(join(wt, rel)).isDirectory() ? gone : present).push(rel); }
+    catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code !== "ENOENT" && code !== "ENOTDIR") throw error; gone.push(rel); }
+  }
   // Na recusa, files ainda lista o que mudou: a retomada mostra ao executor as edições parciais.
   for (const [worktreeOnly, baseTree] of [[false], [true], [false, base]] as [boolean, string?][]) {
-    const hit = gitFilterHit(wt, touched, worktreeOnly, baseTree);
+    const hit = gitFilterHit(wt, present, worktreeOnly, baseTree);
     if (hit) return { ok: false, patch: "", files: touched, error: "error" in hit ? hit.error : `arquivo com filtro do git (filter=${hit.filter}) alterado pelo executor: ${hit.path}; o patch não é gerado` };
   }
   // Hard link na worktree: o conteúdo é o de outro arquivo (talvez de fora); nunca entra no patch nem no banco de objetos.
-  for (const rel of touched) {
+  for (const rel of present) {
     try { const s = lstatSync(join(wt, rel)); if (s.isFile() && s.nlink > 1) return { ok: false, patch: "", files: touched, error: `arquivo com mais de um link (hard link) na worktree: ${rel}; o patch não é gerado` }; }
     // ENOTDIR: a pasta virou arquivo e os filhos dela são remoções
     catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code !== "ENOENT" && code !== "ENOTDIR") throw error; }
   }
   // Só os caminhos conferidos entram no índice: arquivo que aparecer depois da conferência fica de fora.
-  const add = touched.length
-    ? git(wt, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], 60_000, Buffer.from(touched.map((rel) => `:(literal)${rel}`).join("\0") + "\0", "utf8"))
+  const removed = gone.length
+    ? git(wt, ["update-index", "--force-remove", "-z", "--stdin"], 60_000, Buffer.from(gone.join("\0") + "\0", "utf8"))
     : { ok: true, stderr: "" };
+  const add = removed.ok && present.length
+    ? git(wt, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], 60_000, Buffer.from(present.map((rel) => `:(literal)${rel}`).join("\0") + "\0", "utf8"))
+    : removed;
   if (!add.ok) return { ok: false, patch: "", files: [], error: add.stderr };
   const names = git(wt, ["diff", "--cached", "--name-only", "--no-renames", "-z", base, ...paths]);
   const patch = git(wt, ["diff", "--cached", "--binary", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base, ...paths]);

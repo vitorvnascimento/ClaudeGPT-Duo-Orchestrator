@@ -1,6 +1,6 @@
 // Depois de um git apply que falhou no meio: só volta o que sumiu; nada é apagado nem sobrescrito.
 import { strict as assert } from "node:assert";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -39,6 +39,32 @@ describe("rollback do apply", () => {
     chmodSync(join(root, "run.sh"), 0o755); writeFileSync(join(root, "novo.txt"), "n\n");
     assert.deepEqual(rollbackApply(root, p), { restored: [], changed: ["run.sh", "novo.txt"], lost: [] });
     assert.ok(existsSync(join(root, "novo.txt")));
+  });
+
+  it("a restored file gets back its full mode, and a permission change alone is reported", posix, () => {
+    const root = repo();
+    writeFileSync(join(root, "g.txt"), "g\n"); chmodSync(join(root, "g.txt"), 0o664);
+    writeFileSync(join(root, "priv.txt"), "p\n"); chmodSync(join(root, "priv.txt"), 0o600);
+    const p = plan(root, ["g.txt", "priv.txt"]);
+    rmSync(join(root, "g.txt")); chmodSync(join(root, "priv.txt"), 0o644);
+    assert.deepEqual(rollbackApply(root, p), { restored: ["g.txt"], changed: ["priv.txt"], lost: [] });
+    assert.equal(statSync(join(root, "g.txt")).mode & 0o777, 0o664);
+  });
+
+  it("a folder is judged after its files come back", () => {
+    const root = repo();
+    mkdirSync(join(root, "item")); writeFileSync(join(root, "item", "child"), "c\n");
+    const p = plan(root, ["item", "item/child"]);
+    rmSync(join(root, "item"), { recursive: true });
+    assert.deepEqual(rollbackApply(root, p), { restored: ["item/child"], changed: [], lost: [] });
+  });
+
+  it("an unreadable parent folder stops the backup instead of counting as absent", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+    const root = repo();
+    mkdirSync(join(root, "d")); mkdirSync(join(root, "d", "e")); writeFileSync(join(root, "d", "e", "x.txt"), "x\n");
+    chmodSync(join(root, "d"), 0o000);
+    try { assert.ok("error" in (pathStates(root, ["d/e/x.txt"], true) as object)); }
+    finally { chmodSync(join(root, "d"), 0o755); }
   });
 
   it("a parent folder turned into a link is never written through", posix, () => {

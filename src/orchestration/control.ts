@@ -1,10 +1,10 @@
 // Comandos de controle determinísticos: cancelamento, integração de worktree, decisões e detecção de interrupção.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, symlinkSync } from "node:fs";
+import { closeSync, constants, fchmodSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
-import { isPidAlive, isPidTreeAlive, killPidTree } from "../adapters/process.js";
+import { isPidAlive, isPidTreeAlive, killPidTree, runQuick } from "../adapters/process.js";
 import { loadConfig } from "../config.js";
 import { captureState, componentsAreReal, git, gitBin, gitEnv, patchTouchesLink, hashPath, headCommit, patchPaths, repoRoot } from "../git.js";
 import { redact } from "../redact.js";
@@ -326,6 +326,7 @@ export function pathStates(root: string, rels: string[], write: boolean): PathSt
     // Pasta acima que é link (ou junção) levaria a leitura, e a restauração, para fora da raiz.
     const up = parents(root, rel);
     if (up === "link") return { error: `${rel}: uma pasta acima é link` };
+    if (typeof up === "object") return up;
     if (up === "absent") { out.push(null); continue; }
     try {
       const st = lstatSync(abs);
@@ -349,7 +350,8 @@ export function pathStates(root: string, rels: string[], write: boolean): PathSt
   for (let k = 0; k < files.length;) {
     const batch: number[] = [];
     for (let size = 0; k < files.length && (!batch.length || size + rels[files[k]!]!.length < 16_000); k++) { batch.push(files[k]!); size += rels[files[k]!]!.length + 1; }
-    const h = git(root, ["hash-object", ...(write ? ["-w"] : []), "--no-filters", "--", ...batch.map((i) => rels[i]!)], 120_000);
+    // sem os desligamentos de hook do git() (hash-object --no-filters não roda hook nem filtro): o lote cabe no limite do Windows
+    const h = runQuick(gitBin(), ["hash-object", ...(write ? ["-w"] : []), "--no-filters", "--", ...batch.map((i) => rels[i]!)], { cwd: root, env: gitEnv(), timeoutMs: 120_000 });
     const ids = h.stdout.split("\n").filter(Boolean);
     if (!h.ok || ids.length !== batch.length) return { error: h.stderr.trim() || "saída inesperada do git hash-object" };
     batch.forEach((i, j) => { (out[i] as { id: string }).id = ids[j]!; });
@@ -358,12 +360,16 @@ export function pathStates(root: string, rels: string[], write: boolean): PathSt
 }
 
 /** Pastas acima de `rel`: todas reais, alguma ausente ou arquivo (o caminho não existe), ou alguma é link. */
-function parents(root: string, rel: string): "ok" | "absent" | "link" {
+function parents(root: string, rel: string): "ok" | "absent" | "link" | { error: string } {
   let cur = root;
   for (const seg of rel.split("/").slice(0, -1)) {
     cur = join(cur, seg);
     try { const st = lstatSync(cur); if (st.isSymbolicLink()) return "link"; if (!st.isDirectory()) return "absent"; }
-    catch { return "absent"; }
+    catch (error) {
+      // só a ausência confirmada; sem acesso, não se sabe o que há ali
+      if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return "absent";
+      return { error: `${rel}: ${(error as Error).message}` };
+    }
   }
   return "ok";
 }
@@ -390,11 +396,13 @@ function realParent(root: string, rel: string): string | null {
  */
 export function rollbackApply(root: string, plan: Planned[]): { restored: string[]; changed: string[]; lost: string[] } {
   const restored: string[] = [], changed: string[] = [], lost: string[] = [];
-  for (const p of plan) {
+  // pastas por último: os arquivos devolvidos antes podem recriá-las
+  for (const p of [...plan.filter((x) => x.before !== "dir"), ...plan.filter((x) => x.before === "dir")]) {
     const now = pathStates(root, [p.rel], false);
     const cur = "error" in now ? undefined : now[0];
     const b = p.before;
-    const same = (x: PathState | undefined) => x === b || (!!x && x !== "dir" && !!b && b !== "dir" && x.id === b.id && x.link === b.link && (x.mode & 0o111) === (b.mode & 0o111));
+    // todos os bits de permissão: um arquivo privado que ficou legível por outros é relatado
+    const same = (x: PathState | undefined) => x === b || (!!x && x !== "dir" && !!b && b !== "dir" && x.id === b.id && x.link === b.link && (b.link !== undefined || (x.mode & 0o7777) === (b.mode & 0o7777)));
     if (same(cur)) continue;
     if (cur !== null || b === null || b === "dir") { changed.push(p.rel); continue; }
     try {
@@ -407,6 +415,7 @@ export function rollbackApply(root: string, plan: Planned[]): { restored: string
         try {
           const r = spawnSync(gitBin(), ["cat-file", "blob", b.id], { cwd: root, env: gitEnv(), stdio: ["ignore", fd, "pipe"], timeout: 120_000, windowsHide: true });
           if (r.status !== 0) throw new Error(String(r.stderr));
+          fchmodSync(fd, b.mode & 0o7777); // o umask cortou o modo pedido no open
         } finally { closeSync(fd); }
       }
       restored.push(p.rel);
@@ -475,6 +484,11 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   // A política vale na hora do apply: um caminho que saiu do escopo ou passou a ser negado recusa o patch inteiro.
   const unauthorized = patchFiles.filter((rel) => !inScope(rel, scope.entries) || isDenied(rel, cfg.scope.deny) !== null);
   if (unauthorized.length) return { ok: false, message: `o patch mexe em caminhos que a política atual não autoriza (fora do escopo ou negados): ${redact(unauthorized.join(", "))}; nada foi aplicado` };
+  // Estado anterior de cada caminho no banco de objetos do repositório (fica fora dos artefatos da task, sem cópia extra).
+  // Guardado antes da conferência de drift: ela vale também para os bytes guardados.
+  const before = pathStates(projectRoot, patchFiles, true);
+  if ("error" in before) return { ok: false, message: `não foi possível guardar o estado anterior dos arquivos do patch: ${redact(before.error)}; nada foi aplicado` };
+  const plan: Planned[] = patchFiles.map((rel, i) => ({ rel, abs: join(projectRoot, rel), before: before[i]! }));
   const drift = patchFiles.filter((rel) => hashPath(join(projectRoot, rel)) !== (hashes[rel] ?? null));
   if (drift.length) return { ok: false, message: `arquivos do patch mudaram desde a base: ${redact(drift.join(", "))}. Rejeitado para não sobrescrever alterações.` };
   const current = captureState(projectRoot, scope.entries.map((entry) => entry.rel));
@@ -495,10 +509,6 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   const modeArgs = symlinks.stdout.trim() === "false" ? ["-c", "core.fileMode=false"] : [];
   const check = git(projectRoot, [...modeArgs, "apply", "--check", ...wsArgs, "-"], 60_000, patchBytes);
   if (!check.ok) return { ok: false, message: `git apply --check falhou: ${check.stderr.slice(0, 400)}` };
-  // Estado anterior de cada caminho no banco de objetos do repositório (fica fora dos artefatos da task, sem cópia extra).
-  const before = pathStates(projectRoot, patchFiles, true);
-  if ("error" in before) return { ok: false, message: `não foi possível guardar o estado anterior dos arquivos do patch: ${redact(before.error)}; nada foi aplicado` };
-  const plan: Planned[] = patchFiles.map((rel, i) => ({ rel, abs: join(projectRoot, rel), before: before[i]! }));
   const applied = git(projectRoot, [...modeArgs, "apply", ...wsArgs, "-"], 60_000, patchBytes);
   if (!applied.ok) {
     const back = rollbackApply(projectRoot, plan);

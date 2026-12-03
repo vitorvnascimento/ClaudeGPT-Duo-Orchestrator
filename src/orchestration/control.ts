@@ -187,12 +187,19 @@ function dropGeminiState(projectRoot: string, taskId: string, env: NodeJS.Proces
   const chain = store.loadChain(task.runId, task.selection?.chainId ?? task.taskId);
   // A cadeia carregada precisa conter esta task, e esta task precisa ser a última dela (a decisão encerra a cadeia).
   if (!chain || chain.latestTaskId !== task.taskId || !chain.attempts.some((a) => a.taskId === task.taskId)) return;
+  // Mesma proteção do prune: descendentes de um executor Windows podem seguir usando a HOME compartilhada. Só as
+  // tentativas desta cadeia; uma que não se lê (sem prova de fim) também guarda a HOME.
+  const attempts = chain.attempts.map((a) => { try { return store.findTask(a.taskId); } catch { return null; } });
+  if (attempts.some((t) => !t || descendantsUnresolved(t))) return;
   // Mesma raiz da delegação (realpath do toplevel do git): o estado é guardado sob o hash dela, e a mesma pasta por
   // outro caminho (MSIX no Windows, /var no macOS) daria outro hash e nada seria apagado.
   let root = projectRoot;
   try { root = realpathSync(repoRoot(projectRoot) ?? projectRoot); } catch { /* fica o caminho recebido */ }
   try { removeChainStateSafe(chainStatePath(root, chain.chainId, env), root, chain.chainId, env); } catch { /* id inválido: não apaga */ }
 }
+
+/** Só o fim do processo principal foi visto (Windows): o fim dos descendentes não está provado. */
+const descendantsUnresolved = (t: Task): boolean => !!t.pids.child && !!t.pids.leaderExited && !t.pids.childExited;
 
 /** Classe da cadeia para a limpeza do HOME privado do gemini (a cadeia "catalog" é a descoberta de modelos). */
 export function classifyGeminiChain(projectRoot: string, chainId: string): ChainClass {
@@ -208,7 +215,7 @@ export function classifyGeminiChain(projectRoot: string, chainId: string): Chain
   if ((chain.owner && isPidAlive(chain.owner.pid)) || (latest && childSignalable(latest.pids) && isPidTreeAlive(latest.pids.child!))) return "active";
   // Só o fim do processo principal (Windows), em qualquer tentativa da cadeia (a HOME é compartilhada): descendentes
   // podem seguir usando a HOME; nunca podar.
-  if (tasks.some((t) => t.pids.child && t.pids.leaderExited && !t.pids.childExited)) return "active";
+  if (tasks.some(descendantsUnresolved)) return "active";
   // Só a última tentativa decide: uma anterior aplicada não encerra uma cadeia que seguiu (retomada ou retentativa).
   if (latest?.applied || latest?.accepted) return "terminal";
   // Estado persistido da cadeia: blocked e running interrompido (inclui tentativa planned) são retomáveis.

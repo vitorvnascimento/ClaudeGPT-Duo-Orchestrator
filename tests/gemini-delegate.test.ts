@@ -457,6 +457,29 @@ describe("delegação ao gemini", () => {
     assert.equal(s.read("src/app.ts"), "export const app = 3;\n");
   });
 
+  it("apply keeps the chain state while a Windows executor's descendants may still use the HOME", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 3;\n" }) });
+    const store = new Store(s.root);
+    const t = store.loadTask(String(out.summary.runId), String(out.summary.taskId))!;
+    t.pids = { ...t.pids, child: t.pids.child ?? 999_999, leaderExited: true, childExited: undefined };
+    store.saveTask(t);
+    const r = applyTask(s.root, t.taskId, s.env);
+    assert.ok(r.ok, r.message);
+    assert.ok(t.geminiStateDir && existsSync(t.geminiStateDir));
+  });
+
+  it("apply keeps the chain state when an attempt of the chain cannot be read", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 3;\n" }) });
+    const store = new Store(s.root);
+    const t = store.loadTask(String(out.summary.runId), String(out.summary.taskId))!;
+    store.updateChain(t.runId, t.selection?.chainId ?? t.taskId, (c) => { c.attempts.unshift({ ...c.attempts[0]!, taskId: "t-ilegivel", attempt: 0 }); });
+    const r = applyTask(s.root, t.taskId, s.env, { ackDrift: true }); // tentativa ilegível: a conferência fica incompleta
+    assert.ok(r.ok, r.message);
+    assert.ok(t.geminiStateDir && existsSync(t.geminiStateDir));
+  });
+
   it("apply refuses a patch path that the current policy denies (denied after the verification)", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req({ scope: { allowedPaths: ["src"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 3;\n" }) });

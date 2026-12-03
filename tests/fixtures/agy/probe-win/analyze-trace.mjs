@@ -109,7 +109,9 @@ const labelOf = (pid) => (res.launches ?? []).filter((l) => String(l.pid) === pi
 for (const u of r.unlisted) console.log(`agy criado pelo lançador ${u.launcher} sem registro no manifesto: PID ${u.pid}`);
 for (const m of r.missing) console.log(`sem cobertura completa: PID ${m.pid} (${labelOf(m.pid)}) criado=${m.created} eventosDeArquivo=${m.fs} saiu=${m.exited} filhosVivos=${m.liveDescendants}`);
 if (r.verdict === "incomplete") {
-  if (r.interpreterUnknown && !r.unlisted.length && !r.missing.length) console.log("INCOMPLETO: o agy foi lançado por um interpretador (cmd.exe, node.exe) sem o alvo do shim gravado na captura; rode a bateria de novo com esta versão");
+  if (r.lostExit && !r.unlisted.length && !r.missing.length) console.log("INCOMPLETO: um PID acompanhado começou de novo sem a saída do processo anterior no rastreio (evento perdido); capture de novo");
+  else if (r.earlyUnattributed && !r.unlisted.length && !r.missing.length && !r.interpreterUnknown) console.log("INCOMPLETO: houve eventos de um lançamento do agy antes do Process Create que o confirma; não dá para atribuí-los com segurança, capture de novo");
+  else if (r.interpreterUnknown && !r.unlisted.length && !r.missing.length) console.log("INCOMPLETO: o agy foi lançado por um interpretador (cmd.exe, node.exe) sem o alvo do shim gravado na captura; rode a bateria de novo com esta versão");
   else console.log(r.unlisted.length && !r.missing.length ? `INCOMPLETO: ${r.unlisted.length} agy criado(s) por um lançador sem registro no manifesto; rode a bateria de novo` : `INCOMPLETO: ${r.missing.length} lançamento(s) do agy sem criação, eventos de arquivo ou saída no rastreio; capture de novo do início ao fim`);
   process.exit(2);
 }

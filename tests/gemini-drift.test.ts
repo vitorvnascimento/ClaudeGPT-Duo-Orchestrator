@@ -60,6 +60,18 @@ describe("drift snapshot", () => {
     assert.deepEqual(out, { changed: [], appliedNotes: [], hiddenUnchecked: [], unverified: [], incomplete: false });
   });
 
+  it("repositório aninhado não rastreado: edição interna não passa como conferida", () => {
+    const r = repo(), nested = join(r, "sub");
+    mkdirSync(nested);
+    g(nested, "init", "-q");
+    writeFileSync(join(nested, "x.txt"), "1\n");
+    const before = snap([r]);
+    writeFileSync(join(nested, "x.txt"), "2\n");
+    const out = compareDrift(before, snap([r]), []);
+    assert.deepEqual(out.unverified, [join(r, "sub/")]);
+    assert.equal(out.incomplete, true);
+  });
+
   it("troca de OID do gitlink aparece na conferência do índice", () => {
     const root = repo(), path = join(root, "vendor");
     const one = g(root, "rev-parse", "HEAD").trim();

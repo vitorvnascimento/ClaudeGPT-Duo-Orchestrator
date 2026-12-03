@@ -508,20 +508,24 @@ test("trace: shim por interpretador só conta como agy quando a linha de comando
   assert.deepEqual(onlyStart.unlisted.map((u) => u.pid), ["202"]);
 });
 
-test("trace duo: leitura proibida entre o Process Start e o Process Create do lançamento não some (nem a do neto)", () => {
-  const startOf = (parent, pid) => rowR("09:59:58", "agy.exe", String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${parent}, Command line: agy`);
-  const mk = () => createTraceAnalyzer({ launchers: DUO_LAUNCHERS, launches: [DUO_LAUNCHES[0]], policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [DUO_LAUNCHES[0]]) });
+test("trace duo: eventos entre o Process Start e o Process Create do lançamento deixam o rastreio incompleto (inclusive do neto e do interpretador)", () => {
+  const startOf = (parent, pid, image = "agy.exe", cmd = "agy") => rowR("09:59:58", image, String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${parent}, Command line: ${cmd}`);
+  const mk = (launch = DUO_LAUNCHES[0], agyTargets) => createTraceAnalyzer({ launchers: DUO_LAUNCHERS, launches: [launch], agyTargets, policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [launch]) });
   const a = mk();
   for (const l of [HEADER_R, startOf(60, 100), read(100, "C:\\Users\\v\\.gemini\\settings.json"), bornBy(60, 100), read(100, `${L}\\probe\\duo-agy-meta-a\\x`), died(100)]) a.line(l);
-  assert.equal(a.result().verdict, "forbidden");
-  assert.deepEqual(a.result().hits.map((h) => h.pid), ["100"]);
+  assert.deepEqual([a.result().verdict, a.result().earlyUnattributed], ["incomplete", true]);
   const b = mk();
   for (const l of [HEADER_R, startOf(60, 100), row("09:59:59", "agy.exe", "100", "Process Create", "C:\\x\\helper.exe", "PID: 300, Command line: helper"), read(300, "C:\\Users\\v\\.gemini\\settings.json", "09:59:59", "helper.exe"), bornBy(60, 100), read(100, `${L}\\probe\\duo-agy-meta-a\\x`), died(100)]) b.line(l);
-  assert.equal(b.result().verdict, "forbidden");
-  assert.deepEqual(b.result().hits.map((h) => h.pid), ["300"]);
+  assert.deepEqual([b.result().verdict, b.result().earlyUnattributed], ["incomplete", true]);
+  // Interpretador do shim cujo Process Start não traz o alvo: a leitura antes da confirmação também não some.
+  const SHIM = "C:\\npm\\agy.cmd";
+  const c = mk({ ...DUO_LAUNCHES[0], image: "C:\\Windows\\System32\\cmd.exe" }, [SHIM]);
+  const viaCmd = row("09:59:59", "node.exe", "60", "Process Create", "C:\\Windows\\System32\\cmd.exe", `PID: 100, Command line: cmd.exe /d /c "${SHIM}" x`);
+  for (const l of [HEADER_R, startOf(60, 100, "cmd.exe", "cmd.exe"), read(100, "C:\\Users\\v\\.gemini\\settings.json", "09:59:58", "cmd.exe"), viaCmd, read(100, `${L}\\probe\\duo-agy-meta-a\\x`, "10:00:00", "cmd.exe"), died(100)]) c.line(l);
+  assert.deepEqual([c.result().verdict, c.result().earlyUnattributed], ["incomplete", true]);
 });
 
-test("trace duo: eventos guardados de outro processo com o mesmo PID (outro lançador ou já encerrado) não certificam o lançamento", () => {
+test("trace duo: eventos vistos antes de outro processo com o mesmo PID (outro lançador ou já encerrado) não certificam o lançamento", () => {
   const startOf = (parent, pid) => rowR("09:59:58", "agy.exe", String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${parent}, Command line: agy`);
   const mk = () => createTraceAnalyzer({ launchers: DUO_LAUNCHERS, launches: [DUO_LAUNCHES[0]], policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [DUO_LAUNCHES[0]]) });
   const ok = `${L}\\probe\\duo-agy-meta-a\\x`;
@@ -531,6 +535,38 @@ test("trace duo: eventos guardados de outro processo com o mesmo PID (outro lan�
   const ended = mk(); // mesmo lançador, mas o processo pendente já tinha saído
   for (const l of [HEADER_R, startOf(60, 100), read(100, ok), died(100), bornBy(60, 100)]) ended.line(l);
   assert.equal(ended.result().verdict, "incomplete");
+});
+
+test("trace duo: agy sem registro que saiu continua contando quando o PID volta num lançamento registrado", () => {
+  const startOf = (parent, pid) => rowR("09:59:58", "agy.exe", String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${parent}, Command line: agy`);
+  const a = createTraceAnalyzer({ launchers: DUO_LAUNCHERS, launches: [DUO_LAUNCHES[0]], policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [DUO_LAUNCHES[0]]) });
+  // 1º processo 100: só Process Start (sem registro) e saída; 2º processo 100: lançamento registrado completo.
+  for (const l of [HEADER_R, startOf(60, 100), died(100, "09:59:58"), startOf(60, 100), bornBy(60, 100), read(100, `${L}\\probe\\duo-agy-meta-a\\x`), died(100)]) a.line(l);
+  assert.deepEqual([a.result().verdict, a.result().unlisted.map((u) => u.pid), a.result().missing], ["incomplete", ["100"], []]);
+});
+
+test("trace duo: PID de descendente que saiu não leva os eventos de um lançamento registrado para o pai antigo", () => {
+  const startOf = (parent, pid, image = "agy.exe", cmd = "agy") => rowR("09:59:58", image, String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${parent}, Command line: ${cmd}`);
+  const launch = DUO_LAUNCHES[1];
+  const a = createTraceAnalyzer({ launchers: DUO_LAUNCHERS, launches: [launch], policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [launch]) });
+  for (const l of [HEADER_R, startOf(61, 200, "cmd.exe", "cmd.exe /c where agy"),
+    row("09:59:58", "cmd.exe", "200", "Process Create", "C:\\x\\helper.exe", "PID: 101, Command line: helper"), startOf(200, 101, "helper.exe", "helper"), died(101, "09:59:58"),
+    startOf(61, 101), read(101, "C:\\Users\\v\\.gemini\\settings.json", "09:59:58"), bornBy(61, 101), read(101, `${L}\\abc\\chain1\\home\\x`), died(101)]) a.line(l);
+  assert.deepEqual([a.result().verdict, a.result().earlyUnattributed], ["incomplete", true]);
+});
+
+test("trace duo: segundo Process Start de um PID acompanhado, sem a saída do primeiro, deixa o rastreio incompleto", () => {
+  const startOf = (parent, pid, image, cmd) => rowR("10:00:05", image, String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${parent}, Command line: ${cmd}`);
+  const a = createTraceAnalyzer({ launchers: DUO_LAUNCHERS, launches: [DUO_LAUNCHES[0]], policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [DUO_LAUNCHES[0]]) });
+  for (const l of [HEADER_R, bornBy(60, 100), read(100, `${L}\\probe\\duo-agy-meta-a\\x`), died(100), startOf(60, 400, "git.exe", "git status"), startOf(60, 400, "agy.exe", "agy")]) a.line(l);
+  assert.deepEqual([a.result().verdict, a.result().lostExit], ["incomplete", true]);
+});
+
+test("trace duo: descendente iniciado antes da confirmação segue classificado depois dela", () => {
+  const startOf = (parent, pid, image = "agy.exe", cmd = "agy") => rowR("09:59:58", image, String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${parent}, Command line: ${cmd}`);
+  const a = createTraceAnalyzer({ launchers: DUO_LAUNCHERS, launches: [DUO_LAUNCHES[0]], policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [DUO_LAUNCHES[0]]) });
+  for (const l of [HEADER_R, startOf(60, 100), startOf(100, 300, "helper.exe", "helper"), bornBy(60, 100), read(300, "C:\\Users\\v\\.gemini\\settings.json", "10:00:00", "helper.exe"), read(100, `${L}\\probe\\duo-agy-meta-a\\x`), died(100)]) a.line(l);
+  assert.deepEqual([a.result().verdict, a.result().hits.map((h) => h.pid)], ["forbidden", ["300"]]);
 });
 
 test("trace: Process Start antes do Process Create do mesmo lançamento não vira 'sem registro' (nos dois formatos)", () => {

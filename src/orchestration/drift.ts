@@ -110,6 +110,11 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
     const h = hashPathStrict(join(co, rel));
     if ("error" in h) out.errors.push(h.error);
     else files[rel] = "hash" in h ? h.hash : "missing";
+    // Pasta inteira numa linha do status (repositório aninhado não rastreado): o conteúdo não foi enumerado nem conferido.
+    if ("hash" in h && h.hash === "dir") {
+      (out.uncheckedSubmodules ??= []).push(join(co, rel));
+      out.errors.push(`${co}: repositório aninhado não conferido: ${rel}`);
+    }
   }
   const index = dict();
   const indexGaps: string[] = [];

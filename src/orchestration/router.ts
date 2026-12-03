@@ -18,7 +18,7 @@ import { executorEligible } from "./alternates.js";
 import { isVerifiedAgy, agyVersionLabel, type VerifiedAgy } from "../adapters/gemini.js";
 import { runQuick } from "../adapters/process.js";
 import { geminiLoginProbe, geminiParentEnvProblem } from "../permissions/gemini-auth.js";
-import { agyChildEnv, launcherFor, withMetadataProfile } from "../state/gemini-state.js";
+import { agyChildEnv, launcherFor, withMetadataProfile, projectAgyConfigProblem } from "../state/gemini-state.js";
 import { probeSandbox, SANDBOX_EXEC, unsupportedDenyGlob } from "../adapters/sandbox-profile.js";
 import { listFiles } from "../git.js";
 import { authBlockReason, checkAuth, childEnv, defaultAuthPaths, type AuthPaths } from "../permissions/auth.js";
@@ -248,6 +248,7 @@ export async function liveAvailability(store: Store, cfg: DuoConfig, env: NodeJS
     }
     const parent = geminiParentEnvProblem(env, platform);
     if (parent) gReasons.push(parent);
+    if (platform === "win32") { const conf = projectAgyConfigProblem(store.projectRoot, env); if (conf) gReasons.push(conf); }
     if (cfg.billing.acknowledgeUnverifiableExtraUsage.gemini !== true) gReasons.push("billing.acknowledgeUnverifiableExtraUsage.gemini=false");
     const blocked = quotaBlock(quotaStates(store).gemini);
     if (blocked) gReasons.push(blocked);

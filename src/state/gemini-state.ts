@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { renameWithRetry, withFileLock } from "./store.js";
-import { basename, dirname, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { childEnv } from "../permissions/auth.js";
 
 export type ChainClass = "active" | "resumable" | "terminal" | "orphan";
@@ -171,13 +171,17 @@ export function hardLinkRefused(home: string, platform: NodeJS.Platform, links: 
 
 function linkKeychains(home: string, env: NodeJS.ProcessEnv): void {
   const kc = join(privateDir(home, "Library"), "Keychains");
+  const target = join(realHome(env), "Library", "Keychains");
   // lstat: um link para Keychains inexistente é "quebrado" para existsSync, mas já existe.
   let linked = true;
   try { lstatSync(kc); } catch { linked = false; }
   if (!linked) {
-    try { symlinkSync(join(realHome(env), "Library", "Keychains"), kc); }
+    try { symlinkSync(target, kc); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
   }
+  // Retomada: só o link para o Keychains do usuário atual (o destino gravado, mesmo quebrado); outro destino recusa.
+  const st = lstatSync(kc);
+  if (!st.isSymbolicLink() || readlinkSync(kc) !== target) throw new Error("pasta de estado do gemini redirecionada (Library/Keychains não aponta para o Keychain do usuário)");
 }
 
 /** Servidor MCP no perfil da cadeia: o agy executaria o comando dele ao carregar a config (o gate só vê chamadas).
@@ -238,13 +242,15 @@ function seedConfig(home: string): void {
  * bateria rodar nela): nenhuma chamada do duo dispara a atualização. Só o valor exato "true" é aceito pelo agy. */
 export const AGY_NO_AUTO_UPDATE = { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } as const;
 
-const AGY_INHERITED = /^(AGY_|GOOGLE_|GEMINI_|NODE_OPTIONS$)/i;
+const AGY_INHERITED = /^(AGY_|GOOGLE_|GEMINI_|NODE_OPTIONS$|NODE_V8_COVERAGE$)/i;
 /** Ambiente de qualquer lançamento do agy: nenhuma variável AGY_/GOOGLE_/GEMINI_ herdada, de qualquer caixa (uma
  * credencial ou endpoint fora da lista fixa de cobrança também levaria o agy à API), nem NODE_OPTIONS (num lançador
- * node, um --require rodaria antes do gate do agy), só o que o duo põe e o updater desligado. */
+ * node, um --require rodaria antes do gate do agy) nem NODE_V8_COVERAGE (o node do gate gravaria fora do perfil),
+ * só o que o duo põe e o updater desligado. NODE_V8_COVERAGE vai vazio, não ausente: sem a chave, o spawn do Node
+ * copia a do processo pai para o filho. */
 export function agyChildEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}, platform: NodeJS.Platform = process.platform): { env: NodeJS.ProcessEnv; removed: string[] } {
   const inherited = Object.keys(base).filter((k) => AGY_INHERITED.test(k));
-  const r = childEnv(Object.fromEntries(Object.entries(base).filter(([k]) => !AGY_INHERITED.test(k))), { ...extra, ...AGY_NO_AUTO_UPDATE }, platform);
+  const r = childEnv(Object.fromEntries(Object.entries(base).filter(([k]) => !AGY_INHERITED.test(k))), { ...extra, ...AGY_NO_AUTO_UPDATE, NODE_V8_COVERAGE: "" }, platform);
   return { env: r.env, removed: [...new Set([...r.removed, ...inherited])].sort() };
 }
 
@@ -294,6 +300,23 @@ export function launcherFor(resolved: { command: string; prefixArgs: string[] },
   return { command, prefixArgs: [resolve(scriptBase, first), ...rest] };
 }
 
+/** Config do agy acima de `worktree`: só o nome e a distância na mensagem, não o caminho. */
+export function agyConfigProblem(worktree: string, env: NodeJS.ProcessEnv): string | null {
+  const above = agyConfigAbove(worktree, { env, platform: "win32" });
+  if (!above) return null;
+  if (typeof above !== "string") return above.reason;
+  const rel = relative(dirname(above), worktree);
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return `config do agy acima da worktree (${basename(above)}, caminho físico): remova ou mova o arquivo`;
+  const levels = rel.split(/[\\/]/).filter(Boolean).length;
+  return `config do agy acima da worktree (${basename(above)}, ${levels} níveis acima): remova ou mova o arquivo`;
+}
+
+/** Windows: config do agy na raiz do projeto (que vira a raiz da worktree) ou acima de onde a worktree nasce. O mesmo
+ * portão na delegação, no roteamento e no doctor: o projeto que a delegação recusa nunca aparece como pronto. */
+export function projectAgyConfigProblem(projectRoot: string, env: NodeJS.ProcessEnv): string | null {
+  return agyConfigProblem(join(projectRoot, ".duo", "worktrees", "_"), env);
+}
+
 /** Nomes de config que o agy procura em todas as pastas acima da pasta de trabalho (fatos do Windows, Fase 0). */
 export const CODEIUM_CONFIG_NAMES = ["codeium.yaml", "codeium.yml", ".codeium.yaml", ".codeium.yml"] as const;
 
@@ -308,8 +331,18 @@ export function agyConfigAbove(startDir: string, opts: {
   const absent = (e: unknown) => ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
   const stat = opts.stat ?? statSync;
   try {
-    // O primeiro portão da delegação olha a futura worktree, ainda sem caminho canônico.
-    try { starts.add((opts.realpath ?? realpathSync.native)(start)); } catch (e) { if (!absent(e)) throw e; }
+    // O primeiro portão da delegação (e o roteamento/doctor) olha a futura worktree, que ainda não existe: o caminho
+    // físico e os gêmeos MSIX saem da pasta existente mais próxima, com o resto do caminho por cima.
+    let existing = start;
+    for (;;) {
+      try { stat(existing); break; } catch (e) { if (!absent(e)) throw e; }
+      const up = path.dirname(existing);
+      if (up === existing) break;
+      existing = up;
+    }
+    const tail = path.relative(existing, start);
+    let physical: string | null = null;
+    try { physical = path.join((opts.realpath ?? realpathSync.native)(existing), tail); starts.add(physical); } catch (e) { if (!absent(e)) throw e; }
     if (platform === "win32") {
       const env = opts.env ?? process.env;
       const local = resolveWin32StateBase(env);
@@ -318,9 +351,10 @@ export function agyConfigAbove(startDir: string, opts: {
       const twins = new Set<string>();
       // LocalLow não tem variável: a do perfil e a irmã de LOCALAPPDATA (relocado), como a descoberta do drift
       const low = [env.USERPROFILE && path.join(env.USERPROFILE, "AppData", "LocalLow"), local && path.join(path.dirname(local), "LocalLow")];
-      for (const [base, kind] of [[local, "Local"], [env.APPDATA, "Roaming"], ...[...new Set(low)].map((b) => [b, "LocalLow"] as const)] as const) {
+      // Pelo caminho escrito e pelo físico: uma junção de fora do AppData pode levar a um projeto dentro dele.
+      for (const [base, kind] of [[local, "Local"], [env.APPDATA, "Roaming"], ...[...new Set(low)].map((b) => [b, "LocalLow"] as const)] as const) for (const from of new Set([start, physical ?? start])) {
         if (!local || !base) continue;
-        const rel = path.relative(base, start);
+        const rel = path.relative(base, from);
         if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
         let packages: string[];
         try { packages = (opts.list ?? readdirSync)(path.join(local, "Packages")); }
@@ -329,11 +363,20 @@ export function agyConfigAbove(startDir: string, opts: {
           return { reason: `config do agy inconclusiva: não foi possível listar Packages (${(e as NodeJS.ErrnoException).code ?? "erro"})` };
         }
         for (const pkg of packages) {
-          const twin = path.join(local, "Packages", pkg, "LocalCache", kind, rel);
-          try { if (!stat(twin).isDirectory()) continue; } catch (e) { if (absent(e)) continue; throw e; }
-          twins.add(pkg);
+          // O cache do pacote pode ter só parte do caminho (a raiz do projeto, sem .duo/worktrees): sobe até a pasta
+          // mais funda que existe lá e confere os ancestrais dela.
+          let found: string | null = null, full = false;
+          // Até a raiz do cache (LocalCache\<kind>, r = "."), que é o próprio base visto pelo pacote.
+          for (let r = rel; !found; r = path.dirname(r)) {
+            const twin = path.join(local, "Packages", pkg, "LocalCache", kind, r);
+            try { if (stat(twin).isDirectory()) { found = path.join(twin, path.relative(r, rel)); full = r === rel; } } catch (e) { if (!absent(e)) throw e; }
+            if (r === ".") break;
+          }
+          if (!found) continue;
+          starts.add(found); // parcial ou completo: os ancestrais dele são conferidos
+          if (!full) continue;
+          twins.add(pkg); // só o gêmeo completo decide de qual pacote é a worktree
           if (twins.size > 1) return { reason: "config do agy inconclusiva: gêmeo em mais de um pacote MSIX" };
-          starts.add(twin);
         }
       }
     }

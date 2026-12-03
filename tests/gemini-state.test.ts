@@ -502,6 +502,16 @@ describe("HOME privado concorrente", () => {
 });
 
 describe("HOME privado idempotente", () => {
+  it("resume refuses a Library/Keychains link that points somewhere else", { skip: process.platform === "win32" }, () => {
+    const env = fakeEnv();
+    const dir = chainStateDir(tmp("duo-gs-proj-"), "c", env);
+    const { home } = createPrivateHome(dir, env);
+    const kc = join(home, "Library", "Keychains");
+    rmSync(kc);
+    symlinkSync(tmp("duo-gs-other-kc-"), kc);
+    assert.throws(() => createPrivateHome(dir, env), /Keychains não aponta/);
+  });
+
   it("createPrivateHome twice works when the real Keychains does not exist (dangling link)", { skip: process.platform === "win32" }, () => {
     const home = tmp("duo-gs-nohome-");
     const env = { HOME: home, LOCALAPPDATA: join(home, "AppData", "Local") };

@@ -1,5 +1,6 @@
 // Gemini no Windows: ambiente do filho e perfil privado. Os ramos win32 rodam em qualquer SO pela plataforma injetada.
 import { strict as assert } from "node:assert";
+import { spawnSync } from "node:child_process";
 import { after, describe, it } from "node:test";
 import { childEnv, isBillingEnvName } from "../src/permissions/auth.js";
 import { geminiParentEnvProblem } from "../src/permissions/gemini-auth.js";
@@ -89,7 +90,7 @@ describe("perfil privado no Windows", () => {
 
   it("no macOS o ambiente é o de hoje (HOME e TMPDIR)", () => {
     const base = { PATH: "p", GEMINI_API_KEY: "k" };
-    assert.deepEqual(privateProfileEnv(base, { home: "/h", tmpDir: "/t" }, "darwin"), childEnv(base, { HOME: "/h", TMPDIR: "/t", AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, "darwin"));
+    assert.deepEqual(privateProfileEnv(base, { home: "/h", tmpDir: "/t" }, "darwin"), childEnv(base, { HOME: "/h", TMPDIR: "/t", AGY_CLI_DISABLE_AUTO_UPDATE: "true", NODE_V8_COVERAGE: "" }, "darwin"));
   });
 
   it("o ambiente do agy perde toda variável AGY_/GOOGLE_/GEMINI_ herdada, de qualquer caixa (credencial fora da lista fixa)", () => {
@@ -111,6 +112,26 @@ describe("perfil privado no Windows", () => {
           assert.equal(r.env.OTHER, "ok");
         }
       }
+    }
+  });
+
+  it("o ambiente do agy perde NODE_V8_COVERAGE herdado, de qualquer caixa (o node do gate gravaria fora do perfil)", () => {
+    for (const platform of ["darwin", "win32"] as const) for (const k of ["NODE_V8_COVERAGE", "node_v8_coverage"]) {
+      const r = agyChildEnv({ PATH: "p", [k]: "/fora" }, {}, platform);
+      // Vazio, não ausente: sem a chave o spawn do Node copiaria a do processo pai.
+      assert.deepEqual(Object.entries(r.env).filter(([x]) => /^node_v8_coverage$/i.test(x)), [["NODE_V8_COVERAGE", ""]], `${platform} ${k}`);
+    }
+  });
+
+  it("um node lançado com o ambiente do agy não herda o NODE_V8_COVERAGE da ponte", () => {
+    const saved = process.env.NODE_V8_COVERAGE;
+    process.env.NODE_V8_COVERAGE = tempDir("duo-cov-");
+    try {
+      const { env } = agyChildEnv(process.env);
+      const out = spawnSync(process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.env.NODE_V8_COVERAGE ?? null))"], { env, encoding: "utf8" });
+      assert.equal(out.stdout, '""', out.stderr);
+    } finally {
+      if (saved === undefined) delete process.env.NODE_V8_COVERAGE; else process.env.NODE_V8_COVERAGE = saved;
     }
   });
 
@@ -157,6 +178,38 @@ describe("perfil privado no Windows", () => {
     }
     const clean = tempDir("duo-w32-cfg-");
     assert.equal(agyConfigAbove(clean, { exists: p => p.startsWith(clean) }), null);
+  });
+
+  it("cache MSIX só com a raiz do projeto: a config dele é achada a partir do gêmeo parcial", () => {
+    const local = "C:\\Users\\V\\AppData\\Local", cache = local + "\\Packages\\Claude\\LocalCache";
+    const config = cache + "\\Local\\proj\\codeium.yaml";
+    const found = agyConfigAbove(local + "\\proj\\.duo\\worktrees\\_", { platform: "win32", env: { LOCALAPPDATA: local },
+      realpath: p => p, list: () => ["Claude", "Outro"], exists: p => p === config,
+      stat: p => ({ isDirectory: () => p === cache + "\\Local\\proj" || p === local + "\\Packages\\Outro\\LocalCache\\Local\\proj" }) });
+    assert.equal(found, config); // dois gêmeos parciais não tornam a checagem inconclusiva
+  });
+
+  it("config na raiz do cache MSIX (LocalCache\\Local) bloqueia, mesmo sem a pasta do projeto no cache", () => {
+    const local = "C:\\Users\\V\\AppData\\Local", root = local + "\\Packages\\Claude\\LocalCache\\Local";
+    const config = root + "\\codeium.yaml";
+    assert.equal(agyConfigAbove(local + "\\proj\\.duo\\worktrees\\_", { platform: "win32", env: { LOCALAPPDATA: local },
+      realpath: p => p, list: () => ["Claude"], exists: p => p === config, stat: p => ({ isDirectory: () => p === root }) }), config);
+  });
+
+  it("junção de fora do AppData para um projeto dentro dele: o cache MSIX é conferido pelo caminho físico", () => {
+    const local = "C:\\Users\\V\\AppData\\Local", proj = local + "\\proj", cache = local + "\\Packages\\Claude\\LocalCache\\Local";
+    const config = cache + "\\codeium.yaml";
+    assert.equal(agyConfigAbove("D:\\link\\.duo\\worktrees\\_", { platform: "win32", env: { LOCALAPPDATA: local },
+      realpath: p => p.replace(/^D:\\link/i, proj), list: () => ["Claude"], exists: p => p === config,
+      stat: p => ({ isDirectory: () => p === cache + "\\proj" }) }), config);
+  });
+
+  it("pasta futura (ainda inexistente) sob um link: confere os ancestrais físicos da pasta existente mais próxima", { skip: process.platform === "win32" }, () => {
+    const top = realpathSync(tempDir("duo-w32-cfg-"));
+    mkdirSync(join(top, "real", "proj"), { recursive: true });
+    writeFileSync(join(top, "real", "codeium.yaml"), "");
+    symlinkSync(join(top, "real", "proj"), join(top, "link"));
+    assert.equal(agyConfigAbove(join(top, "link", ".duo", "worktrees", "_")), join(top, "real", "codeium.yaml"));
   });
 });
 

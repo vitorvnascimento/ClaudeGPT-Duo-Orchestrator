@@ -89,12 +89,22 @@ if (r.unseenRoots.length) {
   // A redação só conhece o perfil de quem analisa: sem confirmar o da captura, nenhum caminho é impresso.
   console.log(`eventos lidos: ${r.rows}; lançamentos do agy: ${launchPids.length}; acessos em pasta proibida (não comprovados): ${r.hits.length}; procuras sem sucesso: ${r.lookups.length}`);
   // Lançamento por interpretador sem o alvo do shim nunca é confirmado, então o perfil também não: o motivo é o alvo.
-  console.log(r.interpreterUnknown ? "INCOMPLETO: o agy foi lançado por um interpretador (cmd.exe, node.exe) sem o alvo do shim gravado na captura; rode a bateria de novo com esta versão" : "INCOMPLETO: eventos dos lançamentos do agy não confirmam o perfil ou o pacote MSIX informado; analise na conta da captura (e com o --msix certo)");
+  if (r.malformed) console.log(`INCOMPLETO: ${r.malformed} registro(s) ilegível(is) no CSV antes de confirmar o perfil (colunas a mais ou a menos, ou aspas sem fechar); exporte o rastreio de novo`);
+  else console.log(r.interpreterUnknown ? "INCOMPLETO: o agy foi lançado por um interpretador (cmd.exe, node.exe) sem o alvo do shim gravado na captura; rode a bateria de novo com esta versão" : "INCOMPLETO: eventos dos lançamentos do agy não confirmam o perfil ou o pacote MSIX informado; analise na conta da captura (e com o --msix certo)");
   process.exit(2);
 }
-const groups = new Map();
-for (const h of r.hits) { const k = redact(`${h.process} ${h.op} ${h.path}`, home); groups.set(k, (groups.get(k) ?? 0) + 1); }
-for (const [k, n] of groups) console.log(`${n}x ${k}`);
+const printHits = (hits) => {
+  const groups = new Map();
+  for (const h of hits) { const k = redact(`${h.process} ${h.op} ${h.path}`, home); groups.set(k, (groups.get(k) ?? 0) + 1); }
+  for (const [k, n] of groups) console.log(`${n}x ${k}`);
+};
+// Só o prefixo comprovado é violação; os acessos depois de um registro ilegível ficam à parte, sem prova.
+printHits(r.hits.slice(0, r.provenHits));
+if (r.hits.length > r.provenHits) {
+  console.log(`acessos em pasta proibida depois de registro ilegível (não comprovados): ${r.hits.length - r.provenHits}`);
+  printHits(r.hits.slice(r.provenHits));
+}
+if (r.verdict === "forbidden" && r.malformed) console.log(`${r.malformed} registro(s) ilegível(is) no CSV; só os acessos anteriores ao primeiro contam como prova`);
 console.log(`eventos lidos: ${r.rows}; lançamentos do agy: ${launchPids.length}`);
 if (r.noResultColumn) console.log("o CSV não tem a coluna Result: sem ela não dá para saber se um acesso aconteceu");
 if (r.unknown.length) console.log(`eventos em pasta proibida com resultado incerto (vazio, REPARSE ou desconhecido): ${r.unknown.length}`);

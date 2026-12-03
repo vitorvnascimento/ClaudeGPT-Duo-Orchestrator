@@ -274,6 +274,23 @@ function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string
     let sig = `${st.isFile() ? "f" : st.isSymbolicLink() ? "l" : "o"}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
     // link/junção dentro de uma raiz de config: o destino não é seguido nem conferido, então nada prova que não mudou
     if (st.isSymbolicLink() && opts.configBudget) { out.errors.push(`${abs}: link dentro da raiz de config não conferido`); sig += ":?"; }
+    else if (st.isSymbolicLink()) {
+      // Git (helper de hook por link, por exemplo): o que roda é o destino, então ele entra pelo hash; destino que não é
+      // arquivo pequeno não é conferido (incompleto); link quebrado não roda nada, e o destino surgir muda a assinatura.
+      let dest: string;
+      try {
+        const real = realpathSync(abs), t = statSync(real);
+        if (!t.isFile() || t.size > SMALL_FILE || t.size > budget.hashBytes) throw new Error("destino que não é arquivo pequeno");
+        budget.hashBytes -= t.size;
+        const h = hashPathStrict(real, t.size);
+        if (!("hash" in h)) throw new Error("error" in h ? h.error : "destino sumiu");
+        dest = h.hash;
+      } catch (error) {
+        if (["ENOENT", "ENOTDIR"].includes(code(error))) dest = "-";
+        else { out.errors.push(`${abs}: destino do link não conferido (${code(error)})`); dest = "?"; }
+      }
+      sig += `:${dest}`;
+    }
     if (st.isFile() && st.size <= SMALL_FILE) {
       // sem orçamento de hash: só metadados (":?"), manifesto preservado e conferência incompleta
       if (st.size > budget.hashBytes) {
@@ -342,15 +359,22 @@ export function compareDrift(before: DriftSnapshot, after: DriftSnapshot, applie
   const unverified = new Set([...(before.uncheckedSubmodules ?? []), ...(after.uncheckedSubmodules ?? [])]);
   const failed = new Set([...before.failed, ...after.failed]);
   for (const co of new Set([...Object.keys(before.checkouts), ...Object.keys(after.checkouts)])) {
-    if (failed.has(co)) continue; // observação falhou (já em errors): sem prova de mudança
     const a = before.checkouts[co], b = after.checkouts[co];
+    // Caminhos ilegíveis de cada retrato disponível, mesmo de um checkout que surgiu, sumiu ou falhou no outro retrato.
+    for (const m of [a?.files, b?.files]) for (const [rel, h] of Object.entries(m ?? {})) if (h === UNREADABLE) unverified.add(join(co, rel));
+    if (failed.has(co)) continue; // observação falhou (já em errors): sem prova de mudança
     if (!a || !b) { changed.add(co); continue; } // checkout surgiu ou sumiu
     if (a.head !== b.head) changed.add(`${co} (HEAD)`);
     if (a.target && b.target && a.target !== b.target) changed.add(`${co} (alvo)`);
     // ausente de um lado = igual ao HEAD daquele retrato; aparecer, sumir ou mudar de hash conta
     const gaps = new Set([...a.indexGaps, ...b.indexGaps]); // índice não observado num lado: só o hash do arquivo conta
-    for (const m of [a.files, b.files]) for (const [rel, h] of Object.entries(m)) if (h === UNREADABLE) unverified.add(join(co, rel));
-    for (const rel of diffMaps(a.files, b.files)) if (a.files[rel] !== UNREADABLE && b.files[rel] !== UNREADABLE) changed.add(join(co, rel));
+    // Conteúdo ilegível não prova mudança, mas existir num retrato e sumir no outro é observado.
+    const gone = (x?: string, y?: string) => x === UNREADABLE && y === "missing";
+    // Sair ou entrar no status não prova apagamento nem criação (uma regra de ignore muda isso): fica não verificado.
+    for (const rel of diffMaps(a.files, b.files)) {
+      const x = a.files[rel], y = b.files[rel];
+      if ((x !== UNREADABLE && y !== UNREADABLE) || gone(x, y) || gone(y, x)) changed.add(join(co, rel));
+    }
     // Índice só comparado quando o caminho foi consultado nos dois retratos (sujo nos dois): sujo de um lado só já aparece
     // pelo conteúdo, e um lado ilegível fica não verificado em vez de "mudado".
     for (const rel of diffMaps(a.index, b.index)) if (!gaps.has(rel) && rel in a.files && rel in b.files) changed.add(join(co, rel));

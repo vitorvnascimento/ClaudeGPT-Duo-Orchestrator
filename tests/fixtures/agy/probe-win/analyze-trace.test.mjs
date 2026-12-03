@@ -12,7 +12,7 @@ const cli = fileURLToPath(new URL("./analyze-trace.mjs", import.meta.url));
 const HOME = "C:\\Users\\v";
 const LOCAL = `${HOME}\\AppData\\Local`;
 const env = { ...process.env, HOME, USERPROFILE: HOME, APPDATA: `${HOME}\\AppData\\Roaming`, LOCALAPPDATA: LOCAL };
-const csv = (rows) => ['"Time of Day","Process Name","PID","Operation","Path","Result","Detail"', ...rows.map((r) => r.map((c) => `"${c}"`).join(","))].join("\n");
+const csv = (rows) => ['"Time of Day","Process Name","PID","Operation","Path","Result","Detail"', ...rows.map((r) => r.map((c) => `"${String(c).replaceAll('"', '""')}"`).join(","))].join("\n");
 const born = (parent, pid) => ["09:00:00", "node.exe", String(parent), "Process Create", "C:\\agy\\agy.exe", "SUCCESS", `PID: ${pid}, Command line: agy`];
 const read = (pid, path) => ["09:00:01", "agy.exe", String(pid), "ReadFile", path, "SUCCESS", ""];
 const died = (pid) => ["09:00:02", "agy.exe", String(pid), "Process Exit", "", "SUCCESS", "Exit Status: 0"];
@@ -30,6 +30,16 @@ test("formato da Fase 0 (probePid + root): limpo dá OK, ~/.gemini dá PROIBIDO"
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   const bad = analyze([born(50, 100), read(100, `${HOME}\\.gemini\\settings.json`), died(100)], res);
   assert.equal(bad.status, 1, bad.stdout + bad.stderr);
+});
+
+test("acesso depois de registro ilegível sai à parte, como não comprovado, e o registro ilegível é citado", () => {
+  const res = { probePid: 50, root: "%USERPROFILE%\\AppData\\Local\\duo-probe-win\\run1", launches: [{ pid: 100, image: "agy.exe", label: "models" }] };
+  const r = analyze([born(50, 100), read(100, `${HOME}\\.gemini\\antes.json`), ["09:00:01", "agy.exe"], read(100, `${HOME}\\.gemini\\depois.json`), died(100)], res);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  const at = (s) => r.stdout.indexOf(s);
+  assert.ok(at("antes.json") >= 0 && at("antes.json") < at("não comprovados): 1") && at("não comprovados): 1") < at("depois.json"), r.stdout);
+  assert.match(r.stdout, /1 registro\(s\) ilegível\(is\) no CSV; só os acessos anteriores/);
+  assert.match(r.stdout, /PROIBIDO: 1 acesso/);
 });
 
 test("formato da bateria do duo (lançadores + pastas por lançamento): OK, PROIBIDO e INCOMPLETO", () => {

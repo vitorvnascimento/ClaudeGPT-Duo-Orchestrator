@@ -50,7 +50,7 @@ test("hookCommand: executável sem aspas, argumentos sempre entre aspas; recusa 
 });
 
 const HEADER = '"Time of Day","Process Name","PID","Operation","Path","Result","Detail"';
-const row = (t, p, pid, op, path, detail = "") => [t, p, pid, op, path, "SUCCESS", detail].map((c) => `"${c}"`).join(",");
+const row = (t, p, pid, op, path, detail = "") => [t, p, pid, op, path, "SUCCESS", detail].map((c) => `"${String(c).replaceAll('"', '""')}"`).join(",");
 const PROBE = 50;
 const born = (pid) => row("09:59:59", "node.exe", String(PROBE), "Process Create", "C:\\agy\\agy.exe", `PID: ${pid}, Command line: agy`);
 const read = (pid, path, t = "10:00:00", p = "agy.exe") => row(t, p, String(pid), "ReadFile", path);
@@ -264,7 +264,7 @@ test("summarizeAlive: junta por PID, guarda o último instante, a primeira vez q
 });
 
 const HEADER_R = '"Time of Day","Process Name","PID","Operation","Path","Result","Detail"';
-const rowR = (t, p, pid, op, path, result, detail = "") => [t, p, pid, op, path, result, detail].map((c) => `"${c}"`).join(",");
+const rowR = (t, p, pid, op, path, result, detail = "") => [t, p, pid, op, path, result, detail].map((c) => `"${String(c).replaceAll('"', '""')}"`).join(",");
 const analyzeR = (lines, opts = {}) => {
   const a = createTraceAnalyzer({ probePid: PROBE, launches: [{ pid: 100, image: "agy.exe" }], policy: POLICY, ...opts });
   for (const l of [HEADER_R, born(100), read(100, "C:\\Windows\\a"), ...lines, died(100)]) a.line(l);
@@ -289,6 +289,12 @@ test("trace: só operação de arquivo reconhecida e bem-sucedida confirma o per
   assert.equal(analyzeR([event("Load Image", "SUCCESS")], opts).verdict, "ok"); // DLL carregada prova o caminho
   assert.equal(analyzeR([event("Load Image", "NAME NOT FOUND")], opts).verdict, "incomplete");
   assert.equal(analyzeR([event("ReadFile", "END OF FILE")], opts).verdict, "ok");
+});
+
+test("trace: perfil confirmado só depois de um registro ilegível não prova o acesso anterior", () => {
+  const r = analyzeR([rowR("10:00:01", "agy.exe", "100", "ReadFile", "C:\\outside\\codeium.yaml", "SUCCESS"), '"x"', rowR("10:00:02", "agy.exe", "100", "Load Image", "C:\\Users\\v\\y.dll", "SUCCESS")], { evidenceRoots: ["C:\\Users\\v"] });
+  // A raiz continua sem confirmação no corte: o CLI segue sem imprimir caminhos.
+  assert.deepEqual([r.verdict, r.provenHits, r.unseenRoots], ["incomplete", 0, ["c:\\users\\v"]]);
 });
 
 test("trace: perfil não confirmado deixa todo acesso inconclusivo (replay em outra conta)", () => {
@@ -368,7 +374,7 @@ test("trace: abertura que falhou (acesso negado) é tentativa, não acesso", () 
 test("trace: CSV sem a coluna Result não prova nada", () => {
   const a = createTraceAnalyzer({ probePid: PROBE, launches: [{ pid: 100, image: "agy.exe" }], policy: POLICY });
   const H = '"Time of Day","Process Name","PID","Operation","Path","Detail"';
-  const r6 = (t, p, pid, op, path, d = "") => [t, p, pid, op, path, d].map((c) => `"${c}"`).join(",");
+  const r6 = (t, p, pid, op, path, d = "") => [t, p, pid, op, path, d].map((c) => `"${String(c).replaceAll('"', '""')}"`).join(",");
   for (const l of [H, r6("1", "node.exe", String(PROBE), "Process Create", "C:\\agy\\agy.exe", "PID: 100, Command line: agy"), r6("2", "agy.exe", "100", "ReadFile", "C:\\Windows\\a"), r6("3", "agy.exe", "100", "Process Exit", "", "Exit Status: 0")]) a.line(l);
   assert.equal(a.result().verdict, "incomplete");
 });
@@ -695,8 +701,10 @@ test("trace: linha ilegível no meio de um lançamento completo deixa o rastreio
   const multi = analyze([ok[0], row("10:00:01", "agy.exe", "100", "ReadFile", "C:\\Windows\\c", "a").replace(/"a"$/, '"linha 1'), 'linha 2"', ...ok.slice(1)], [100]);
   assert.equal(multi.malformed, 0);
   assert.equal(multi.verdict, "ok");
-  // Acesso proibido provado por outra linha continua sendo "forbidden".
-  assert.equal(analyze([ok[0], '"x"', read(100, "C:\\Users\\v\\AppData\\Local\\duo-probe-win\\run0\\home\\.gemini\\c"), ok[2]], [100]).verdict, "forbidden");
+  // Acesso proibido antes do registro ilegível continua provado; depois dele, a identidade do PID não está provada.
+  assert.equal(analyze([ok[0], read(100, "C:\\Users\\v\\AppData\\Local\\duo-probe-win\\run0\\home\\.gemini\\c"), '"x"', ok[2]], [100]).verdict, "forbidden");
+  const after = analyze([ok[0], '"x"', read(100, "C:\\Users\\v\\AppData\\Local\\duo-probe-win\\run0\\home\\.gemini\\c"), ok[2]], [100]);
+  assert.deepEqual([after.verdict, after.hits.length, after.provenHits], ["incomplete", 1, 0]);
 });
 
 test("trace duo: agy de um lançador aninhado ainda não confirmado tem os próprios eventos iniciais contados", () => {
@@ -730,6 +738,29 @@ test("trace duo: neto de um helper com árvore própria passa para o lançamento
 test("trace: registro acima do limite é descartado até a aspa que fecha; o registro seguinte continua lido", () => {
   const big = `"10:00:01","agy.exe","100","ReadFile","C:\\Windows\\b","SUCCESS","${"x".repeat(70_000)}`;
   const r = analyze([born(100), big, 'fim"', read(100, "C:\\Users\\v\\AppData\\Local\\duo-probe-win\\run0\\home\\.gemini\\c"), died(100)], [100]);
-  assert.equal(r.malformed, 1);
-  assert.equal(r.verdict, "forbidden");
+  assert.deepEqual([r.malformed, r.hits.length, r.verdict], [1, 1, "incomplete"]);
+  const before = analyze([born(100), read(100, "C:\\Users\\v\\AppData\\Local\\duo-probe-win\\run0\\home\\.gemini\\c"), big, 'fim"', died(100)], [100]);
+  assert.equal(before.verdict, "forbidden");
+});
+
+test("trace: aspa solta num campo sem aspas é registro ilegível e não engole o acesso nem a saída seguintes", () => {
+  const stray = '"10:00:01","agy.exe","100","ReadFile",C:\\Windows\\a"b,"SUCCESS","x"';
+  const r = analyze([born(100), read(100, "C:\\Windows\\b"), stray, read(100, "C:\\Users\\v\\AppData\\Local\\duo-probe-win\\run0\\home\\.gemini\\c"), died(100)], [100]);
+  assert.deepEqual([r.malformed, r.hits.length, r.missingPids.length, r.verdict], [1, 1, 0, "incomplete"]);
+});
+
+test("trace: campo que perdeu a aspa e engoliria o evento seguinte é registro ilegível, nunca OK", () => {
+  const open = '"10:00:01","agy.exe","100","ReadFile","C:\\Windows\\a","SUCCESS","det';
+  const r = analyze([born(100), read(100, "C:\\Windows\\b"), open, read(100, "C:\\Users\\v\\AppData\\Local\\duo-probe-win\\run0\\home\\.gemini\\c"), 'fim"', died(100)], [100]);
+  assert.equal(r.malformed, 2); // o registro aberto e o resto 'fim"', que sozinho também é inválido
+  assert.equal(r.verdict, "incomplete");
+});
+
+test("trace duo: helper pendente que sai antes da confirmação deixa os netos vivos na árvore do agy", () => {
+  const launch = { launcher: 60, pid: 70, image: "C:\\agy\\agy.exe", allowedRoots: [`${L}\\probe\\duo-agy-meta-a`] };
+  const a = createTraceAnalyzer({ launchers: [...DUO_LAUNCHERS, { pid: 70 }], launches: [launch], policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [launch]) });
+  const startOf = (parent, pid, p = "agy.exe") => rowR("09:59:58", p, String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${parent}, Command line: x`);
+  const exit300 = rowR("09:59:58", "helper.exe", "300", "Process Exit", "", "SUCCESS", "Exit Status: 0");
+  for (const l of [HEADER_R, startOf(60, 70), startOf(70, 300, "helper.exe"), startOf(300, 400, "neto.exe"), exit300, bornBy(60, 70), read(400, "C:\\Users\\v\\.gemini\\settings.json", "10:00:00", "neto.exe"), read(70, `${L}\\probe\\duo-agy-meta-a\\x`), died(70)]) a.line(l);
+  assert.deepEqual([a.result().verdict, a.result().hits.length], ["forbidden", 1]);
 });

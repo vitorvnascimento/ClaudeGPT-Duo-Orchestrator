@@ -18,7 +18,7 @@ import { alternateProviders, pickAlternate } from "./alternates.js";
 import { resolveGeminiTargets, writeGateFiles } from "../adapters/gemini-gate.js";
 import { buildProfile, probeSandbox, unsupportedDenyGlob } from "../adapters/sandbox-profile.js";
 import { geminiAuthPreflight, geminiParentEnvProblem } from "../permissions/gemini-auth.js";
-import { agyConfigAbove, attemptTmpDir, chainStateDir, readRegularBounded, claimChainState, CODEIUM_CONFIG_NAMES, assertNoPrivateMcp, createPrivateHome, launcherFor, launcherIdentity, replaceFile, sweepStaleAttempts } from "../state/gemini-state.js";
+import { agyConfigProblem, projectAgyConfigProblem, attemptTmpDir, chainStateDir, readRegularBounded, claimChainState, CODEIUM_CONFIG_NAMES, assertNoPrivateMcp, createPrivateHome, launcherFor, launcherIdentity, replaceFile, sweepStaleAttempts } from "../state/gemini-state.js";
 import { ConfigError, loadConfig, type DuoConfig, type Provider } from "../config.js";
 import { captureState, diffAgainstSnapshot, diffStates, dirtyPaths, git, hashPath, headCommit, linkIntoWorktree, noHooks, worktreeSnapshot, repoRoot, snapshotFiles, isLinkedWorktree, worktreeAdd, worktreePatch, type TreeState } from "../git.js";
 import { duoDir } from "../paths.js";
@@ -103,17 +103,6 @@ function appApprovalInstruction(app: string, taskId: string): string {
 
 function exitFor(state: TaskState): number {
   return state === "succeeded" ? EXIT.ok : state === "blocked" ? EXIT.blocked : state === "cancelled" ? EXIT.cancelled : EXIT.failed;
-}
-
-/** Config do agy acima de `worktree`: só o nome e a distância na mensagem, não o caminho. */
-function agyConfigProblem(worktree: string, env: NodeJS.ProcessEnv): string | null {
-  const above = agyConfigAbove(worktree, { env, platform: "win32" });
-  if (!above) return null;
-  if (typeof above !== "string") return above.reason;
-  const rel = relative(dirname(above), worktree);
-  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return `config do agy acima da worktree (${basename(above)}, caminho físico): remova ou mova o arquivo`;
-  const levels = rel.split(/[\\/]/).filter(Boolean).length;
-  return `config do agy acima da worktree (${basename(above)}, ${levels} níveis acima): remova ou mova o arquivo`;
 }
 
 /** Config do agy na própria worktree ou acima dela (o agy lê as duas). */
@@ -280,7 +269,7 @@ function runGates(
     // Windows: config do agy na raiz do projeto (que vira a raiz da worktree) ou em qualquer pasta acima de onde a
     // worktree nasce. Recusa antes do snapshot: depois de remover o arquivo, o --resume tira um snapshot limpo.
     if (platform === "win32") {
-      const problem = agyConfigProblem(join(duoDir(projectRoot), "worktrees", "_"), env);
+      const problem = projectAgyConfigProblem(projectRoot, env);
       if (problem) return { ok: false, reason: problem };
     }
     // Configuração que a trava do SO não aplica: recusa antes de criar worktree, HOME privado e arquivos do gate.

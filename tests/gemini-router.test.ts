@@ -115,6 +115,17 @@ describe("gemini no Windows (plataforma injetada)", () => {
     assert.ok(!g.reasons.some((r) => /não verificado/.test(r)), JSON.stringify(g.reasons));
   });
 
+  it("a codeium.yaml in the project root keeps gemini out of routing and is a doctor blocker", async () => {
+    sb = makeSandbox({ executors: { gemini: { enabled: true, command: fakeAgyCommand() } }, billing: { acknowledgeUnverifiableExtraUsage: { gemini: true } } });
+    writeFileSync(join(sb.root, "codeium.yaml"), "");
+    const g = (await liveAvailability(new Store(sb.root), loadConfig(sb.root), winEnv(sb), sb.authPaths, false, { platform: "win32", verified: WIN }))("gemini");
+    assert.equal(g.available, false);
+    assert.ok(g.reasons.some((r) => /config do agy acima da worktree \(codeium\.yaml/.test(r)), JSON.stringify(g.reasons));
+    const d = await doctor(sb.root, winEnv(sb), sb.authPaths, offline, { platform: "win32" as const, verified: WIN });
+    const blockers = ((d.providers as Record<string, unknown>).gemini as { blockers: string[] }).blockers;
+    assert.ok(blockers.some((b) => /codeium\.yaml/.test(b)), JSON.stringify(blockers));
+  });
+
   it("doctor on win32: sandbox-exec does not apply, and a missing login signal blocks", async () => {
     sb = makeSandbox({ executors: { gemini: { enabled: true, command: fakeAgyCommand() } }, billing: { acknowledgeUnverifiableExtraUsage: { gemini: true } } });
     let probed = 0;

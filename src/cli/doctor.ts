@@ -1,4 +1,5 @@
 // Diagnóstico sem inferência: versões, help, status e schema locais; versões publicadas consultadas anonimamente.
+import { projectAgyConfigProblem } from "../state/gemini-state.js";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -211,6 +212,7 @@ export async function doctor(cwd: string, env: NodeJS.ProcessEnv = process.env, 
       if (!effectiveCfg.billing.acknowledgeUnverifiableExtraUsage.gemini) blockers.push("billing.acknowledgeUnverifiableExtraUsage.gemini=false");
       const parent = geminiParentEnvProblem(env, platform);
       if (parent) blockers.push(parent);
+      if (platform === "win32") { const conf = projectAgyConfigProblem(projectRoot, env); if (conf) blockers.push(conf); }
       // Login sem inferência (agy models) num HOME temporário só deste diagnóstico (não disputa logs nem a limpeza).
       let auth: { method: string; detail: string } | null = null;
       if (geminiPlatformSupported(platform)) {

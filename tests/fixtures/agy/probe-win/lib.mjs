@@ -74,21 +74,25 @@ export function hookCommand([exe, ...args]) {
   return [exe, ...args.map((p) => `"${p}"`)].join(" ");
 }
 
-/** Um registro de CSV (RFC 4180); o analisador junta antes as linhas de um campo entre aspas com quebra de linha. */
+/** Um registro de CSV (RFC 4180, estrito); o analisador junta antes as linhas de um campo entre aspas com quebra de
+ * linha. undefined quando o registro termina dentro de um campo entre aspas (continua na linha seguinte); null quando é
+ * inválido: texto depois da aspa que fecha ou aspa no meio de um campo sem aspas (essa aspa não abre campo, então não
+ * pode engolir os eventos seguintes). */
 export function parseCsvLine(line) {
   const out = [];
-  let field = "";
-  let quoted = false;
+  let field = "", quoted = false, closed = false;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
     if (quoted) {
       if (c === '"' && line[i + 1] === '"') { field += '"'; i++; }
-      else if (c === '"') quoted = false;
+      else if (c === '"') { quoted = false; closed = true; }
       else field += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ",") { out.push(field); field = ""; }
+    } else if (c === ",") { out.push(field); field = ""; closed = false; }
+    else if (closed || (c === '"' && field !== "")) return null;
+    else if (c === '"') quoted = true;
     else field += c;
   }
+  if (quoted) return undefined;
   out.push(field);
   return out;
 }
@@ -218,7 +222,7 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
   let idx = null;
   let rows = 0;
   let resultCol = -1;
-  let width = 0, malformed = 0, pending = null, skipping = false; // largura do cabeçalho, registros ilegíveis, registro ainda aberto
+  let width = 0, malformed = 0, pending = null, skipping = false, provenBefore = null, unseenAtCut = []; // largura do cabeçalho, registros ilegíveis, registro ainda aberto
   // O alvo aparece na linha de comando como argumento inteiro (entre aspas ou espaços): `cli.js.old` não é `cli.js`.
   const argsOf = (line) => {
     const out = [];
@@ -337,6 +341,9 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
       // Fim do filho: um Process Create posterior com o mesmo PID é outro processo, não este.
       if (op === "Process Exit" && pid === root) {
         if (unlisted.get(root)?.fromStart) { exitedUnlisted.push(unlisted.get(root)); unlisted.delete(root); }
+        // Helper pendente que sai: os descendentes ainda vivos continuam na árvore de cima.
+        const up = earlyRoot.get(root);
+        if (up !== undefined) for (const [k, v] of earlyRoot) if (v === root) earlyRoot.set(k, up);
         dropEarly(root);
         bump(earlyRoot.get(root)); // filho de lançador aninhado: a saída conta para a árvore de cima
         earlyRoot.delete(root);
@@ -397,6 +404,8 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
       if (unseenRoots.size && SUCCESS.test(result)) observeRoot(pid, path);
     } else if (op === "Load Image" && unseenRoots.size && SUCCESS.test(result)) observeRoot(pid, path); // DLL carregada: o caminho existe
   };
+  // Corte no primeiro registro ilegível: a prova (acessos e confirmação do perfil/pacote) é só a de antes dele.
+  const bad = () => { if (provenBefore === null) { provenBefore = hits.length; unseenAtCut = [...unseenRoots.keys()]; } malformed++; };
   return {
     line(text) {
       let raw = text.replace(/^\uFEFF/, "");
@@ -405,13 +414,17 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
       // Campo entre aspas com quebra de linha: o registro continua na linha seguinte.
       if (pending !== null) { raw = `${pending}\n${raw}`; pending = null; }
       if (!raw.trim()) return;
-      if ((raw.match(/"/g) ?? []).length % 2) {
+      const cells = parseCsvLine(raw);
+      if (cells === undefined) {
         // shortcut: registro aberto além de 64 KB conta como ilegível e é descartado; aumentar se o Procmon exportar Details maiores.
-        if (raw.length > 65_536) { malformed++; skipping = true; }
+        if (raw.length > 65_536) { bad(); skipping = true; }
         else pending = raw;
         return;
       }
-      const cells = parseCsvLine(raw);
+      if (!cells) {
+        if (!idx) throw new Error("cabeçalho do CSV ilegível");
+        rows++; bad(); return;
+      }
       if (!idx) {
         const col = (n) => cells.indexOf(n);
         idx = { time: col("Time of Day"), process: col("Process Name"), pid: col("PID"), op: col("Operation"), path: col("Path"), detail: col("Detail") };
@@ -422,7 +435,7 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
       }
       rows++;
       // Registro com outra largura: não dá para classificar o evento (sem PID ou caminho confiáveis).
-      if (cells.length !== width) { malformed++; return; }
+      if (cells.length !== width) { bad(); return; }
       handle(cells);
     },
     result() {
@@ -431,10 +444,14 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
       const missing = cover.map((c, i) => ({ pid: c.pid, image: c.image, ...(launchers ? { launcher: c.launcher } : {}), created: c.created, fs: c.fs, exited: c.exited, liveDescendants: pendingCount(i) - (live.get(c.pid) === i ? 1 : 0) }))
         .filter((m, i) => !(m.created && m.fs > 0 && m.exited && pendingCount(i) === 0));
       // Perfil da captura não confirmado: as pastas permitidas vêm do perfil de quem analisa, então nenhum acesso é prova.
-      const provenHits = unseenRoots.size ? 0 : hits.length;
-      if (pending !== null || skipping) { malformed += pending !== null ? 1 : 0; pending = null; skipping = false; } // aspas que nunca fecharam até o fim do arquivo
-      const verdict = provenHits ? "forbidden" : malformed || unseenRoots.size || !idx || resultCol < 0 || unknown.length || missing.length || unlisted.size || exitedUnlisted.length || interpreterUnknown || earlyUnattributed || lostExit || childUnknown ? "incomplete" : "ok";
-      return { rows, malformed, hits, lookups, failed, unknown, missing, unlisted: [...unlisted.values(), ...exitedUnlisted].map(({ launcher, pid }) => ({ launcher, pid })), interpreterUnknown, earlyUnattributed, lostExit, childUnknown, provenHits, unseenRoots: [...unseenRoots.keys()], missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
+      if (pending !== null) bad(); // aspas que nunca fecharam até o fim do arquivo
+      pending = null; skipping = false;
+      // Depois do primeiro registro ilegível a identidade dos PIDs não está provada (criação ou saída perdida).
+      // Raízes sem confirmação até o corte continuam sem confirmação (o CLI segue sem imprimir caminhos).
+      const unseen = provenBefore === null ? [...unseenRoots.keys()] : unseenAtCut;
+      const provenHits = unseen.length ? 0 : provenBefore ?? hits.length;
+      const verdict = provenHits ? "forbidden" : malformed || unseen.length || !idx || resultCol < 0 || unknown.length || missing.length || unlisted.size || exitedUnlisted.length || interpreterUnknown || earlyUnattributed || lostExit || childUnknown ? "incomplete" : "ok";
+      return { rows, malformed, hits, lookups, failed, unknown, missing, unlisted: [...unlisted.values(), ...exitedUnlisted].map(({ launcher, pid }) => ({ launcher, pid })), interpreterUnknown, earlyUnattributed, lostExit, childUnknown, provenHits, unseenRoots: unseen, missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
     },
   };
 }

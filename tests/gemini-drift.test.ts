@@ -252,6 +252,54 @@ describe("drift snapshot", () => {
     assert.deepEqual([staged.changed, staged.unverified], [[join(r, "a.txt")], [join(r, "a.txt")]]);
   });
 
+  it("an unreadable dirty file that is then deleted is changed (the deletion is observed) and stays unverified", { skip: process.platform === "win32" || asRoot }, () => {
+    const r = repo();
+    writeFileSync(join(r, "a.txt"), "dirty\n");
+    chmodSync(join(r, "a.txt"), 0o000);
+    const before = snap([r]);
+    rmSync(join(r, "a.txt"));
+    const out = compareDrift(before, snap([r]), []);
+    assert.deepEqual([out.changed, out.unverified], [[join(r, "a.txt")], [join(r, "a.txt")]]);
+  });
+
+  it("an unreadable untracked file that disappears from or appears in status is unverified, not changed", { skip: process.platform === "win32" || asRoot }, () => {
+    const r = repo();
+    writeFileSync(join(r, "u.txt"), "novo\n");
+    chmodSync(join(r, "u.txt"), 0o000);
+    const before = snap([r]);
+    // Uma regra de ignore tira o arquivo do status sem apagá-lo: a omissão não prova apagamento.
+    writeFileSync(join(r, ".git", "info", "exclude"), "u.txt\n");
+    const out = compareDrift(before, snap([r]), []);
+    assert.deepEqual([out.changed.includes(join(r, "u.txt")), out.unverified], [false, [join(r, "u.txt")]]);
+    const back = compareDrift(snap([r]), before, []);
+    assert.deepEqual([back.changed.includes(join(r, "u.txt")), back.unverified], [false, [join(r, "u.txt")]]);
+  });
+
+  it("an unreadable file is unverified even when the checkout fails in the other snapshot", { skip: process.platform === "win32" || asRoot }, () => {
+    const r = repo();
+    writeFileSync(join(r, "a.txt"), "dirty\n");
+    chmodSync(join(r, "a.txt"), 0o000);
+    const before = snap([r]);
+    renameSync(join(r, ".git"), join(r, ".git-fora"));
+    const after = snap([r]);
+    assert.ok(after.failed.includes(r), JSON.stringify(after.failed));
+    const out = compareDrift(before, after, []);
+    assert.equal(out.incomplete, true);
+    assert.ok(out.unverified.includes(join(r, "a.txt")), JSON.stringify(out));
+  });
+
+  it("a sibling worktree that appears with an unreadable dirty file lists that file as unverified", { skip: process.platform === "win32" || asRoot }, () => {
+    const r = repo();
+    const before = snap([r]);
+    const wt = join(tmp("duo-drift-wt-"), "sib");
+    g(r, "worktree", "add", "-q", "--detach", wt);
+    writeFileSync(join(wt, "b.txt"), "locked\n");
+    chmodSync(join(wt, "b.txt"), 0o000);
+    const out = compareDrift(before, snap([r, wt]), []);
+    assert.ok(out.changed.includes(realpathSync(wt)), JSON.stringify(out));
+    assert.deepEqual(out.unverified, [join(realpathSync(wt), "b.txt")]);
+  });
+
   it("a failing git (checkout that is not a repository) makes the check incomplete", () => {
     const notRepo = tmp("duo-drift-norepo-");
     const s = snap([notRepo]);
@@ -332,6 +380,19 @@ describe("drift snapshot", () => {
     writeFileSync(join(root, "settings.json"), "{\"a\":2}");
     utimesSync(join(root, "settings.json"), t, t);
     assert.deepEqual(compareDrift(before, snap([r], [root]), []).changed, [join(root, "settings.json")]);
+  });
+
+  it("a linked hook helper whose target changes is reported through the link", { skip: process.platform === "win32" }, () => {
+    const r = repo();
+    g(r, "config", "core.hooksPath", ".git/hooks");
+    const target = join(tmp("duo-drift-helper-"), "helper.sh");
+    writeFileSync(target, "echo 1\n");
+    symlinkSync(target, join(r, ".git", "hooks", "helper.sh"));
+    const before = snap([r]);
+    writeFileSync(target, "echo 2\n");
+    const out = compareDrift(before, snap([r]), []);
+    assert.deepEqual(out.changed, [join(r, ".git", "hooks", "helper.sh")]);
+    assert.deepEqual(out.unverified, []);
   });
 
   it("changes to the repository's hooks and config are reported", () => {

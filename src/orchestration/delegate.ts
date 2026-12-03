@@ -9,7 +9,7 @@ import { collectCodexEvidence, readRolloutEvidence, sha256File } from "../adapte
 import { canonicalAppId, ComputerUseCollector, sanitizeComputerUseLine } from "../adapters/computer-use-evidence.js";
 import { ClaudeAdapter } from "../adapters/claude.js";
 import { CodexAdapter } from "../adapters/codex.js";
-import { isPidAlive, runProcess } from "../adapters/process.js";
+import { isPidTreeAlive, runProcess } from "../adapters/process.js";
 import { resolveExecutable } from "../adapters/resolve.js";
 import { sanitizeEventLine } from "../adapters/sanitize.js";
 import type { ExecutorAdapter, InvocationPlan, ParsedOutcome, StreamParser } from "../adapters/types.js";
@@ -31,7 +31,7 @@ import { loadSchema, validate } from "../schema.js";
 import { transition } from "../state/machine.js";
 import { ExecutorSlots, activeSlots, type Isolation } from "../state/slots.js";
 import { newId, Store, writeJsonAtomic } from "../state/store.js";
-import { abandonDrift, driftNeedsSettling, executorMaybeAlive, failDrift, finishDrift, hasDriftMarker, recordChildExit, startDrift, withDriftLock, type DriftMarker } from "./drift-check.js";
+import { abandonDrift, childSignalable, driftNeedsSettling, executorMaybeAlive, failDrift, finishDrift, hasDriftMarker, recordChildExit, startDrift, withDriftLock, type DriftMarker } from "./drift-check.js";
 import { isWriteKind, type AcceptanceResult, type Chain, type ChainAttempt, type DelegationRequest, type Run, type Task, type TaskState, type Verification } from "../state/types.js";
 import { isAllowlisted, runAcceptance } from "./acceptance.js";
 import { policyBlockReason } from "./policy.js";
@@ -445,7 +445,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
     }
     const cuReason = computerUseBlockReason(req, cfg.computerUse.enabled) ?? computerUseBlockReason(task, cfg.computerUse.enabled);
     if (cuReason) return invalid(cuReason, [], EXIT.blocked);
-    if (task.pids.child && !task.pids.childExited && isPidAlive(task.pids.child)) {
+    if (childSignalable(task.pids) && isPidTreeAlive(task.pids.child!)) {
       return invalid(`o executor da task ${task.taskId} ainda está ativo (pid ${task.pids.child}); rode duo cancel --run-id ${run.runId} antes de retomar`);
     }
     // Conferência pós-tarefa da tentativa anterior com o PID dela (a admissão zera o PID): termina antes da nova.
@@ -888,7 +888,9 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
       resuming = false;
     }
   } finally {
-    const cancelled = store.loadRun(run.runId)?.cancelled;
+    // leitura do run que falha não pode impedir a liberação do dono da cadeia
+    let cancelled = false;
+    try { cancelled = store.loadRun(run.runId)?.cancelled === true; } catch { /* libera do mesmo jeito */ }
     store.updateChain(run.runId, chain.chainId, (fresh) => {
       if (fresh.owner?.nonce !== owner.nonce) return;
       fresh.status = cancelled ? "cancelled" : chainStatus(task.state === "running" ? "blocked" : task.state);
@@ -988,7 +990,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     } else if (!isLinkedWorktree(projectRoot, wt) || !sameWorktree(task, wt)) {
       return block(`a worktree salva não é mais uma worktree registrada deste repositório (link ou outro checkout?): ${wt}`);
     } else if (ctx.resuming && !computerUse) {
-      alreadyModified = worktreePatch(wt, (task.base.snapshot ?? task.base.head) as string, task.worktreeLinks, projectRoot).files;
+      alreadyModified = worktreePatch(wt, (task.base.snapshot ?? task.base.head) as string, task.worktreeLinks, projectRoot, task.base.head ?? undefined).files;
     }
     task.worktree = wt;
     execCwd = realpathSync(wt);
@@ -1130,7 +1132,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   // Fim do executor confirmado antes de comparar; vivo, a conferência fica pendente e a recuperação termina depois.
   const settleDrift = () => {
     if (!driftMarker) return;
-    try { finishDrift(store, task, env, { executorAlive: !!task.pids.child && isPidAlive(task.pids.child), marker: driftMarker }); }
+    try { finishDrift(store, task, env, { executorAlive: !!task.pids.child && executorMaybeAlive(task.pids.child, task.pids.childExited), marker: driftMarker }); }
     catch { failDrift(task, driftAttempt); }
   };
   writeJsonAtomic(join(task.artifactsDir, "invocation.json"), redactDeep({ command: plan.command, args: plan.args, cwd: plan.cwd, enforced: plan.enforced }));
@@ -1257,7 +1259,8 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   // encerra, ou ela vê o run cancelado aqui, na última olhada antes do spawn. Sem isto, um cancel que leu a task ainda
   // aprovada a cancelaria e a gravação "running" a reabriria.
   let cancelledNow: boolean;
-  try { cancelledNow = store.loadRun(run.runId)?.cancelled === true; }
+  // Run sumido conta como cancelado: o executor nunca sobe sem um run que o duo cancel encontre.
+  try { const latest = store.loadRun(run.runId); cancelledNow = !latest || latest.cancelled === true; }
   catch (error) {
     if (cancelWatch) clearInterval(cancelWatch);
     return blockBeforeSpawn(`não foi possível conferir o cancelamento antes do spawn: ${(error as Error).message}`);
@@ -1281,14 +1284,15 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
       firstSignal: plan.firstSignal,
       ...(gemPrep ? { trace: { label: "delegate agy", allowedRoots: [gemPrep.home, gemPrep.attempt.path, plan.cwd] } } : {}),
       signal: ctx.signal ? AbortSignal.any([ctx.signal, nativeAbort.signal]) : nativeAbort.signal,
-      // No Windows o número do executor que já saiu pode voltar a outro processo enquanto descendentes seguram os pipes;
-      // no POSIX o grupo vivo mantém o número reservado e o cancel ainda precisa alcançar esses descendentes.
-      ...(process.platform === "win32" ? { onExit: () => { if (task.pids.child) recordChildExit(store, task, task.pids.child); } } : {}),
+      // No Windows o número do processo principal que saiu pode voltar a outro processo enquanto descendentes seguram
+      // os pipes: o cancel nunca o sinaliza. A conferência só fecha com o fim da árvore (runProcess devolvido).
+      ...(process.platform === "win32" ? { onExit: () => { if (task.pids.child) recordChildExit(store, task, task.pids.child, "leaderExited"); } } : {}),
       onSpawn: (pid) => {
         gemPrep?.attempt.setChildPid(pid);
         lock.registerChildPid(pid);
         task.pids.child = pid;
         delete task.pids.childExited;
+        delete task.pids.leaderExited;
         store.saveTask(task);
       },
       onLine: (line) => {
@@ -1632,7 +1636,7 @@ function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntac
   }
 
   if (task.worktree) {
-    const p = worktreePatch(execCwd, (task.base?.snapshot ?? task.base?.head) as string, task.worktreeLinks, projectRoot);
+    const p = worktreePatch(execCwd, (task.base?.snapshot ?? task.base?.head) as string, task.worktreeLinks, projectRoot, task.base?.head ?? undefined);
     if (!p.ok) throw new Error(`falha ao verificar patch da worktree: ${p.error}`);
     changed = p.files;
     if (p.patchBytes?.length) {

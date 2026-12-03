@@ -111,7 +111,12 @@ function registeredChildState(root: string, slot: SlotInfo): "stopped" | "active
   if (Object.prototype.hasOwnProperty.call(slot, "childPid")) {
     if (slot.childPid === null) return "stopped";
     if (!validPid(slot.childPid)) return "unknown";
-    const state = pidState(slot.childPid);
+    let state = pidState(slot.childPid);
+    // Líder morto com o grupo vivo (POSIX): descendentes do executor ainda trabalham, a vaga continua ocupada.
+    if (state === "dead" && process.platform !== "win32") {
+      try { process.kill(-slot.childPid, 0); state = "alive"; }
+      catch (error) { state = (error as NodeJS.ErrnoException).code === "ESRCH" ? "dead" : "unknown"; }
+    }
     return state === "dead" ? "stopped" : state === "alive" ? "active" : "unknown";
   }
   return childState(root, slot);

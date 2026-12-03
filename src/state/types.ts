@@ -193,8 +193,10 @@ export type Task = {
   /** Executor gemini: HOME privado da cadeia (fora do .duo/); apagado quando a cadeia termina. */
   geminiStateDir?: string;
   geminiChainId?: string;
-  /** childExited: o fim do executor já foi visto; o PID fica só como prova para a conferência e nunca é sinalizado. */
-  pids: { bridge: number | null; child: number | null; childExited?: boolean };
+  /** childExited: o fim do executor já foi visto; o PID fica só como prova para a conferência e nunca é sinalizado.
+   * leaderExited (Windows): o processo principal saiu, mas descendentes podem seguir; o PID nunca é sinalizado (pode
+   * voltar a outro processo), e a conferência continua tratando o executor como talvez vivo. */
+  pids: { bridge: number | null; child: number | null; childExited?: boolean; leaderExited?: boolean };
   invocations: number;
   artifactsDir: string;
   worktree: string | null;

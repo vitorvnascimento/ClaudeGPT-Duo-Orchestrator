@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
-import { isPidAlive, killPidTree } from "../adapters/process.js";
+import { isPidAlive, isPidTreeAlive, killPidTree } from "../adapters/process.js";
 import { loadConfig } from "../config.js";
 import { captureState, git, hashPath, headCommit, repoRoot } from "../git.js";
 import { redact } from "../redact.js";
@@ -11,7 +11,7 @@ import { inScope, validateScope } from "../permissions/scope.js";
 import { canTransition, isTerminal, transition } from "../state/machine.js";
 import { recoverSlotsLocked, withAdmission } from "../state/slots.js";
 import { Store } from "../state/store.js";
-import { driftNeedsSettling, driftOutstanding, executorMaybeAlive, finishDrift, recordChildExit } from "./drift-check.js";
+import { driftNeedsSettling, driftOutstanding, executorMaybeAlive, finishDrift, recordChildExit, childSignalable } from "./drift-check.js";
 import type { Task } from "../state/types.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -26,13 +26,14 @@ export function refreshInterrupted(store: Store, taskId?: string, env: NodeJS.Pr
       const admitted = computerUse && task.state === "approved" && task.pids.bridge !== null;
       if (task.state !== "running" && !admitted) continue;
       if (task.pids.bridge && isPidAlive(task.pids.bridge)) continue;
-      const orphan = task.pids.child && !task.pids.childExited && isPidAlive(task.pids.child) ? task.pids.child : null;
+      const orphan = childSignalable(task.pids) && isPidTreeAlive(task.pids.child!) ? task.pids.child : null;
       const state = computerUse ? "failed" : "blocked";
       if (admitted) transition(task, "blocked", "a ponte saiu após a admissão e antes do início da execução");
       if (state === "failed") delete task.blockedReason;
       transition(task, state, `interrompida: o processo da ponte não está mais ativo${orphan ? ` (PID auditado ${orphan} ainda existe; verifique a identidade e a saída do processo antes de recuperar a reserva)` : ""}`);
       // fim do executor visto aqui: o PID fica como prova, mas nunca mais é sinalizado (pode ser reaproveitado)
-      if (task.pids.child && !orphan) task.pids.childExited = true;
+      // Só com a árvore parada: no Windows, o fim do processo principal (leaderExited) não prova o fim dos descendentes
+      if (task.pids.child && !orphan && !isPidTreeAlive(task.pids.child)) task.pids.childExited = true;
       store.saveTask(task);
       const chain = store.chainForTask(task);
       const owner = chain.owner;
@@ -91,13 +92,17 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
     await sleep(200);
   }
   // 2) se não saiu (ou no Windows), encerra a árvore do executor e a ponte à força.
-  const cancelled: string[] = [], unrecorded: string[] = [];
-  for (const listed of store.listTasks(run)) {
-    // Relida na hora de sinalizar: outra ponte pode ter gravado o fim do executor depois da listagem.
-    const task = store.loadTask(run.runId, listed.taskId) ?? listed;
+  const cancelled: string[] = [], unrecorded: string[] = [], skipped: string[] = [];
+  // Ids registrados, não tasks lidas: uma task já ilegível na listagem deixa o cancelamento incompleto.
+  for (const listed of store.listTaskIds(run)) {
+    // Relida na hora de sinalizar: outra ponte pode ter gravado o fim do executor depois da listagem. Ilegível, não
+    // sinaliza nada com a cópia velha: o cancelamento sai incompleto.
+    const task = store.loadTask(run.runId, listed);
+    if (!task) { skipped.push(listed); continue; }
     // PID de executor já visto morto pode ter sido reaproveitado (no Windows, taskkill /T mataria outra árvore)
     if (task.pids.child && !task.pids.childExited) {
-      if (isPidAlive(task.pids.child)) killPidTree(task.pids.child, "SIGKILL");
+      if (!childSignalable(task.pids)) { /* processo principal já saiu (Windows): o número pode ser de outro */ }
+      else if (isPidTreeAlive(task.pids.child)) killPidTree(task.pids.child, "SIGKILL");
       else if (!recordChildExit(store, task, task.pids.child)) unrecorded.push(task.taskId); // guarda a primeira prova
     }
     if (task.state === "running" && task.pids.bridge && isPidAlive(task.pids.bridge)) killPidTree(task.pids.bridge, "SIGKILL");
@@ -108,7 +113,7 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
       catch { /* fica o marcador: a recuperação tenta de novo */ }
     }
     // Fim visto aqui fica gravado mesmo em task já terminal (um segundo cancel): o número pode voltar a outro processo.
-    if (fresh.pids.child && !fresh.pids.childExited && !isPidAlive(fresh.pids.child) && !recordChildExit(store, fresh, fresh.pids.child)) unrecorded.push(fresh.taskId);
+    if (fresh.pids.child && !fresh.pids.childExited && !isPidTreeAlive(fresh.pids.child) && !recordChildExit(store, fresh, fresh.pids.child)) unrecorded.push(fresh.taskId);
     if (!isTerminal(fresh.state) && canTransition(fresh.state, "cancelled")) {
       transition(fresh, "cancelled", "cancelado pelo usuário (duo cancel)");
       // Não descarte a evidência de um executor que ainda sobrevive ao cancelamento.
@@ -120,7 +125,12 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
   }
   store.telemetry({ event: "run_cancelled", runId, tasks: cancelled });
   // Sem a marca gravada, um cancel futuro poderia sinalizar o número reaproveitado: o cancelamento não se diz completo.
-  if (unrecorded.length) return { ok: false, message: `run ${runId} cancelado, mas não foi possível gravar o fim do executor de ${[...new Set(unrecorded)].join(", ")}; não rode duo cancel de novo antes de conferir esses PIDs`, cancelled };
+  // Só conta o que ainda está pendente no disco (uma gravação posterior pode ter marcado ou limpado o PID).
+  const pending = [...new Set(unrecorded)].filter((id) => { const t = store.loadTask(run.runId, id); return !t || childSignalable(t.pids); });
+  // Task pulada (ilegível no laço) nunca passou pela transição: só sai da lista se já estiver terminal e sem PID sinalizável.
+  const notCancelled = skipped.filter((id) => { const t = store.loadTask(run.runId, id); return !t || !isTerminal(t.state) || childSignalable(t.pids); });
+  unrecorded.length = 0; unrecorded.push(...new Set([...pending, ...notCancelled]));
+  if (unrecorded.length) return { ok: false, message: `run ${runId} cancelado, mas não foi possível ler a task ou gravar o fim do executor de ${unrecorded.join(", ")}; não rode duo cancel de novo antes de conferir esses PIDs`, cancelled };
   return { ok: true, message: `run ${runId} cancelado`, cancelled };
 }
 
@@ -170,7 +180,7 @@ export function classifyGeminiChain(projectRoot: string, chainId: string): Chain
   if (!chain) return "orphan";
   const latest = tasks.find((t) => t.taskId === chain.latestTaskId) ?? null;
   // Dono vivo da cadeia, ou executor vivo enquanto a tentativa roda; marcas de uso são vistas pela própria limpeza.
-  if ((chain.owner && isPidAlive(chain.owner.pid)) || (latest?.state === "running" && latest.pids.child && isPidAlive(latest.pids.child))) return "active";
+  if ((chain.owner && isPidAlive(chain.owner.pid)) || (latest?.state === "running" && childSignalable(latest.pids) && isPidTreeAlive(latest.pids.child!))) return "active";
   // Só a última tentativa decide: uma anterior aplicada não encerra uma cadeia que seguiu (retomada ou retentativa).
   if (latest?.applied || latest?.accepted) return "terminal";
   // Estado persistido da cadeia: blocked e running interrompido (inclui tentativa planned) são retomáveis.

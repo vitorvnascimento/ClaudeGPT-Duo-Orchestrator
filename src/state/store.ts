@@ -415,6 +415,10 @@ export class Store {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
   listTasks(run: Run): Task[] {
+    return this.listTaskIds(run).map((id) => this.loadTask(run.runId, id)).filter((t): t is Task => t !== null);
+  }
+  /** Ids de toda tentativa registrada no run ou nas Chains dele, inclusive as de task ilegível. */
+  listTaskIds(run: Run): string[] {
     // Toda tentativa registrada numa Chain do run conta, mesmo que a gravação no run tenha sido interrompida:
     // cancelamento e status nunca podem perder de vista uma tentativa que pode executar.
     const ids = new Set((this.loadRun(run.runId) ?? run).taskIds);
@@ -426,7 +430,7 @@ export class Store {
         for (const a of chain?.attempts ?? []) ids.add(a.taskId);
       }
     }
-    return [...ids].map((id) => this.loadTask(run.runId, id)).filter((t): t is Task => t !== null);
+    return [...ids];
   }
   telemetry(event: Record<string, unknown>): void {
     appendJsonl(join(this.base, "telemetry.jsonl"), { at: new Date().toISOString(), ...event });

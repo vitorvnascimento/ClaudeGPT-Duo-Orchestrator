@@ -40,7 +40,9 @@ export const NO_HOOKS = ["-c", `core.hooksPath=${process.platform === "win32" ? 
   "-c", "submodule.recurse=false", "-c", "diff.submodule=short",
   "-c", "diff.ignoreSubmodules=dirty", "-c", "status.submoduleSummary=false",
   // O commit de snapshot não inicia manutenção (que pode chamar ferramentas configuradas).
-  "-c", "maintenance.auto=false", "-c", "gc.auto=0"];
+  "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+  // Contexto fixo: diff.context=0 geraria hunks sem âncora, aplicáveis na linha errada.
+  "-c", "diff.context=3"];
 
 /** Variáveis locais de repositório herdadas (`git rev-parse --local-env-vars`) apontariam o git para outro
  * diretório ou outra config: as chamadas internas nunca as herdam. No Windows o nome ignora caixa. */
@@ -48,8 +50,9 @@ export const LOCAL_GIT_ENV = new Set(["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_C
 export function gitEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   const clean = Object.fromEntries(Object.entries(env).filter(([k]) => {
     const key = platform === "win32" ? k.toUpperCase() : k;
-    // GIT_ATTR_SOURCE/GIT_ATTR_NOSYSTEM trocariam os atributos lidos: uma regra de filtro nova sumiria da conferência
-    return !LOCAL_GIT_ENV.has(key) && key !== "GIT_NO_LAZY_FETCH" && key !== "GIT_ALLOW_PROTOCOL" && key !== "GIT_ATTR_SOURCE" && key !== "GIT_ATTR_NOSYSTEM";
+    // GIT_ATTR_SOURCE/GIT_ATTR_NOSYSTEM trocariam os atributos lidos: uma regra de filtro nova sumiria da conferência.
+    // GIT_DIFF_OPTS (--unified=0) tiraria o contexto do patch.
+    return !LOCAL_GIT_ENV.has(key) && key !== "GIT_NO_LAZY_FETCH" && key !== "GIT_ALLOW_PROTOCOL" && key !== "GIT_ATTR_SOURCE" && key !== "GIT_ATTR_NOSYSTEM" && key !== "GIT_DIFF_OPTS";
   }));
   // Clone parcial: objeto ausente não autoriza baixar nem iniciar auxiliar de transporte.
   return { ...clean, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
@@ -365,9 +368,29 @@ function zNames(r: { stdoutBytes?: Buffer; stdout: string }): { names: string[] 
   return { names };
 }
 
+/** attr.tree da config deste checkout, resolvido para o id da árvore. Só ausente ou vazio conta como não definido;
+ * falha na leitura ou valor que não é árvore recusa (fail-closed: é a única conferência da regra que vive lá). */
+function configuredAttrTree(cwd: string): { tree?: string } | { error: string } {
+  const r = runQuick(gitBin(), ["config", "--get", "attr.tree"], { cwd, env: gitEnv() });
+  if (!r.ok) return r.code === 1 && !r.error ? {} : { error: `não foi possível ler o attr.tree da config: ${r.error ?? r.stderr.trim()}` };
+  const value = r.stdout.replace(/\r?\n$/, "");
+  if (!value) return {};
+  const oid = runQuick(gitBin(), ["rev-parse", "--verify", "--quiet", "--end-of-options", `${value}^{tree}`], { cwd, env: gitEnv() });
+  const id = oid.stdout.trim();
+  if (!oid.ok || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(id)) return { error: `attr.tree da config não resolve para uma árvore (${value}); a conferência de filtros recusa o arquivo` };
+  return { tree: id };
+}
+
 function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTree?: string): { path: string; filter: string } | { error: string } | null {
   if (!list.length) return null;
-  const off = noHooks(cwd);
+  // As sondas de disco/índice ignoram o attr.tree (ele esconderia o .gitattributes); a árvore configurada do próprio
+  // checkout vira uma sonda à parte. Qualquer das fontes recusa o arquivo.
+  if (!baseTree) {
+    const configured = configuredAttrTree(cwd);
+    if ("error" in configured) return configured;
+    if (configured.tree) { const hit = gitFilterHit(cwd, list, false, configured.tree); if (hit) return hit; }
+  }
+  const off = [...noHooks(cwd), "-c", "attr.tree="];
   // Sem rastreio: ele vai para o stderr, que aqui só pode trazer aviso de atributo ilegível. O Trace2 também
   // liga pela config global/de sistema (trace2.*Target); a variável de ambiente vence a config.
   const base = { ...Object.fromEntries(Object.entries(gitEnv()).filter(([key]) => !/^GIT_TRACE/i.test(key))), GIT_TRACE2: "0", GIT_TRACE2_EVENT: "0", GIT_TRACE2_PERF: "0" };
@@ -596,7 +619,7 @@ export function linkIntoWorktree(root: string, wt: string, rels: string[], exclu
 }
 
 /** Patch das mudanças do worktree descartável (o índice alterado é o do worktree, não o do usuário). */
-export function worktreePatch(wt: string, base: string, exclude: string[] = [], checkout?: string): { ok: boolean; patch: string; patchBytes?: Buffer; files: string[]; error?: string } {
+export function worktreePatch(wt: string, base: string, exclude: string[] = [], checkout?: string, head?: string): { ok: boolean; patch: string; patchBytes?: Buffer; files: string[]; error?: string } {
   const paths = ["--", ".", ...exclude.map((rel) => `:(exclude,literal)${rel}`)];
   // Antes do primeiro `git add`: arquivo alterado ou novo com filtro do git nunca entra cru no banco de objetos.
   const tracked = git(wt, ["diff", "--name-only", "--no-renames", "-z", base, ...paths]);
@@ -630,7 +653,8 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = [], 
   }
   // Na recusa, files ainda lista o que mudou: a retomada mostra ao executor as edições parciais.
   // O checkout do usuário também: um .gitattributes ignorado lá (fora do snapshot) ainda pede filtro para o caminho.
-  for (const [cwd, worktreeOnly, baseTree] of [[wt, false], [wt, true], [wt, false, base], ...(checkout ? [[checkout, false]] : [])] as [string, boolean, string?][]) {
+  // E o HEAD do projeto, quando o snapshot difere dele: uma regra tirada só no snapshot ainda vale no commit.
+  for (const [cwd, worktreeOnly, baseTree] of [[wt, false], [wt, true], [wt, false, base], ...(head && head !== base ? [[wt, false, head]] : []), ...(checkout ? [[checkout, false]] : [])] as [string, boolean, string?][]) {
     const hit = gitFilterHit(cwd, present, worktreeOnly, baseTree);
     if (hit) return { ok: false, patch: "", files: touched, error: "error" in hit ? hit.error : `arquivo com filtro do git (filter=${hit.filter}) alterado pelo executor: ${hit.path}; o patch não é gerado` };
   }

@@ -565,6 +565,136 @@ it("GIT_ATTR_SOURCE herdado não esconde um filtro novo do .gitattributes da wor
   }
 });
 
+it("diff.context=0 e GIT_DIFF_OPTS não tiram o contexto do snapshot nem do patch (hunk sem âncora cai na linha errada)", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-ctx0-")));
+  const prev = process.env.GIT_DIFF_OPTS;
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    plain("init", "-q");
+    plain("config", "core.autocrlf", "false"); // mede o contexto do diff, não a conversão de fim de linha
+    const lines = (extra: string) => ["l1", "l2", "l3", "l4", "l5", extra, "l6", "l7", "l8", "l9"].filter(Boolean).join("\n") + "\n";
+    writeFileSync(join(repo, "a.md"), lines(""));
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    plain("config", "diff.context", "0");
+    process.env.GIT_DIFF_OPTS = "--unified=0";
+    writeFileSync(join(repo, "a.md"), lines("meio-do-checkout"));
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    const snap = worktreeSnapshot(repo, wt, { deny: [], maxBytes: 1024 * 1024 });
+    assert.ok(snap.ok, "error" in snap ? snap.error : "");
+    assert.equal(readFileSync(join(wt, "a.md"), "utf8"), lines("meio-do-checkout"));
+    writeFileSync(join(wt, "a.md"), lines("meio-do-executor"));
+    const p = worktreePatch(wt, "HEAD");
+    assert.ok(p.ok, p.error);
+    assert.match(p.patch, /^ l3\n l4\n l5\n-meio-do-checkout\n\+meio-do-executor\n l6\n l7\n l8$/m); // base = snapshot
+  } finally {
+    if (prev === undefined) delete process.env.GIT_DIFF_OPTS; else process.env.GIT_DIFF_OPTS = prev;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("attr.tree na config não esconde o .gitattributes da worktree da conferência de filtros", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-attrtree-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    // árvore vazia: sem a neutralização, o git leria os atributos dela e não veria regra nenhuma
+    plain("config", "attr.tree", plain("hash-object", "-t", "tree", "/dev/null"));
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    writeFileSync(join(wt, ".gitattributes"), "segredo.txt filter=crypt\n");
+    writeFileSync(join(wt, "segredo.txt"), "texto-sentinela-attrtree\n");
+    const p = worktreePatch(wt, "HEAD");
+    assert.equal(p.ok, false);
+    assert.match(p.error ?? "", /filter=crypt.*segredo\.txt/);
+    const blob = spawnSync("git", ["hash-object", "--no-filters", join(wt, "segredo.txt")], { cwd: wt, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", blob], { cwd: wt }).status, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("uma regra de filtro só na árvore do attr.tree configurado também recusa o patch e o snapshot", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-attrtree2-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (input: string | undefined, ...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8", input }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    plain(undefined, "init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    plain(undefined, "add", ".");
+    plain(undefined, "-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const blob = plain("segredo.txt filter=crypt\n", "hash-object", "-w", "--stdin");
+    plain(undefined, "config", "attr.tree", plain(`100644 blob ${blob}\t.gitattributes\n`, "mktree"));
+    // snapshot: arquivo novo no checkout com a regra só na árvore configurada
+    writeFileSync(join(repo, "segredo.txt"), "texto-sentinela-checkout\n");
+    const wt1 = join(dir, "wt1");
+    assert.ok(worktreeAdd(repo, wt1, "HEAD").ok);
+    const snap = worktreeSnapshot(repo, wt1, { deny: [], maxBytes: 1024 * 1024 });
+    assert.equal(snap.ok, false);
+    assert.match("error" in snap ? snap.error : "", /filter=crypt.*segredo\.txt/);
+    rmSync(join(repo, "segredo.txt"));
+    const wt2 = join(dir, "wt2");
+    assert.ok(worktreeAdd(repo, wt2, "HEAD").ok);
+    writeFileSync(join(wt2, "segredo.txt"), "texto-sentinela-attrtree2\n");
+    const p = worktreePatch(wt2, "HEAD");
+    assert.equal(p.ok, false);
+    assert.match(p.error ?? "", /filter=crypt.*segredo\.txt/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("attr.tree que não resolve para árvore (inclusive com cara de opção) recusa o patch", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-attrbad-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    writeFileSync(join(wt, "novo.txt"), "x\n");
+    for (const value of ["--index-output=/dev/null", "nao-existe"]) {
+      plain("config", "attr.tree", value);
+      const p = worktreePatch(wt, "HEAD");
+      assert.equal(p.ok, false, value);
+      assert.match(p.error ?? "", /attr\.tree/);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("a regra de filtro do HEAD do projeto vale mesmo quando o snapshot a tirou", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-headattr-")));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const run = (cwd: string, ...args: string[]) => { const r = spawnSync("git", ["-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    run(repo, "init", "-q");
+    writeFileSync(join(repo, ".gitattributes"), "segredo.txt filter=crypt\n");
+    run(repo, "add", ".");
+    run(repo, "commit", "-qm", "base");
+    const head = run(repo, "rev-parse", "HEAD");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    // snapshot: o checkout tinha a regra apagada (sem commit)
+    rmSync(join(wt, ".gitattributes"));
+    run(wt, "commit", "-qam", "snapshot");
+    const snapshot = run(wt, "rev-parse", "HEAD");
+    writeFileSync(join(wt, "segredo.txt"), "texto-sentinela-headattr\n");
+    const p = worktreePatch(wt, snapshot, [], undefined, head);
+    assert.equal(p.ok, false);
+    assert.match(p.error ?? "", /filter=crypt.*segredo\.txt/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 it("verificação repetida na mesma worktree: arquivo indexado antes e apagado depois sai do patch", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-reindex-")));
   try {

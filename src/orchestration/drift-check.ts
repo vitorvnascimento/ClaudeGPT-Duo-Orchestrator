@@ -3,7 +3,7 @@
 // Falha fechado: task.drift nasce "pending" antes do spawn e só vira "complete" com o fim do executor confirmado.
 import { existsSync, lstatSync, opendirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { isPidAlive } from "../adapters/process.js";
+import { isPidAlive, isPidTreeAlive } from "../adapters/process.js";
 import { duoDir } from "../paths.js";
 import { withFileLock, writeJsonAtomic, type Store } from "../state/store.js";
 import type { Task, TaskDrift } from "../state/types.js";
@@ -24,7 +24,7 @@ const emptyDrift = (attemptId: string, status: TaskDrift["status"], incomplete: 
   ({ attemptId, status, changed: [], appliedNotes: [], hiddenUnchecked: [], unverified: [], incomplete });
 
 /** PID do executor nunca registrado (a ponte caiu antes do onSpawn): pode estar vivo. */
-export const executorMaybeAlive = (child: number | null, exited = false) => !exited && (child === null || isPidAlive(child));
+export const executorMaybeAlive = (child: number | null, exited = false) => !exited && (child === null || isPidTreeAlive(child));
 
 /**
  * Raízes de config reais do agy (F5), do ambiente original (antes do perfil privado): %USERPROFILE%\.gemini, as
@@ -193,17 +193,21 @@ export function withDriftLock<T>(task: Task, fn: () => T): T {
  * Grava só a prova do fim do executor: relê a task sob o lock da conferência e marca o mesmo PID, sem sobrescrever
  * outra gravação com uma cópia velha. O PID fica como evidência e nunca mais é sinalizado (pode ser reaproveitado).
  */
-export function recordChildExit(store: Store, task: Task, pid: number): boolean {
-  if (task.pids.child === pid) task.pids.childExited = true;
-  const mark = () => {
-    const fresh = store.loadTask(task.runId, task.taskId);
-    if (fresh && fresh.pids.child === pid && !fresh.pids.childExited) { fresh.pids.childExited = true; store.saveTask(fresh); }
-  };
-  try { withDriftLock(task, mark); return true; }
-  catch {
-    // lock preso: grava mesmo assim (perder a marca deixaria o número sinalizável); falha de escrita vai para o chamador
-    try { mark(); return true; } catch { return false; }
-  }
+/** PID de executor que ainda pode receber sinal: nenhum fim (do executor ou, no Windows, do processo principal) visto. */
+export const childSignalable = (pids: Task["pids"]): boolean => !!pids.child && !pids.childExited && !pids.leaderExited;
+
+export function recordChildExit(store: Store, task: Task, pid: number, flag: "childExited" | "leaderExited" = "childExited"): boolean {
+  if (task.pids.child === pid) task.pids[flag] = true;
+  // Sucesso só com a task lida: marcada agora, já marcada ou com outro PID registrado. Ilegível ou sem lock = falha,
+  // nunca uma gravação fora do lock (ela poderia desfazer uma recuperação que terminou no meio).
+  try {
+    return withDriftLock(task, () => {
+      const fresh = store.loadTask(task.runId, task.taskId);
+      if (!fresh) return false;
+      if (fresh.pids.child === pid && !fresh.pids[flag]) { fresh.pids[flag] = true; store.saveTask(fresh); }
+      return true;
+    });
+  } catch { return false; }
 }
 
 /** Tentativa que não chegou ao spawn (bloqueio depois do retrato): nenhum executor rodou nesta tentativa. */
@@ -255,7 +259,7 @@ export function finishDrift(store: Store, task: Task, env: NodeJS.ProcessEnv, op
       setLimitations(target);
       // Conferência fechada com o fim do executor confirmado: o PID morto deixa de ser evidência e sai (no Windows o
       // número volta para outro processo, e um novo `duo cancel` mataria a árvore dele).
-      if (drift.status === "complete" && deadChild && target.pids.child === deadChild) { target.pids.child = null; delete target.pids.childExited; }
+      if (drift.status === "complete" && deadChild && target.pids.child === deadChild) { target.pids.child = null; delete target.pids.childExited; delete target.pids.leaderExited; }
       // Pendente com o fim já confirmado: o PID fica como prova, marcado para nunca ser sinalizado (pode ser reaproveitado).
       else if (deadChild && target.pids.child === deadChild) target.pids.childExited = true;
       // nada mudou (ex.: pendente a cada duo status): não regrava, a task não parece mais nova do que é

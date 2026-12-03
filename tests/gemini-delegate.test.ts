@@ -9,7 +9,7 @@ import { afterEach, describe, it } from "node:test";
 import { GEMINI_VERIFIED, isVerifiedAgy } from "../src/adapters/gemini.js";
 import { doctor, formatDoctor } from "../src/cli/doctor.js";
 import { applyTask, cancelRun, refreshInterrupted } from "../src/orchestration/control.js";
-import { DRIFT_MARKER, failDrift, finishDrift, geminiConfigRoots, lastGeminiDrift, startDrift } from "../src/orchestration/drift-check.js";
+import { DRIFT_MARKER, executorMaybeAlive, failDrift, finishDrift, geminiConfigRoots, lastGeminiDrift, recordChildExit, startDrift } from "../src/orchestration/drift-check.js";
 import { delegate, type DelegateOptions } from "../src/orchestration/delegate.js";
 import { isPidAlive } from "../src/adapters/process.js";
 import { cliEntry, packageRoot } from "../src/paths.js";
@@ -1182,6 +1182,13 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
     assert.equal(task(s, t.taskId).pids.childExited, true);
   });
 
+  it("recording an executor exit fails when the task cannot be read (never reports a mark it did not save)", async () => {
+    const s = setup();
+    const t = await clean(s);
+    const unreadable = { loadTask: () => null, saveTask: () => { throw new Error("não deve gravar"); } } as unknown as Store;
+    assert.equal(recordChildExit(unreadable, t, deadPid()), false);
+  });
+
   it("status never reports a known-exited executor PID as an orphan, even when the number is alive again", async () => {
     const s = setup();
     const store = new Store(s.root);
@@ -1229,6 +1236,75 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
       assert.equal(other.exitCode, null);
       assert.equal(isPidAlive(other.pid!), true);
     } finally { chmodSync(marker(s, t.taskId), 0o644); other.kill("SIGKILL"); }
+  });
+
+  it("recovery and cancel treat a live process group with a dead leader as a live executor (and kill it)", { skip: process.platform === "win32" }, async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    // o líder sai na hora; o neto segue no grupo dele, como depois de uma ponte que caiu no meio da tarefa
+    const leader = spawn("/bin/sh", ["-c", "sleep 30 & exit 0"], { detached: true, stdio: "ignore" });
+    await new Promise((r) => leader.once("exit", r));
+    const pgid = leader.pid!;
+    try {
+      assert.equal(isPidAlive(pgid), false);
+      t.state = "running";
+      t.pids = { bridge: deadPid(), child: pgid };
+      store.saveTask(t);
+      const found = refreshInterrupted(store, t.taskId, s.env);
+      assert.deepEqual(found.map((f) => f.orphanChild), [pgid]);
+      assert.notEqual(task(s, t.taskId).pids.childExited, true);
+      await cancelRun(s.root, t.runId, 0, s.env);
+      await new Promise((r) => setTimeout(r, 300));
+      assert.throws(() => process.kill(-pgid, 0), /ESRCH/);
+    } finally { try { process.kill(-pgid, "SIGKILL"); } catch { /* grupo já encerrado */ } }
+  });
+
+  it("cancel never signals a PID whose main process already exited (Windows leader exit), and the check stays open", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+    try {
+      t.state = "running";
+      t.pids = { bridge: deadPid(), child: other.pid!, leaderExited: true }; // número reaproveitado por outro processo
+      store.saveTask(t);
+      assert.deepEqual(refreshInterrupted(store, t.taskId, s.env).map((f) => f.orphanChild), [null]);
+      assert.notEqual(task(s, t.taskId).pids.childExited, true); // fim do líder não prova o fim da árvore
+      await cancelRun(s.root, t.runId, 0, s.env);
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(other.signalCode, null);
+      assert.equal(isPidAlive(other.pid!), true);
+      assert.equal(executorMaybeAlive(other.pid!, undefined), true); // só leaderExited não fecha a conferência
+    } finally { other.kill("SIGKILL"); }
+  });
+
+  it("cancel reports an incomplete cancellation when a registered task cannot be read", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    writeFileSync(join(store.taskDir(t.runId, t.taskId), "task.json"), "{ ilegível");
+    const r = await cancelRun(s.root, t.runId, 0, s.env);
+    assert.equal(r.ok, false);
+    assert.match(r.message, new RegExp(t.taskId));
+  });
+
+  it("a task unreadable during the cancel loop but readable afterwards is still reported as not cancelled", async (ctx) => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    t.state = "blocked";
+    t.pids = { bridge: null, child: null };
+    store.saveTask(t);
+    let hidden = true;
+    const load = Store.prototype.loadTask;
+    ctx.mock.method(Store.prototype, "loadTask", function (this: Store, runId: string, id: string) { return hidden && id === t.taskId ? null : load.call(this, runId, id); });
+    const telemetry = Store.prototype.telemetry;
+    ctx.mock.method(Store.prototype, "telemetry", function (this: Store, ...args: Parameters<Store["telemetry"]>) { hidden = false; return telemetry.apply(this, args); });
+    const r = await cancelRun(s.root, t.runId, 0, s.env);
+    assert.equal(r.ok, false);
+    assert.match(r.message, new RegExp(t.taskId));
+    assert.equal(task(s, t.taskId).state, "blocked");
   });
 
   it("doctor's last warning skips a healthy running attempt", async () => {

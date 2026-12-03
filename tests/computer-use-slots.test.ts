@@ -349,6 +349,22 @@ it("slot ordinário permanece ativo enquanto o filho auditado vive após a morte
   }
 });
 
+it("slot permanece ativo enquanto o grupo do executor vive, mesmo com o líder já morto", { skip: WINDOWS_HOST }, async () => {
+  const p = root(), bridge = deadPid();
+  // o líder sai na hora; o neto segue no grupo dele
+  const leader = spawn("/bin/sh", ["-c", "sleep 30 & exit 0"], { detached: true, stdio: "ignore" });
+  await once(leader, "exit");
+  const pgid = leader.pid!;
+  try {
+    assert.equal(isPidAlive(pgid), false);
+    writeJsonAtomic(join(p, ".duo/locks/slot-0.json"), { ...req(), slot: 0, isolation: "worktree", pid: bridge, nonce: "group", startedAt: new Date().toISOString(), childPid: pgid });
+    assert.equal(activeSlots(p).length, 1);
+    process.kill(-pgid, "SIGKILL");
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(activeSlots(p).length, 0);
+  } finally { try { process.kill(-pgid, "SIGKILL"); } catch { /* grupo já encerrado */ } }
+});
+
 it("auditoria ausente, inválida ou divergente mantém reserva exclusiva fechada", () => {
   const p = root(), bridge = deadPid(), path = auditPath(p);
   orphanSlot(p, bridge);

@@ -217,6 +217,19 @@ export function isPidAlive(pid: number): boolean {
   }
 }
 
+/** PID vivo ou, no POSIX, grupo dele vivo: líder morto com descendentes no grupo ainda é executor vivo (e o número
+ * fica reservado enquanto o grupo existe, então o sinal ao grupo não alcança processo alheio). */
+export function isPidTreeAlive(pid: number): boolean {
+  if (isPidAlive(pid)) return true;
+  if (IS_WINDOWS) return false;
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 // Nenhum executor pode sobreviver à ponte: ao sair, a árvore de cada filho vivo é encerrada.
 process.on("exit", () => {
   for (const child of live.keys()) signalTree(child, "SIGKILL");

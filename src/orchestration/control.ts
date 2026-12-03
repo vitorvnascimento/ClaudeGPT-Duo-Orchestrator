@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, isPidTreeAlive, killPidTree } from "../adapters/process.js";
 import { loadConfig } from "../config.js";
-import { captureState, componentsAreReal, git, hashPath, headCommit, patchPaths, repoRoot } from "../git.js";
+import { captureState, componentsAreReal, git, patchTouchesLink, hashPath, headCommit, patchPaths, repoRoot } from "../git.js";
 import { redact } from "../redact.js";
 import { inScope, isDenied, validateScope } from "../permissions/scope.js";
 import { TRANSITIONS, canTransition, isTerminal, transition } from "../state/machine.js";
@@ -346,7 +346,7 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   if (createHash("sha256").update(patchBytes).digest("hex") !== digest) return { ok: false, message: "o patch não é o que a verificação conferiu (digest diferente); nada foi aplicado. Rode a tarefa de novo." };
   // Destino de link conferido na verificação: uma pasta atravessada que virou link no checkout desde então o levaria para fora.
   const linkComps = task.verification?.patchLinkComponents;
-  if (linkComps === undefined ? /^new (file )?mode 120000$/m.test(patchBytes.toString("latin1")) : !componentsAreReal(projectRoot, linkComps)) {
+  if (linkComps === undefined ? patchTouchesLink(patchBytes) : !componentsAreReal(projectRoot, linkComps)) {
     return { ok: false, message: "o destino de um link simbólico do patch atravessa uma pasta que não é mais comum no checkout (ou a tarefa não registrou essa conferência); nada foi aplicado. Rode a tarefa de novo." };
   }
   if (patchChangesGitlink(patchBytes)) {

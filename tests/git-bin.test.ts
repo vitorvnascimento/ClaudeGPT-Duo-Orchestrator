@@ -7,7 +7,7 @@ import { isAbsolute, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { LOCAL_GIT_ENV, findGit, git, gitEnv, isLinkedWorktree, noHooks, repoRoot, worktreeAdd, worktreePatch, worktreeSnapshot } from "../src/git.js";
+import { LOCAL_GIT_ENV, findGit, git, gitEnv, isLinkedWorktree, noHooks, repoRoot, worktreeAdd, worktreePatch, worktreeSnapshot, patchTouchesLink } from "../src/git.js";
 import { childEnv } from "../src/permissions/auth.js";
 
 // GIT_CONFIG, GIT_DIR etc. herdados de quem roda a suíte desviariam o git da preparação para fora dos repositórios
@@ -908,4 +908,13 @@ it("snapshot recusa arquivo com hard link no checkout (outro nome pode ser um ca
     const blob = spawnSync("git", ["hash-object", "--no-filters", join(repo, ".env")], { cwd: repo, encoding: "utf8" }).stdout.trim();
     assert.notEqual(spawnSync("git", ["cat-file", "-e", blob], { cwd: repo }).status, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("patchTouchesLink vê link novo, troca de modo e troca só de destino; arquivo comum e link apagado não contam", () => {
+  const p = (h: string) => Buffer.from(`diff --git a/l b/l\n${h}\n--- a/l\n+++ b/l\n`);
+  assert.equal(patchTouchesLink(p("new file mode 120000\nindex 0000000..1111111")), true);
+  assert.equal(patchTouchesLink(p("old mode 100644\nnew mode 120000\nindex 1111111..2222222")), true);
+  assert.equal(patchTouchesLink(p("index 1111111..2222222 120000")), true);
+  assert.equal(patchTouchesLink(p("index 1111111..2222222 100644")), false);
+  assert.equal(patchTouchesLink(p("deleted file mode 120000\nindex 1111111..0000000")), false);
 });

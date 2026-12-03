@@ -681,6 +681,11 @@ function linkComponents(rel: string, dest: string): string[] | null {
 }
 
 /** Nenhum componente é link no disco desta raiz (ausente vale: o apply cria ali uma pasta ou arquivo comum)? */
+/** O patch cria ou altera um link simbólico? (novo, troca de modo ou só de destino: o cabeçalho index leva o modo) */
+export function patchTouchesLink(patch: Buffer): boolean {
+  return /^(?:new (?:file )?mode 120000|index [0-9a-f]+\.\.[0-9a-f]+ 120000)$/m.test(patch.toString("latin1"));
+}
+
 export function componentsAreReal(root: string, comps: string[]): boolean {
   try {
     const top = realpathSync.native(root);

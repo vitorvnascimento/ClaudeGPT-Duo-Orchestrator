@@ -7,16 +7,16 @@ import { dirname, isAbsolute, join, normalize, relative, sep, resolve, win32 as 
 import { tmpdir } from "node:os";
 import { isDenied, normalizeRel } from "./permissions/scope.js";
 import { runQuick } from "./adapters/process.js";
+import { absolutePathDirs } from "./adapters/resolve.js";
 
 /** git por caminho absoluto, achado só nas pastas absolutas do PATH: as chamadas rodam dentro de worktrees que o
  * agente escreve, e no Windows a busca padrão olha a pasta atual antes do PATH (um git.exe plantado ali rodaria). */
 export function findGit(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | null {
   const p = platform === "win32" ? winPath : posixPath;
   const names = platform === "win32" ? ["git.exe"] : ["git"];
-  // Windows: só unidade ou UNC (\\x depende da unidade atual). POSIX: arquivo executável (sem X_OK, o próximo).
-  const qualified = (d: string) => platform === "win32" ? /^[A-Za-z]:[\\/]|^[\\/]{2}[^\\/]/.test(d) : p.isAbsolute(d);
-  for (const dir of (env.PATH ?? env.Path ?? "").split(p.delimiter)) {
-    if (!dir || !qualified(dir)) continue;
+  // Só pastas absolutas (Windows: unidade ou UNC; entrada entre aspas sem as aspas, como o resolvedor dos executores).
+  // POSIX: arquivo executável (sem X_OK, o próximo).
+  for (const dir of absolutePathDirs(env.PATH ?? env.Path ?? "", platform)) {
     for (const n of names) {
       const f = p.join(dir, n);
       try { if (statSync(f).isFile() && (platform === "win32" || (accessSync(f, fsConstants.X_OK), true))) return f; } catch { /* próximo */ }

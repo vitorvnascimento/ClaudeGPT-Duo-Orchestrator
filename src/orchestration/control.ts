@@ -1,7 +1,7 @@
 // Comandos de controle determinísticos: cancelamento, integração de worktree, decisões e detecção de interrupção.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, fchmodSync, fchownSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, symlinkSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fchownSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, isPidTreeAlive, killPidTree, runQuick } from "../adapters/process.js";
@@ -311,7 +311,7 @@ export function patchChangesGitlink(patch: Buffer): boolean {
 }
 
 /** Estado de um caminho: ausente, pasta, ou o blob dos bytes crus (link: o destino) com o modo. */
-export type PathState = null | "dir" | { id: string; mode: number; link?: Buffer };
+export type PathState = null | "dir" | { id: string; mode: number; link?: Buffer; uid?: number; gid?: number };
 export type Planned = { rel: string; abs: string; before: PathState; dirModes?: Map<string, DirMeta> };
 /** Acesso de uma pasta: modo, dono e grupo (o grupo de uma pasta recriada vem da pasta acima, não da original). */
 export type DirMeta = { mode: number; uid: number; gid: number };
@@ -341,7 +341,9 @@ export function pathStates(root: string, rels: string[], write: boolean): PathSt
         continue;
       }
       if (!st.isFile()) return { error: `${rel} não é arquivo, link nem pasta` };
-      out.push({ id: "", mode: st.mode });
+      // outro nome do mesmo arquivo: o rollback devolveria uma cópia independente, não o link
+      if (write && st.nlink > 1) return { error: `${rel}: arquivo com mais de um link (hard link)` };
+      out.push({ id: "", mode: st.mode, ...(process.platform !== "win32" ? { uid: st.uid, gid: st.gid } : {}) });
       files.push(out.length - 1);
     } catch (error) {
       if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return { error: `${rel}: ${(error as Error).message}` };
@@ -365,7 +367,8 @@ export function pathStates(root: string, rels: string[], write: boolean): PathSt
 function samePath(x: PathState, b: PathState): boolean {
   if (x === null || x === "dir" || b === null || b === "dir") return x === b;
   if (x.id !== b.id || (x.link === undefined) !== (b.link === undefined)) return false;
-  return x.link && b.link ? x.link.equals(b.link) : (x.mode & 0o7777) === (b.mode & 0o7777);
+  // dono e grupo também (POSIX): outro grupo com o mesmo modo é outro acesso
+  return x.link && b.link ? x.link.equals(b.link) : (x.mode & 0o7777) === (b.mode & 0o7777) && x.uid === b.uid && x.gid === b.gid;
 }
 
 /** Pastas acima de `rel`: todas reais, alguma ausente ou arquivo (o caminho não existe), ou alguma é link. */
@@ -451,13 +454,19 @@ export function rollbackApply(root: string, plan: Planned[]): { restored: string
       const abs = join(dir, basename(p.abs));
       if (b.link !== undefined) symlinkSync(b.link, abs);
       else {
-        const fd = openSync(abs, "wx", b.mode & 0o7777);
+        // fechado até dono e grupo voltarem; sem isso o arquivo criado agora sai (é só dele) e o caminho é relatado
+        const fd = openSync(abs, "wx", 0o600);
         try {
+          if (b.uid !== undefined && b.gid !== undefined) {
+            const f = fstatSync(fd);
+            if (f.uid !== b.uid || f.gid !== b.gid) fchownSync(fd, b.uid, b.gid);
+          }
           // sem refs/replace: o id é dos bytes guardados, não de um substituto
           const r = spawnSync(gitBin(), ["--no-replace-objects", "cat-file", "blob", b.id], { cwd: root, env: gitEnv(), stdio: ["ignore", fd, "pipe"], timeout: 120_000, windowsHide: true });
           if (r.status !== 0) throw new Error(String(r.stderr));
-          fchmodSync(fd, b.mode & 0o7777); // o umask cortou o modo pedido no open
-        } finally { closeSync(fd); }
+          fchmodSync(fd, b.mode & 0o7777);
+        } catch (error) { closeSync(fd); rmSync(abs, { force: true }); throw error; }
+        closeSync(fd);
       }
       restored.push(p.rel);
     } catch { lost.push(p.rel); }

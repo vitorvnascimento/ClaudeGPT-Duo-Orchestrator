@@ -46,6 +46,21 @@ describe("resolução do git", () => {
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
 
+  it("win32: pasta do PATH entre aspas (com espaço e ;) é achada sem as aspas", () => {
+    const d = mkdtempSync(join(tmpdir(), "duo-gitbin-"));
+    const cwd = process.cwd();
+    try {
+      if (process.platform === "win32") {
+        const dir = join(d, "Git;x cmd"); mkdirSync(dir); writeFileSync(join(dir, "git.exe"), "");
+        assert.equal(findGit({ PATH: `"${dir}"` }), join(dir, "git.exe"));
+      } else {
+        // fora do Windows, "C:\G;x cmd\git.exe" é um nome relativo à pasta atual: simula a unidade
+        process.chdir(d); writeFileSync("C:\\G;x cmd\\git.exe", "");
+        assert.equal(findGit({ PATH: '"C:\\G;x cmd";rel' }, "win32"), "C:\\G;x cmd\\git.exe");
+      }
+    } finally { process.chdir(cwd); rmSync(d, { recursive: true, force: true }); }
+  });
+
   it("no ambiente real acha um git absoluto", () => {
     const g = findGit();
     assert.ok(g && isAbsolute(g), String(g));

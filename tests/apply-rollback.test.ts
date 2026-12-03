@@ -1,6 +1,6 @@
 // Depois de um git apply que falhou no meio: só volta o que sumiu; nada é apagado nem sobrescrito.
 import { strict as assert } from "node:assert";
-import { chmodSync, chownSync, existsSync, readlinkSync, statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, linkSync, readlinkSync, statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -133,6 +133,32 @@ describe("rollback do apply", () => {
     const p = plan(root, ["shared/x"]).map((e) => ({ ...e, dirModes: parentModes(root, ["shared/x"]) }));
     rmSync(join(root, "shared"), { recursive: true }); mkdirSync(join(root, "shared")); chmodSync(join(root, "shared"), 0o770);
     assert.deepEqual(rollbackApply(root, p), { restored: [], changed: [], lost: ["shared/x"] });
+  });
+
+  it("a restored file gets back its own group before its mode", groupSkip, () => {
+    const root = repo(), g = otherGroup(root)!;
+    writeFileSync(join(root, "s.txt"), "s\n"); chownSync(join(root, "s.txt"), process.getuid!(), g); chmodSync(join(root, "s.txt"), 0o640);
+    const p = plan(root, ["s.txt"]);
+    rmSync(join(root, "s.txt"));
+    assert.deepEqual(rollbackApply(root, p).restored, ["s.txt"]);
+    assert.equal(statSync(join(root, "s.txt")).gid, g);
+    assert.equal(statSync(join(root, "s.txt")).mode & 0o777, 0o640);
+  });
+
+  it("a file whose group cannot be given back is not restored and leaves nothing behind", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+    const root = repo();
+    writeFileSync(join(root, "s.txt"), "s\n");
+    const [e] = plan(root, ["s.txt"]);
+    const foreign = [0, 1, 2, 3, 4, 5].find((gid) => !(process.getgroups?.() ?? []).includes(gid))!;
+    rmSync(join(root, "s.txt"));
+    assert.deepEqual(rollbackApply(root, [{ ...e!, before: { ...(e!.before as object), gid: foreign } as Planned["before"] }]), { restored: [], changed: [], lost: ["s.txt"] });
+    assert.equal(existsSync(join(root, "s.txt")), false);
+  });
+
+  it("a file with another hard link refuses the backup", posix, () => {
+    const root = repo();
+    writeFileSync(join(root, "a.txt"), "a\n"); linkSync(join(root, "a.txt"), join(root, "b.txt"));
+    assert.match(JSON.stringify(pathStates(root, ["a.txt"], true)), /hard link/);
   });
 
   it("a replace ref does not change the bytes restored", () => {

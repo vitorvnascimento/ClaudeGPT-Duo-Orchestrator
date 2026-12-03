@@ -21,6 +21,8 @@ export type DriftSnapshot = {
   /** Conteúdo dos gitlinks não observado. Marcadores antigos podem não ter este campo. */
   uncheckedSubmodules?: string[];
 };
+/** Conteúdo de um caminho sujo que não pôde ser lido no retrato (trava temporária, permissão). */
+const UNREADABLE = "unreadable";
 /** unverified: submódulos não consultados e caminhos cujo conteúdo falhou na leitura num dos retratos. */
 export type DriftResult = { changed: string[]; appliedNotes: { path: string; taskId: string }[]; hiddenUnchecked: string[]; unverified: string[]; incomplete: boolean };
 export type DriftApply = { taskId: string; root: string; files: string[] };
@@ -108,9 +110,11 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
     if (/[RC]/.test(entry.slice(0, 2)) && parts[i + 1]) dirty.push(parts[++i] as string);
   }
   const files = dict();
-  for (const rel of new Set(dirty)) {
+  const paths = [...new Set(dirty)];
+  for (const rel of paths) {
     const h = hashPathStrict(join(co, rel));
-    if ("error" in h) out.errors.push(h.error);
+    // Conteúdo ilegível (trava temporária, permissão): não verificado, nunca "mudado".
+    if ("error" in h) { out.errors.push(h.error); files[rel] = UNREADABLE; }
     else files[rel] = "hash" in h ? h.hash : "missing";
     // Pasta inteira numa linha do status (repositório aninhado não rastreado): o conteúdo não foi enumerado nem conferido.
     // Também um caminho rastreado trocado por um checkout (o status mostra só a troca de tipo, sem "?? pasta/").
@@ -123,13 +127,13 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
   const indexGaps: string[] = [];
   // Os desligamentos de hook são lidos uma vez e vão iguais em todo lote; o orçamento os desconta com folga para o
   // escape do Windows (cada caractere pode virar dois). Sem espaço útil, uma falha só, sem um git por caminho.
-  const specs = Object.keys(files).map((rel) => `:(literal)${rel}`);
+  const specs = paths.map((rel) => `:(literal)${rel}`); // o índice é consultado mesmo com o conteúdo ilegível
   const off = specs.length ? hookArgs(co) : [];
   const budget = Array.isArray(off) ? 24_000 - off.reduce((n, a) => n + 2 * a.length + 3, 0) : 24_000;
   const batches = !Array.isArray(off) ? [specs] : budget < 1_000 ? [] : batchByLength(specs, budget);
   if (specs.length && Array.isArray(off) && budget < 1_000) {
     out.errors.push(`${co}: git ls-files -s: os desligamentos de hook não deixam espaço para caminhos na linha de comando`);
-    indexGaps.push(...Object.keys(files));
+    indexGaps.push(...paths);
   }
   for (const batch of batches) {
     const r = observe(co, ["ls-files", "-s", "-z", "--", ...batch], false, Array.isArray(off) ? off : undefined);
@@ -345,7 +349,11 @@ export function compareDrift(before: DriftSnapshot, after: DriftSnapshot, applie
     if (a.target && b.target && a.target !== b.target) changed.add(`${co} (alvo)`);
     // ausente de um lado = igual ao HEAD daquele retrato; aparecer, sumir ou mudar de hash conta
     const gaps = new Set([...a.indexGaps, ...b.indexGaps]); // índice não observado num lado: só o hash do arquivo conta
-    for (const rel of [...diffMaps(a.files, b.files), ...diffMaps(a.index, b.index).filter((rel) => !gaps.has(rel))]) changed.add(join(co, rel));
+    for (const m of [a.files, b.files]) for (const [rel, h] of Object.entries(m)) if (h === UNREADABLE) unverified.add(join(co, rel));
+    for (const rel of diffMaps(a.files, b.files)) if (a.files[rel] !== UNREADABLE && b.files[rel] !== UNREADABLE) changed.add(join(co, rel));
+    // Índice só comparado quando o caminho foi consultado nos dois retratos (sujo nos dois): sujo de um lado só já aparece
+    // pelo conteúdo, e um lado ilegível fica não verificado em vez de "mudado".
+    for (const rel of diffMaps(a.index, b.index)) if (!gaps.has(rel) && rel in a.files && rel in b.files) changed.add(join(co, rel));
     if (a.gitlinks && b.gitlinks) {
       for (const rel of diffMaps(a.gitlinks, b.gitlinks)) changed.add(join(co, rel));
     }

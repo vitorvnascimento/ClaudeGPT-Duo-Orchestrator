@@ -238,10 +238,10 @@ function seedConfig(home: string): void {
  * bateria rodar nela): nenhuma chamada do duo dispara a atualização. Só o valor exato "true" é aceito pelo agy. */
 export const AGY_NO_AUTO_UPDATE = { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } as const;
 
-const AGY_INHERITED = /^(AGY_|GOOGLE_|GEMINI_)/i;
+const AGY_INHERITED = /^(AGY_|GOOGLE_|GEMINI_|NODE_OPTIONS$)/i;
 /** Ambiente de qualquer lançamento do agy: nenhuma variável AGY_/GOOGLE_/GEMINI_ herdada, de qualquer caixa (uma
- * credencial ou endpoint fora da lista fixa de cobrança também levaria o agy à API), só o que o duo põe e o updater
- * desligado. */
+ * credencial ou endpoint fora da lista fixa de cobrança também levaria o agy à API), nem NODE_OPTIONS (num lançador
+ * node, um --require rodaria antes do gate do agy), só o que o duo põe e o updater desligado. */
 export function agyChildEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}, platform: NodeJS.Platform = process.platform): { env: NodeJS.ProcessEnv; removed: string[] } {
   const inherited = Object.keys(base).filter((k) => AGY_INHERITED.test(k));
   const r = childEnv(Object.fromEntries(Object.entries(base).filter(([k]) => !AGY_INHERITED.test(k))), { ...extra, ...AGY_NO_AUTO_UPDATE }, platform);

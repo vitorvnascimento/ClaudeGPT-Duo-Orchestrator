@@ -682,3 +682,54 @@ test("trace: lançamento por interpretador sem o alvo do shim gravado fica incom
   assert.equal(r.verdict, "incomplete");
   assert.equal(r.interpreterUnknown, true);
 });
+
+test("trace: linha ilegível no meio de um lançamento completo deixa o rastreio incompleto; campo entre aspas com quebra de linha é lido", () => {
+  const ok = [born(100), read(100, "C:\\Windows\\a"), died(100)];
+  // Linha com colunas a menos (sem PID nem caminho utilizáveis): não dá para classificar o evento.
+  const short = analyze([ok[0], '"10:00:01","agy.exe"', ok[1], ok[2]], [100]);
+  assert.equal(short.verdict, "incomplete");
+  assert.equal(short.malformed, 1);
+  // Aspas que nunca fecham: o resto do arquivo não forma registro.
+  assert.equal(analyze([...ok, '"10:00:10","agy.exe","100","ReadFile","C:\\Windows\\b'], [100]).verdict, "incomplete");
+  // Um Detail com quebra de linha dentro das aspas é um registro só, não uma linha ilegível.
+  const multi = analyze([ok[0], row("10:00:01", "agy.exe", "100", "ReadFile", "C:\\Windows\\c", "a").replace(/"a"$/, '"linha 1'), 'linha 2"', ...ok.slice(1)], [100]);
+  assert.equal(multi.malformed, 0);
+  assert.equal(multi.verdict, "ok");
+  // Acesso proibido provado por outra linha continua sendo "forbidden".
+  assert.equal(analyze([ok[0], '"x"', read(100, "C:\\Users\\v\\AppData\\Local\\duo-probe-win\\run0\\home\\.gemini\\c"), ok[2]], [100]).verdict, "forbidden");
+});
+
+test("trace duo: agy de um lançador aninhado ainda não confirmado tem os próprios eventos iniciais contados", () => {
+  const launch = DUO_LAUNCHES[1];
+  const a = createTraceAnalyzer({ launchers: DUO_LAUNCHERS, launches: [launch], policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [launch]) });
+  const nested = rowR("09:59:57", "node.exe", "61", "Process Start", "", "SUCCESS", "Parent PID: 60, Command line: node bridge");
+  const start = rowR("09:59:58", "agy.exe", "101", "Process Start", "", "SUCCESS", "Parent PID: 61, Command line: agy");
+  const l1 = row("09:59:58", "node.exe", "60", "Process Create", "C:\\nodejs\\node.exe", "PID: 61, Command line: node bridge");
+  for (const l of [HEADER_R, nested, start, read(101, "C:\\Users\\v\\.gemini\\settings.json", "09:59:58"), l1, bornBy(61, 101), read(101, "C:\\proj\\.duo\\worktrees\\t1\\a.ts"), died(101)]) a.line(l);
+  assert.deepEqual([a.result().verdict, a.result().earlyUnattributed], ["incomplete", true]);
+});
+
+test("trace duo: helper criado antes da confirmação por um agy no PID de um comando da sonda entra na árvore dele", () => {
+  const launch = { launcher: 60, pid: 70, image: "C:\\agy\\agy.exe", allowedRoots: [`${L}\\probe\\duo-agy-meta-a`] };
+  const a = createTraceAnalyzer({ launchers: [...DUO_LAUNCHERS, { pid: 70 }], launches: [launch], policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [launch]) });
+  const start = rowR("09:59:58", "agy.exe", "70", "Process Start", "", "SUCCESS", "Parent PID: 60, Command line: agy");
+  const helper = row("09:59:58", "agy.exe", "70", "Process Create", "C:\\x\\helper.exe", "PID: 300, Command line: helper");
+  for (const l of [HEADER_R, start, helper, bornBy(60, 70), read(300, "C:\\Users\\v\\.gemini\\settings.json", "10:00:00", "helper.exe"), read(70, `${L}\\probe\\duo-agy-meta-a\\x`), died(70)]) a.line(l);
+  assert.deepEqual([a.result().verdict, a.result().earlyUnattributed, a.result().hits.length], ["forbidden", true, 1]);
+});
+
+test("trace duo: neto de um helper com árvore própria passa para o lançamento confirmado", () => {
+  const launch = { launcher: 60, pid: 70, image: "C:\\agy\\agy.exe", allowedRoots: [`${L}\\probe\\duo-agy-meta-a`] };
+  const a = createTraceAnalyzer({ launchers: [...DUO_LAUNCHERS, { pid: 70 }], launches: [launch], policy: launchPolicies({ ...POLICY_OPTS, runRoot: undefined, probeBase: L }, [launch]) });
+  const startOf = (parent, pid, p = "agy.exe") => rowR("09:59:58", p, String(pid), "Process Start", "", "SUCCESS", `Parent PID: ${parent}, Command line: x`);
+  for (const l of [HEADER_R, startOf(60, 70), startOf(70, 300, "helper.exe"), startOf(300, 400, "neto.exe"), bornBy(60, 70), read(400, "C:\\Users\\v\\.gemini\\settings.json", "10:00:00", "neto.exe"), read(70, `${L}\\probe\\duo-agy-meta-a\\x`), died(70)]) a.line(l);
+  assert.equal(a.result().hits.length, 1);
+  assert.equal(a.result().verdict, "forbidden");
+});
+
+test("trace: registro acima do limite é descartado até a aspa que fecha; o registro seguinte continua lido", () => {
+  const big = `"10:00:01","agy.exe","100","ReadFile","C:\\Windows\\b","SUCCESS","${"x".repeat(70_000)}`;
+  const r = analyze([born(100), big, 'fim"', read(100, "C:\\Users\\v\\AppData\\Local\\duo-probe-win\\run0\\home\\.gemini\\c"), died(100)], [100]);
+  assert.equal(r.malformed, 1);
+  assert.equal(r.verdict, "forbidden");
+});

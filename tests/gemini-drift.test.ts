@@ -217,7 +217,39 @@ describe("drift snapshot", () => {
     chmodSync(join(r, "a.txt"), 0o000);
     const after = snap([r]);
     assert.ok(after.errors.length > 0);
-    assert.equal(compareDrift(before, after, []).incomplete, true);
+    const out = compareDrift(before, after, []);
+    assert.equal(out.incomplete, true);
+    // O observador não leu o conteúdo: o caminho fica não verificado, não "mudado".
+    assert.deepEqual(out.changed, []);
+    assert.deepEqual(out.unverified, [join(r, "a.txt")]);
+    // Mudança observada em outro caminho continua em changed.
+    writeFileSync(join(r, "b.txt"), "x\n");
+    g(r, "add", "b.txt");
+    assert.ok(compareDrift(before, snap([r]), []).changed.includes(join(r, "b.txt")));
+  });
+
+  it("a clean file that turns dirty and unreadable is unverified, not changed", { skip: process.platform === "win32" || asRoot }, () => {
+    const r = repo();
+    const before = snap([r]);
+    writeFileSync(join(r, "a.txt"), "dirty\n");
+    chmodSync(join(r, "a.txt"), 0o000);
+    const out = compareDrift(before, snap([r]), []);
+    assert.deepEqual(out.changed, []);
+    assert.deepEqual(out.unverified, [join(r, "a.txt")]);
+  });
+
+  it("index of a file dirty in both snapshots: losing read access alone is unverified, a staged change is changed", { skip: process.platform === "win32" || asRoot }, () => {
+    const r = repo();
+    writeFileSync(join(r, "a.txt"), "dirty\n");
+    const before = snap([r]);
+    chmodSync(join(r, "a.txt"), 0o000);
+    const lost = compareDrift(before, snap([r]), []);
+    assert.deepEqual([lost.changed, lost.unverified], [[], [join(r, "a.txt")]]);
+    chmodSync(join(r, "a.txt"), 0o644);
+    g(r, "add", "a.txt");
+    chmodSync(join(r, "a.txt"), 0o000);
+    const staged = compareDrift(before, snap([r]), []);
+    assert.deepEqual([staged.changed, staged.unverified], [[join(r, "a.txt")], [join(r, "a.txt")]]);
   });
 
   it("a failing git (checkout that is not a repository) makes the check incomplete", () => {

@@ -227,3 +227,10 @@ test("duo com shim por node.exe: o alvo gravado na captura identifica um agy ext
   assert.equal(old.status, 2, old.stdout + old.stderr);
   assert.match(old.stdout, /sem o alvo do shim gravado/);
 });
+
+test("registro ilegível no CSV: INCOMPLETO com o motivo", () => {
+  const res = { probePid: 50, root: "%USERPROFILE%\\AppData\\Local\\duo-probe-win\\run1", launches: [{ pid: 100, image: "agy.exe", label: "models" }] };
+  const r = analyze([born(50, 100), ["09:00:01", "agy.exe"], read(100, `${LOCAL}\\duo-probe-win\\run1\\home\\a`), died(100)], res);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /INCOMPLETO: 1 registro\(s\) ilegível/);
+});

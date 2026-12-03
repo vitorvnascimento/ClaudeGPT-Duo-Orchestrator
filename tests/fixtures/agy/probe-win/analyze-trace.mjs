@@ -111,7 +111,8 @@ for (const u of r.unlisted) console.log(`agy criado pelo lançador ${u.launcher}
 for (const m of r.missing) console.log(`sem cobertura completa: PID ${m.pid} (${labelOf(m.pid)}) criado=${m.created} eventosDeArquivo=${m.fs} saiu=${m.exited} filhosVivos=${m.liveDescendants}`);
 if (r.verdict === "incomplete") {
   // Sem o alvo do shim, o lançamento por interpretador nem chega a ser confirmado: esse é o motivo, não a falta de cobertura.
-  if (r.interpreterUnknown && !r.unlisted.length) console.log("INCOMPLETO: o agy foi lançado por um interpretador (cmd.exe, node.exe) sem o alvo do shim gravado na captura; rode a bateria de novo com esta versão");
+  if (r.malformed) console.log(`INCOMPLETO: ${r.malformed} registro(s) ilegível(is) no CSV (colunas a mais ou a menos, ou aspas sem fechar); exporte o rastreio de novo`);
+  else if (r.interpreterUnknown && !r.unlisted.length) console.log("INCOMPLETO: o agy foi lançado por um interpretador (cmd.exe, node.exe) sem o alvo do shim gravado na captura; rode a bateria de novo com esta versão");
   else if (r.childUnknown && !r.unlisted.length && !r.missing.length) console.log("INCOMPLETO: um processo da árvore do agy criou um filho sem PID legível no rastreio; capture de novo");
   else if (r.lostExit && !r.unlisted.length && !r.missing.length) console.log("INCOMPLETO: um PID acompanhado começou de novo sem a saída do processo anterior no rastreio (evento perdido); capture de novo");
   else if (r.earlyUnattributed && !r.unlisted.length && !r.missing.length && !r.interpreterUnknown) console.log("INCOMPLETO: houve eventos de um lançamento do agy antes do Process Create que o confirma; não dá para atribuí-los com segurança, capture de novo");

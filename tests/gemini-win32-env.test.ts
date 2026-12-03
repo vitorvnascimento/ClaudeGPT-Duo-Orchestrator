@@ -38,7 +38,7 @@ describe("geminiParentEnvProblem no Windows", () => {
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { agyConfigAbove, chainStateDir, createPrivateHome, geminiStateRoot, launcherFor, privateProfileEnv, probeRoot, pruneGeminiStates, removeProbeDir, sweepProbeDirs, withMetadataProfile } from "../src/state/gemini-state.js";
+import { agyChildEnv, agyConfigAbove, chainStateDir, createPrivateHome, geminiStateRoot, launcherFor, privateProfileEnv, probeRoot, pruneGeminiStates, removeProbeDir, sweepProbeDirs, withMetadataProfile } from "../src/state/gemini-state.js";
 import { chmodSync, readdirSync, symlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
 // Pasta redirecionada: junction no Windows (não exige privilégio), link simbólico no POSIX.
@@ -99,6 +99,18 @@ describe("perfil privado no Windows", () => {
       assert.deepEqual(Object.keys(env).filter((k) => /^(AGY_|GOOGLE_|GEMINI_)/i.test(k)), ["AGY_CLI_DISABLE_AUTO_UPDATE"], platform);
       assert.equal(env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
       assert.equal(env.OTHER, "ok");
+    }
+  });
+
+  it("o ambiente do agy perde NODE_OPTIONS herdado, de qualquer caixa (preload antes do gate num lançador node)", () => {
+    for (const platform of ["darwin", "win32"] as const) {
+      for (const base of [{ PATH: "p", NODE_OPTIONS: "--require ./x.js", OTHER: "ok" }, { PATH: "p", Node_Options: "--require ./x.js", OTHER: "ok" }]) {
+        for (const r of [privateProfileEnv(base, { home: platform === "win32" ? "C:\\S\\home" : "/h", tmpDir: platform === "win32" ? "C:\\S\\tmp" : "/t" }, platform), agyChildEnv(base, {}, platform)]) {
+          assert.deepEqual(Object.keys(r.env).filter((k) => /^node_options$/i.test(k)), [], platform);
+          assert.ok(r.removed.some((k) => /^node_options$/i.test(k)), platform);
+          assert.equal(r.env.OTHER, "ok");
+        }
+      }
     }
   });
 

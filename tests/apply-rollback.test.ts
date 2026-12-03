@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
-import { modeWidening, parentModes, pathStates, rollbackApply, type Planned } from "../src/orchestration/control.js";
+import { modeWidening, parentModes, pathStates, regroups, rollbackApply, type Planned } from "../src/orchestration/control.js";
 
 function repo(): string {
   const d = mkdtempSync(join(tmpdir(), "duo-rollback-"));
@@ -162,6 +162,16 @@ describe("rollback do apply", () => {
     assert.deepEqual(modeWidening(files, 0o022), ["priv.txt", "grp.txt", "run.sh"]);
     assert.deepEqual(modeWidening(files, 0o027), ["priv.txt", "run.sh"]);
     assert.deepEqual(modeWidening(files, 0o077), []);
+  });
+
+  it("a recreated file that hands group read to another group is flagged, per platform rule", () => {
+    const f = { mode: 0o640, gid: 20 };
+    assert.equal(regroups(f, { mode: 0o755, gid: 80 }, 0o027, "darwin", 20), true); // BSD: grupo da pasta
+    assert.equal(regroups(f, { mode: 0o755, gid: 20 }, 0o027, "darwin", 80), false);
+    assert.equal(regroups(f, { mode: 0o755, gid: 20 }, 0o027, "linux", 80), true); // Linux: egid
+    assert.equal(regroups(f, { mode: 0o2755, gid: 20 }, 0o027, "linux", 80), false); // setgid: grupo da pasta
+    assert.equal(regroups(f, { mode: 0o755, gid: 80 }, 0o022, "darwin", 20), false); // 0644: o grupo não lê além dos outros
+    assert.equal(regroups(f, { mode: 0o755, gid: 80 }, 0o077, "darwin", 20), false);
   });
 
   it("a mode change between the first check and the backup refuses before any blob is written", posix, () => {

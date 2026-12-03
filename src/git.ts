@@ -408,8 +408,15 @@ function resolveAttrTree(cwd: string, value: string, label: string): { tree: str
   return { tree: id };
 }
 
-function configuredAttrTree(cwd: string): { tree?: string } | { error: string } {
-  const r = runQuick(gitBin(), ["config", "--get", "--null", "attr.tree"], { cwd, env: gitEnv() });
+/** Config herdada por ambiente (GIT_CONFIG_COUNT/KEY_n/VALUE_n, GIT_CONFIG_PARAMETERS). O gitEnv a remove de toda
+ * chamada interna, mas o git do usuário a lê: um core.attributesFile ou attr.tree dela tem de entrar na conferência. */
+function inheritedConfigEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv | null {
+  const hits = Object.entries(env).filter(([k]) => /^GIT_CONFIG_(PARAMETERS|COUNT|KEY_\d+|VALUE_\d+)$/.test(platform === "win32" ? k.toUpperCase() : k));
+  return hits.some(([k, v]) => v && /^GIT_CONFIG_(PARAMETERS|COUNT)$/.test(platform === "win32" ? k.toUpperCase() : k)) ? Object.fromEntries(hits) : null;
+}
+
+function configuredAttrTree(cwd: string, extra: NodeJS.ProcessEnv = {}): { tree?: string } | { error: string } {
+  const r = runQuick(gitBin(), ["config", "--get", "--null", "attr.tree"], { cwd, env: { ...gitEnv(), ...extra } });
   if (!r.ok) return r.code === 1 && !r.error ? {} : { error: `não foi possível ler o attr.tree da config: ${r.error ?? r.stderr.trim()}` };
   // Bytes fora do UTF-8 virariam U+FFFD e poderiam nomear outra árvore: recusa em vez de procurar um nome trocado.
   const raw = r.stdoutBytes ?? Buffer.from(r.stdout, "utf8");
@@ -422,14 +429,18 @@ function configuredAttrTree(cwd: string): { tree?: string } | { error: string } 
   return resolveAttrTree(cwd, value, "attr.tree da config");
 }
 
-export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTree?: string, cached = false): { path: string; filter: string } | { error: string } | null {
+export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTree?: string, cached = false, extra?: NodeJS.ProcessEnv): { path: string; filter: string } | { error: string } | null {
   if (!list.length) return null;
   // As sondas de disco/índice ignoram o attr.tree (ele esconderia o .gitattributes); a árvore configurada do próprio
   // checkout vira uma sonda à parte. Qualquer das fontes recusa o arquivo.
   if (!baseTree && !cached) {
-    const configured = configuredAttrTree(cwd);
+    // Com config herdada por ambiente, a mesma conferência roda também com ela (sem ela, um attributesFile dela
+    // sumiria; com ela só, um da config de arquivo que ela trocou sumiria).
+    const envConfig = extra ? null : inheritedConfigEnv();
+    if (envConfig) { const hit = gitFilterHit(cwd, list, worktreeOnly, undefined, false, envConfig); if (hit) return hit; }
+    const configured = configuredAttrTree(cwd, extra);
     if ("error" in configured) return configured;
-    if (configured.tree) { const hit = gitFilterHit(cwd, list, false, configured.tree); if (hit) return hit; }
+    if (configured.tree) { const hit = gitFilterHit(cwd, list, false, configured.tree, false, extra); if (hit) return hit; }
     const source = inheritedAttrSource();
     if (source) {
       // Resolve no próprio checkout; numa worktree destacada do duo (.duo/worktrees/<id>) uma expressão do checkout
@@ -439,7 +450,7 @@ export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, 
       const fallback = origin ? resolveAttrTree(origin, source, "GIT_ATTR_SOURCE herdado") : null;
       const inherited = fallback && !("error" in fallback) ? fallback : own;
       if ("error" in inherited) return inherited;
-      const hit = gitFilterHit(cwd, list, false, inherited.tree); if (hit) return hit;
+      const hit = gitFilterHit(cwd, list, false, inherited.tree, false, extra); if (hit) return hit;
     }
   }
   const off = [...noHooks(cwd), "-c", "attr.tree="];
@@ -451,7 +462,7 @@ export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, 
   }
   // Sem rastreio: ele vai para o stderr, que aqui só pode trazer aviso de atributo ilegível. O Trace2 também
   // liga pela config global/de sistema (trace2.*Target); a variável de ambiente vence a config.
-  const base = { ...Object.fromEntries(Object.entries(gitEnv()).filter(([key]) => !/^GIT_TRACE/i.test(key))), GIT_TRACE2: "0", GIT_TRACE2_EVENT: "0", GIT_TRACE2_PERF: "0" };
+  const base = { ...Object.fromEntries(Object.entries(gitEnv()).filter(([key]) => !/^GIT_TRACE/i.test(key))), ...extra, GIT_TRACE2: "0", GIT_TRACE2_EVENT: "0", GIT_TRACE2_PERF: "0" };
   const index = join(tmpdir(), `duo-sem-indice-${process.pid}-${randomUUID()}`);
   const env = worktreeOnly || baseTree ? { ...base, GIT_INDEX_FILE: index } : base;
   let attrs;

@@ -705,6 +705,44 @@ it("GIT_ATTR_SOURCE herdado não esconde um filtro novo do .gitattributes da wor
   }
 });
 
+it("um filtro só na config herdada por ambiente (GIT_CONFIG_COUNT/GIT_CONFIG_PARAMETERS) recusa o snapshot e o patch sem gravar o texto", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-envcfg-")));
+  const keys = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_PARAMETERS"];
+  const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const attrs = join(dir, "attrs");
+    writeFileSync(attrs, "segredo.txt filter=crypt\n");
+    const wt1 = join(dir, "wt1");
+    assert.ok(worktreeAdd(repo, wt1, "HEAD").ok);
+    writeFileSync(join(repo, "segredo.txt"), "texto-sentinela-envcfg-checkout\n");
+    Object.assign(process.env, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.attributesFile", GIT_CONFIG_VALUE_0: attrs });
+    const snap = worktreeSnapshot(repo, wt1, { deny: [], maxBytes: 1024 * 1024 });
+    assert.equal(snap.ok, false);
+    assert.match("error" in snap ? snap.error : "", /filter=crypt.*segredo\.txt/);
+    const clear = spawnSync("git", ["hash-object", "--no-filters", join(repo, "segredo.txt")], { cwd: repo, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", clear], { cwd: repo }).status, 0);
+    for (const k of keys) delete process.env[k];
+    rmSync(join(repo, "segredo.txt"));
+    const wt2 = join(dir, "wt2");
+    assert.ok(worktreeAdd(repo, wt2, "HEAD").ok);
+    writeFileSync(join(wt2, "segredo.txt"), "texto-sentinela-envcfg-wt\n");
+    process.env.GIT_CONFIG_PARAMETERS = `'core.attributesfile'='${attrs}'`;
+    const p = worktreePatch(wt2, "HEAD");
+    assert.equal(p.ok, false);
+    assert.match(p.error ?? "", /filter=crypt.*segredo\.txt/);
+  } finally {
+    for (const k of keys) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("diff.context=0 e GIT_DIFF_OPTS não tiram o contexto do snapshot nem do patch (hunk sem âncora cai na linha errada)", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-ctx0-")));
   const prev = process.env.GIT_DIFF_OPTS;

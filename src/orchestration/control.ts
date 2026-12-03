@@ -1,7 +1,7 @@
 // Comandos de controle determinísticos: cancelamento, integração de worktree, decisões e detecção de interrupção.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, fchmodSync, fchownSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fchownSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, isPidTreeAlive, killPidTree, runQuick } from "../adapters/process.js";
@@ -553,11 +553,21 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   // leitura do backup, antes do hash-object -w (um chmod no meio não passa nem deixa blob).
   const mask = process.platform === "win32" ? null : (() => { const m = process.umask(0o022); process.umask(m); return m; })();
   const refusal = (hit: string[]) => `o git apply recriaria ${redact(hit.join(", "))} com acesso além do de agora (umask ${mask!.toString(8).padStart(3, "0")}); nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}`;
-  const early = mask === null ? [] : modeWidening(patchFiles.flatMap((rel) => {
-    try { const st = lstatSync(join(projectRoot, rel)); return st.isFile() ? [{ rel, mode: st.mode & 0o7777 }] : []; }
+  const existing = patchFiles.flatMap((rel) => {
+    try { const st = lstatSync(join(projectRoot, rel)); return st.isFile() ? [{ rel, mode: st.mode & 0o7777, gid: st.gid }] : []; }
     catch { return []; }
-  }), mask);
+  });
+  const early = mask === null ? [] : modeWidening(existing, mask);
   if (early.length) return { ok: false, message: refusal(early) };
+  if (mask !== null) {
+    const dirs = parentModes(projectRoot, patchFiles);
+    const inPatch = new Set(patchFiles);
+    const narrow = [...dirs].filter(([sub, d]) => ((0o777 & ~mask) & ~d.mode & 0o777) !== 0 && mayEmpty(projectRoot, sub, inPatch)).map(([sub]) => sub);
+    if (narrow.length) return { ok: false, message: `o git apply recriaria a pasta ${redact(narrow.join(", "))} com acesso além do de agora (umask ${mask.toString(8).padStart(3, "0")}): o patch pode esvaziá-la; nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
+    const top = lstatSync(projectRoot);
+    const moved = existing.filter((f) => regroups(f, dirs.get(f.rel.split("/").slice(0, -1).join("/")) ?? top, mask)).map((f) => f.rel);
+    if (moved.length) return { ok: false, message: `o git apply recriaria ${redact(moved.join(", "))} com outro grupo, que passaria a ler o arquivo; nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
+  }
   // Estado anterior de cada caminho no banco de objetos do repositório (fica fora dos artefatos da task, sem cópia extra).
   // Só depois da conferência (um conteúdo local que mudou não vai para lá), que se repete para valer também para o guardado.
   const before = pathStates(projectRoot, patchFiles, true, mask === null ? undefined : (mode) => widens(mode, mask));
@@ -630,6 +640,29 @@ export function modeWidening(files: { rel: string; mode: number }[], mask: numbe
 /** O git decide a execução pelo bit do dono (100755 vs 100644) e recria com 0777 ou 0666 menos o umask. */
 export function widens(mode: number, mask: number): boolean {
   return ((((mode & 0o100) ? 0o777 : 0o666) & ~mask) & ~mode & 0o777) !== 0;
+}
+
+/** O arquivo recriado (o git apaga e cria de novo) ganha o grupo da pasta (BSD/macOS, ou setgid) ou o egid (Linux;
+ * lá conta também o da pasta, pela opção de montagem grpid). Recusa quando o grupo novo leria além dos outros. */
+export function regroups(st: { mode: number; gid: number }, dir: { mode: number; gid: number }, mask: number,
+  platform: NodeJS.Platform = process.platform, egid: number = process.getegid?.() ?? -1): boolean {
+  const next = ((st.mode & 0o100) ? 0o777 : 0o666) & ~mask;
+  if (!((next >> 3) & ~next & 7)) return false;
+  const gids = (dir.mode & 0o2000) || platform !== "linux" ? [dir.gid] : [egid, dir.gid];
+  return gids.some((g) => g !== st.gid);
+}
+
+/** A pasta pode ficar vazia (todo arquivo dela está no patch)? O git apply remove a pasta vazia de uma exclusão e a
+ * recria, numa criação, com 0777 menos o umask. Erro de leitura conta como sim. */
+export function mayEmpty(root: string, dir: string, patch: ReadonlySet<string>): boolean {
+  let any = false;
+  const walk = (rel: string): boolean => readdirSync(join(root, rel), { withFileTypes: true }).every((e) => {
+    const r = `${rel}/${e.name}`;
+    if (e.isDirectory()) return walk(r);
+    any ||= patch.has(r);
+    return patch.has(r);
+  });
+  try { return walk(dir) && any; } catch { return true; }
 }
 
 export function acceptTask(projectRoot: string, taskId: string, accepted: boolean, note: string, env: NodeJS.ProcessEnv = process.env): { ok: boolean; message: string } {

@@ -1,7 +1,7 @@
 // Delegação ao executor Gemini de ponta a ponta com o agy falso (sem rede, sem cota).
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -696,6 +696,43 @@ describe("delegação ao gemini", () => {
       assert.equal(again.ok, false, again.message);
       assert.match(again.message, /recriaria priv\.txt/);
       assert.equal(statSync(join(s.root, "priv.txt")).mode & 0o777, 0o600);
+    } finally { process.umask(prev); }
+  });
+
+  it("a patch that may empty a folder narrower than a new one would be is refused (git would recreate it wider)", { skip: process.platform === "win32" }, async () => {
+    const s = setup();
+    s.write("cofre/a.txt", "a0\n"); s.git("add", "cofre/a.txt"); s.git("commit", "-qm", "cofre");
+    chmodSync(join(s.root, "cofre"), 0o700);
+    // renomear o único arquivo: com --no-renames vira exclusão (o git remove a pasta vazia) e criação (recria 0755)
+    const out = await run(s, req({ scope: { allowedPaths: ["cofre/a.txt", "cofre/b.txt"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "cofre/a.txt": null, "cofre/b.txt": "a0\n" }) });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    const prev = process.umask(0o022);
+    try {
+      const r = applyTask(s.root, String(out.summary.taskId), s.env);
+      assert.equal(r.ok, false, r.message);
+      assert.match(r.message, /recriaria a pasta cofre com acesso além do de agora/);
+      assert.equal(s.read("cofre/a.txt"), "a0\n");
+      assert.equal(statSync(join(s.root, "cofre")).mode & 0o777, 0o700);
+    } finally { process.umask(prev); }
+  });
+
+  it("an edit that would move group access to another group is refused before anything is written", { skip: process.platform !== "darwin" }, async (t) => {
+    const s = setup();
+    s.write("g.txt", "g0\n"); s.git("add", "g.txt"); s.git("commit", "-qm", "grupo");
+    const dirGid = statSync(s.root).gid;
+    const other = process.getgroups!().find((g) => g !== dirGid);
+    if (other === undefined) { t.skip("sem outro grupo"); return; }
+    chownSync(join(s.root, "g.txt"), process.getuid!(), other);
+    chmodSync(join(s.root, "g.txt"), 0o640);
+    const out = await run(s, req({ scope: { allowedPaths: ["g.txt"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "g.txt": "g1\n" }) });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    const prev = process.umask(0o027);
+    try {
+      const r = applyTask(s.root, String(out.summary.taskId), s.env);
+      assert.equal(r.ok, false, r.message);
+      assert.match(r.message, /recriaria g\.txt com outro grupo/);
+      assert.equal(s.read("g.txt"), "g0\n");
+      assert.equal(statSync(join(s.root, "g.txt")).gid, other);
     } finally { process.umask(prev); }
   });
 

@@ -297,6 +297,19 @@ it("status mostra os runs e tasks legíveis e lista a Chain ilegível, sem abort
   assert.match(cli(s, ["status"]).stdout, /registro ilegível: task-broken5/);
 });
 
+it("cancel acha o run pela pasta atual quando a config do Git fica malformada", () => {
+  sb = makeSandbox(); const s = sb;
+  const d = cli(s, ["delegate", "--request", s.request(baseRequest("claude"))], { FAKE_WRITE: JSON.stringify({ "src/app.ts": "export const nova = 2;\n" }) });
+  assert.equal(d.status, 0, d.stdout + d.stderr);
+  const runId = JSON.parse(cli(s, ["status", "--json"]).stdout).runs[0].runId as string;
+  writeFileSync(join(s.root, ".git", "config"), "[core\n", { flag: "a" });
+  const r = cli(s, ["cancel", "--run-id", runId]);
+  assert.doesNotMatch(r.stderr, /rev-parse/);
+  assert.equal(JSON.parse(r.stdout).ok, true, r.stdout + r.stderr);
+  // run que não está na pasta atual: o erro do Git continua aparecendo
+  assert.match(cli(s, ["cancel", "--run-id", "run-inexistente1"]).stderr, /rev-parse falhou/);
+});
+
 it("status --json lista slots ativos", () => {
   sb = makeSandbox(); const s = sb, slots = new ExecutorSlots(s.root, 4);
   slots.admit({ taskId: "task-status-000000", runId: "run-status-000000", kind: "review", requested: "worktree", fixed: null, gitReady: true });

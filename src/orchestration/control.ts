@@ -10,7 +10,7 @@ import { redact } from "../redact.js";
 import { inScope, isDenied, validateScope } from "../permissions/scope.js";
 import { TRANSITIONS, canTransition, isTerminal, transition } from "../state/machine.js";
 import { recoverSlotsLocked, withAdmission } from "../state/slots.js";
-import { Store } from "../state/store.js";
+import { present, Store } from "../state/store.js";
 import { driftNeedsSettling, driftOutstanding, executorMaybeAlive, finishDrift, recordChildExit, childSignalable } from "./drift-check.js";
 import type { Task } from "../state/types.js";
 
@@ -101,8 +101,10 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
   const ids = () => store.listTaskIds(run, chainErrors);
   // Registro com JSON válido e sem a forma de uma task (id, estado, PIDs) é ilegível: entra como não cancelado.
   const pid = (v: unknown) => v === null || v === undefined || (Number.isSafeInteger(v) && (v as number) > 0);
+  // Marca de saída que não é booleana ("false") faria o PID valer como já encerrado: nunca sinalizado e apagado.
+  const flag = (v: unknown) => v === undefined || typeof v === "boolean";
   const shaped = (t: Task | null, id: string) =>
-    t && t.taskId === id && t.runId === run.runId && Object.hasOwn(TRANSITIONS, t.state) && !!t.pids && typeof t.pids === "object" && pid(t.pids.bridge) && pid(t.pids.child) ? t : null;
+    t && t.taskId === id && t.runId === run.runId && Object.hasOwn(TRANSITIONS, t.state) && !!t.pids && typeof t.pids === "object" && pid(t.pids.bridge) && pid(t.pids.child) && flag(t.pids.childExited) && flag(t.pids.leaderExited) ? t : null;
   const load = (id: string): Task | null => {
     if (typeof id !== "string" || !/^task-[a-z0-9-]{6,64}$/.test(id)) { chainErrors.add(`id de task inválido no run: ${JSON.stringify(id)}`); return null; }
     try { return shaped(store.loadTask(run.runId, id), id); }
@@ -249,7 +251,8 @@ function classifyChain(store: Store, chainId: string): ChainClass {
     .filter((t) => (t.selection?.chainRoot ?? t.selection?.chainId ?? t.taskId) === chainId);
   // Sem task legível, o registro da cadeia ainda pode listar tentativas: sem prova de fim delas, nunca podar.
   // Pelas pastas dos runs, não pelos registros: um run que perdeu o run.json ainda guarda a Chain e as tasks dela.
-  if (!tasks.length) return store.runIds().some((id) => { const c = store.chainPath(id, chainId); return existsSync(c) || existsSync(c.replace(/\.json$/, ".d")) || existsSync(store.taskDir(id, chainId)); }) ? "active" : "orphan";
+  // Sem acesso a uma pasta, present lança e a classificação sai "active".
+  if (!tasks.length) return store.runIds().some((id) => { const c = store.chainPath(id, chainId); return present(c) || present(c.replace(/\.json$/, ".d")) || present(store.taskDir(id, chainId)); }) ? "active" : "orphan";
   const chain = store.loadChain(tasks[0]!.runId, chainId);
   if (!chain) return "orphan";
   const latest = tasks.find((t) => t.taskId === chain.latestTaskId) ?? null;

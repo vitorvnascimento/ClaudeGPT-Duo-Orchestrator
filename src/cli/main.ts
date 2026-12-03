@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ConfigError, EXECUTORS, loadConfig, type BrainProvider, type Provider } from "../config.js";
 import { pruneGeminiStates } from "../state/gemini-state.js";
@@ -353,7 +353,15 @@ async function main(argv: string[]): Promise<number> {
     case "cancel": {
       const runId = str(args, "run-id");
       if (!runId) throw new Error("informe --run-id");
-      const r = await cancelRun(projectRootOf(cwd), runId);
+      // Git sem resposta (config malformada no meio da execução): o cancel ainda acha o run pela pasta atual, se o
+      // registro dele estiver ali; os PIDs só são usados depois da validação do run e das tasks pelo cancelRun.
+      let root: string;
+      try { root = projectRootOf(cwd); }
+      catch (error) {
+        if (!/^run-[a-z0-9-]{6,64}$/.test(runId) || !existsSync(join(cwd, ".duo", "runs", runId))) throw error;
+        root = cwd;
+      }
+      const r = await cancelRun(root, runId);
       print(r);
       return r.ok ? 0 : 1;
     }

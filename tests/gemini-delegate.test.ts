@@ -623,6 +623,19 @@ describe("classe da cadeia para o prune", () => {
     assert.equal(store.loadRun(t.runId), null);
     assert.equal(classifyGeminiChain(s.root, chainId), "active");
   });
+
+  it("a chain whose .duo or run folder cannot be traversed is never classified orphan", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+    const s = setup();
+    const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 4;\n" }) });
+    const t = task(s, out.summary.taskId);
+    const chainId = t.selection?.chainId ?? t.taskId;
+    const store = new Store(s.root);
+    for (const dir of [join(s.root, ".duo"), store.runDir(t.runId)]) {
+      chmodSync(dir, 0o000);
+      try { assert.equal(classifyGeminiChain(s.root, chainId), "active", dir); }
+      finally { chmodSync(dir, 0o755); }
+    }
+  });
 });
 
 describe("posse do estado do gemini", () => {
@@ -1428,6 +1441,22 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
       assert.match(r.message, new RegExp(`não foi possível ler a Chain .*${t.taskId}`));
       await Promise.race([exited, new Promise((_, no) => setTimeout(() => no(new Error("executor ainda vivo")), 5000))]);
       assert.equal(store.readTask(t.runId, t.taskId)?.state, "cancelled");
+    } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* já saiu */ } }
+  });
+
+  it("cancel keeps the PID and stops nothing as done when the exit mark is not a boolean", { skip: process.platform === "win32" }, async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", detached: true });
+    try {
+      t.state = "blocked";
+      t.pids = { bridge: null, child: child.pid!, childExited: "false" as unknown as boolean };
+      store.saveTask(t);
+      const r = await cancelRun(s.root, t.runId, 0, s.env);
+      assert.equal(r.ok, false);
+      assert.match(r.message, new RegExp(t.taskId));
+      assert.equal(store.readTask(t.runId, t.taskId)?.pids.child, child.pid);
     } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* já saiu */ } }
   });
 

@@ -269,6 +269,12 @@ export function updateVersioned<T extends { rev?: number }>(path: string, change
   throw new Error(`conflito de estado após 50 tentativas de CAS: ${path}`);
 }
 
+/** O caminho existe? Só a ausência confirmada (ENOENT/ENOTDIR) é false; sem acesso, lança (existsSync diria false). */
+export function present(p: string): boolean {
+  try { statSync(p); return true; }
+  catch (error) { if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return false; throw error; }
+}
+
 export class Store {
   readonly base: string;
   constructor(readonly projectRoot: string) {
@@ -420,10 +426,10 @@ export class Store {
     }
     return null;
   }
-  /** Ids das pastas de run, legível ou não o registro delas. */
+  /** Ids das pastas de run, legível ou não o registro delas. Sem acesso à pasta, lança (nunca vira lista vazia). */
   runIds(): string[] {
     const dir = join(this.base, "runs");
-    return existsSync(dir) ? readdirSync(dir).filter((id) => /^run-[a-z0-9-]{6,64}$/.test(id)) : [];
+    return present(dir) ? readdirSync(dir).filter((id) => /^run-[a-z0-9-]{6,64}$/.test(id)) : [];
   }
   listRuns(): Run[] {
     const dir = join(this.base, "runs");

@@ -93,7 +93,7 @@ const SCHEDULE_VERIFIED = ["1.5.14", "1.5.17", "1.5.23"];
 // 02/12/2026 com tests/fixtures/agy/schedule-wait.mjs (timer de 30 s disparou e foi respondido antes do result).
 // 1.5.17/win32 conferida em 02/12/2026 com a mesma sonda (1cb817c): disparo em 30.074 ms, callback depois, saída 0.
 // 1.5.23/darwin conferida em 03/12/2026 com a mesma sonda: disparo em 30.036 ms, callback e result depois, saída 0.
-const SCHEDULE_WAIT_VERIFIED = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }, { version: "1.5.23", platform: "darwin" }];
+const SCHEDULE_WAIT_VERIFIED = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }, { version: "1.5.23", platform: "darwin" }, { version: "1.5.23", platform: "win32" }];
 const SCHEDULE_OK = argv.includes("--allow-schedule-probe") || SCHEDULE_VERIFIED.includes(VERIFIED[0].version);
 
 // Pasta nova por execução: nunca apaga nada que já exista em --base.

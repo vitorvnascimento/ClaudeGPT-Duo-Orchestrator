@@ -2,7 +2,7 @@
 // Decisão do dono (2026-11-23, "Só avisa"): reporta, não falha a tarefa, não reverte nada; o apply pede --ack-drift.
 // Falha fechado: task.drift nasce "pending" antes do spawn e só vira "complete" com o fim do executor confirmado.
 import { existsSync, lstatSync, opendirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { isPidAlive, isPidTreeAlive } from "../adapters/process.js";
 import { duoDir } from "../paths.js";
 import { withFileLock, writeJsonAtomic, type Store } from "../state/store.js";
@@ -27,6 +27,12 @@ const emptyDrift = (attemptId: string, status: TaskDrift["status"], incomplete: 
 // leaderExited (Windows): o principal saiu e os descendentes não têm como ser vistos; o fim da árvore fica desconhecido.
 export const executorMaybeAlive = (child: number | null, exited = false, leaderExited = false) => !exited && (child === null || leaderExited || isPidTreeAlive(child));
 
+/** Entradas lidas na busca de raízes de config (antes e depois de cada tentativa). Esgotar = busca incompleta. */
+export const CONFIG_SCAN_BUDGET = 1_000_000;
+/** Profundidade da busca abaixo de cada base de AppData. É o escopo da busca, não uma falha: as instalações conhecidas
+ * (Code\User\globalStorage\<extensão>, MSIX Packages\<pacote>\LocalCache\Roaming\...) ficam bem acima disso. */
+export const CONFIG_SCAN_DEPTH = 12;
+
 /**
  * Raízes de config reais do agy (F5), do ambiente original (antes do perfil privado): %USERPROFILE%\.gemini, as
  * pastas-ponto do perfil e os nomes de agente em qualquer nível de AppData, até os limites da descoberta.
@@ -47,7 +53,16 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = []): {
       }
     } catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); }
   }
-  let remaining = 50_000;
+  let remaining = CONFIG_SCAN_BUDGET;
+  // Bases de AppData percorridas por inteiro, pelo caminho real. Uma junção para dentro de uma delas (as de
+  // compatibilidade que o Windows cria em todo perfil: Application Data, History, Temporary Internet Files) não
+  // esconde nada: o destino é conferido pela própria base.
+  const fold = process.platform === "win32" ? (p: string) => p.toLowerCase() : (p: string) => p;
+  const bases: string[] = [];
+  const insideBase = (path: string) => {
+    try { const r = fold(realpathSync.native(path)); return bases.some(b => r === b || r.startsWith(b.endsWith(sep) ? b : b + sep)); }
+    catch { return false; }
+  };
   const direct: Generator<void>[] = [], nested: { path: string; protectedPath: boolean }[] = [];
   function* walk(dir: string, depth: number, protectedParent = false, profile = false): Generator<void> {
     if (depth === 0) {
@@ -74,11 +89,11 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = []): {
           }
           if (entry.isSymbolicLink()) {
             if (protectedPath) { roots.delete(path); errors.push(`${path}: raiz de config redirecionada`); continue; }
-            try { if (statSync(path).isDirectory()) errors.push(`${path}: pasta redirecionada na busca de config`); }
+            try { if (statSync(path).isDirectory() && !insideBase(path)) errors.push(`${path}: pasta redirecionada na busca de config`); }
             catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); }
           } else if (protectedPath && !containsOwn) roots.add(path);
           else if (entry.isDirectory()) {
-            if (depth >= 12) errors.push(`${path}: limite de profundidade na busca de config`);
+            if (depth >= CONFIG_SCAN_DEPTH) continue; // fora do escopo da busca (ver CONFIG_SCAN_DEPTH)
             else if (depth === 0) nested.push({ path, protectedPath });
             else yield* walk(path, depth + 1, protectedPath);
           }
@@ -97,6 +112,10 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = []): {
   if (env.USERPROFILE) low.add(join(env.USERPROFILE, "AppData", "LocalLow"));
   if (env.LOCALAPPDATA) low.add(join(dirname(env.LOCALAPPDATA), "LocalLow"));
   for (const dir of low) direct.push(walk(dir, 0));
+  for (const dir of [env.APPDATA, env.LOCALAPPDATA, ...low]) {
+    // base redirecionada não conta: a busca dela já sai incompleta
+    try { if (dir && !redirectedAncestor(dir)) bases.push(fold(realpathSync.native(dir))); } catch { /* ausente ou ilegível: a busca da base acusa */ }
+  }
   let active = direct;
   while (active.length) active = active.filter(scan => !scan.next().done);
   for (const { path, protectedPath } of nested) {

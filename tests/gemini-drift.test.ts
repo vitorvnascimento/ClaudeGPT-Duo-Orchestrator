@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { git, hashPathStrict } from "../src/git.js";
-import { geminiConfigRoots } from "../src/orchestration/drift-check.js";
+import { CONFIG_SCAN_BUDGET, CONFIG_SCAN_DEPTH, geminiConfigRoots } from "../src/orchestration/drift-check.js";
 import { batchByLength, compareDrift, takeDriftSnapshot } from "../src/orchestration/drift.js";
 
 let dirs: string[] = [];
@@ -1030,7 +1030,7 @@ it("F5: cache grande em Roaming preserva as raízes diretas de Local e LocalLow"
   t.mock.method(Dir.prototype, "readSync", function (this: Dir) {
     if (this.path !== cache) return read.call(this);
     // Um cache de 50 mil entradas sem criar 50 mil arquivos na suíte.
-    if (++count <= 50_001) return { name: `f${count}`, isDirectory: (): boolean => false, isSymbolicLink: (): boolean => false };
+    if (++count <= CONFIG_SCAN_BUDGET + 1) return { name: `f${count}`, isDirectory: (): boolean => false, isSymbolicLink: (): boolean => false };
     return null;
   });
   const found = geminiConfigRoots(env);
@@ -1038,12 +1038,37 @@ it("F5: cache grande em Roaming preserva as raízes diretas de Local e LocalLow"
   assert.ok(found.errors.some(e => e.includes("limite de entradas")));
 });
 
-it("F5: limite de profundidade ou pasta que não lista deixam a busca incompleta", () => {
+it("F5: pasta que não lista deixa a busca incompleta; árvore mais funda que o escopo não", () => {
   const profile = tmp("duo-depth-");
   const env = { USERPROFILE: profile, APPDATA: join(profile, "Roaming"), LOCALAPPDATA: join(profile, "Local") };
-  mkdirSync(join(env.APPDATA, ...Array<string>(15).fill("dir"), "Gemini"), { recursive: true });
+  // árvore de jogo funda (Windows real): fora do escopo, sem erro; raiz dentro do escopo continua achada
+  mkdirSync(join(env.APPDATA, ...Array<string>(CONFIG_SCAN_DEPTH + 3).fill("dir"), "Gemini"), { recursive: true });
+  const inScope = join(env.APPDATA, ...Array<string>(CONFIG_SCAN_DEPTH).fill("dir"), "Gemini");
+  mkdirSync(inScope);
   writeFileSync(env.LOCALAPPDATA, "");
-  const { errors } = geminiConfigRoots(env);
-  assert.ok(errors.some(e => e.includes("profundidade")));
+  const { errors, roots } = geminiConfigRoots(env);
+  assert.ok(!errors.some(e => e.includes("profundidade")), JSON.stringify(errors));
+  assert.ok(roots.includes(inScope), JSON.stringify(roots));
   assert.ok(errors.some(e => e.includes(env.LOCALAPPDATA) && /ENOTDIR|UNKNOWN/.test(e)));
+});
+
+it("F5: junção para dentro de uma base de AppData não deixa a busca incompleta; para fora, sim", () => {
+  // As junções de compatibilidade do Windows (Application Data -> Local, History, Temporary Internet Files)
+  const profile = realpathSync(tmp("duo-compat-")), app = join(profile, "AppData");
+  const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+  const history = join(env.LOCALAPPDATA, "Microsoft", "Windows", "History");
+  mkdirSync(history, { recursive: true });
+  mkdirSync(env.APPDATA, { recursive: true });
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  symlinkSync(env.LOCALAPPDATA, join(env.LOCALAPPDATA, "Application Data"), kind);
+  symlinkSync(history, join(env.LOCALAPPDATA, "History"), kind);
+  symlinkSync(env.LOCALAPPDATA, join(env.APPDATA, "LocalJ"), kind);
+  assert.deepEqual(geminiConfigRoots(env).errors, []);
+  const outside = tmp("duo-compat-fora-");
+  mkdirSync(join(outside, "x"));
+  symlinkSync(outside, join(env.APPDATA, "Fora"), kind);
+  symlinkSync(app, join(env.LOCALAPPDATA, "Acima"), kind); // ancestral da base: não está dentro dela
+  const { errors } = geminiConfigRoots(env);
+  assert.ok(errors.some(e => e.includes(join(env.APPDATA, "Fora")) && e.includes("redirecionada")), JSON.stringify(errors));
+  assert.ok(errors.some(e => e.includes(join(env.LOCALAPPDATA, "Acima")) && e.includes("redirecionada")), JSON.stringify(errors));
 });

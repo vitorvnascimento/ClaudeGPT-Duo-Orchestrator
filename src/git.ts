@@ -583,7 +583,21 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
   const trackedFiles = trackedNames.names;
   // "pasta/" é um repositório aninhado: omitido, o executor criaria nele arquivos que o apply levaria para o outro
   // checkout; copiado, viraria parte do projeto. Recusa com o motivo em vez de escolher.
-  const nested = untrackedNames.names.filter((rel) => allowed(rel) && rel.endsWith("/"));
+  // Dentro de uma pasta que o projeto já rastreia, o git não para no `.git` interno: lista os arquivos um a um, e um
+  // rastreado alterado ali também mudaria o outro checkout. Por isso os dois lados passam pela conferência de ancestrais.
+  const gitAt = new Map<string, boolean>();
+  const nestedRoot = (rel: string): string | null => {
+    if (rel.endsWith("/")) return rel;
+    const parts = rel.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      const d = parts.slice(0, i).join("/");
+      let has = gitAt.get(d);
+      if (has === undefined) gitAt.set(d, has = existsSync(join(root, d, ".git")));
+      if (has) return `${d}/`;
+    }
+    return null;
+  };
+  const nested = [...new Set([...trackedFiles, ...untrackedNames.names].filter(allowed).map(nestedRoot).filter((d): d is string => d !== null))];
   if (nested.length) return { ok: false, error: `repositório aninhado não rastreado no checkout: ${nested.join(", ")}; o snapshot é recusado (registre-o como submódulo, ignore-o no .gitignore ou mova-o para fora)` };
   const newFiles = untrackedNames.names.filter((rel) => allowed(rel));
   let copiedBytes = 0;
@@ -714,7 +728,7 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
           if (!lstatSync(join(wt, rel)).isSymbolicLink() || !unsafeLink(wt, rel, allowed)) return false;
           if (pendingTarget(rel)) { deferredLinks.push(rel); return false; }
           return true;
-        } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+        } catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code === "ENOENT" || code === "ENOTDIR") return false; throw error; } // ENOTDIR: a pasta-mãe virou arquivo
       });
       if (badLinks.length) return refuseLinks(badLinks);
     }

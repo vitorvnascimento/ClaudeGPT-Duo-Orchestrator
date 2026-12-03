@@ -782,6 +782,43 @@ it("repositório aninhado não rastreado recusa o snapshot com o próprio motivo
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+it("repositório aninhado dentro de pasta rastreada também recusa (o git lista os arquivos dele um a um)", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-nested2-")));
+  try {
+    const repo = join(dir, "p");
+    mkdirSync(join(repo, "vendor"), { recursive: true });
+    const g = (cwd: string, ...a: string[]) => assert.equal(spawnSync("git", a, { cwd, encoding: "utf8" }).status, 0, a.join(" "));
+    g(repo, "init", "-q"); writeFileSync(join(repo, "vendor", "README.md"), "r\n"); g(repo, "add", ".");
+    g(repo, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-qm", "i");
+    g(join(repo, "vendor"), "init", "-q"); writeFileSync(join(repo, "vendor", "local.txt"), "l\n");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    const snap = worktreeSnapshot(repo, wt, { deny: [], maxBytes: 1024 * 1024 });
+    assert.match("error" in snap ? snap.error : "", /repositório aninhado não rastreado no checkout: vendor\//);
+    assert.equal(existsSync(join(wt, "vendor", "local.txt")), false);
+    rmSync(join(repo, "vendor", "local.txt")); writeFileSync(join(repo, "vendor", "README.md"), "editado\n"); // só o rastreado
+    const tracked = worktreeSnapshot(repo, wt, { deny: [], maxBytes: 1024 * 1024 });
+    assert.match("error" in tracked ? tracked.error : "", /repositório aninhado não rastreado no checkout: vendor\//);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("troca já preparada de pasta por arquivo (config/x.json -> config) não aborta o snapshot", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-dir2file-")));
+  try {
+    const repo = join(dir, "p");
+    mkdirSync(join(repo, "config"), { recursive: true });
+    const g = (cwd: string, ...a: string[]) => assert.equal(spawnSync("git", a, { cwd, encoding: "utf8" }).status, 0, a.join(" "));
+    g(repo, "init", "-q"); writeFileSync(join(repo, "config", "defaults.json"), "{}\n"); g(repo, "add", ".");
+    g(repo, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-qm", "i");
+    const wt = join(dir, "wt");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    g(repo, "rm", "-q", "config/defaults.json"); writeFileSync(join(repo, "config"), "plano"); g(repo, "add", "config");
+    const snap = worktreeSnapshot(repo, wt, { deny: [], maxBytes: 1024 * 1024 });
+    assert.equal(snap.ok, true, "error" in snap ? snap.error : "");
+    assert.equal(readFileSync(join(wt, "config"), "utf8"), "plano");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 it("config herdada por ambiente recusa a conferência (macro, driver unset) sem rodar hook dela", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-envcfg2-")));
   const keys = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2", "GIT_CONFIG_KEY_3", "GIT_CONFIG_VALUE_3", "GIT_CONFIG_PARAMETERS"];

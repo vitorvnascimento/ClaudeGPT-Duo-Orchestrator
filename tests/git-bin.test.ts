@@ -736,6 +736,12 @@ it("um filtro só na config herdada por ambiente (GIT_CONFIG_COUNT/GIT_CONFIG_PA
     process.env.GIT_CONFIG_COUNT = "0"; // nenhuma chave: não recusa
     assert.equal(worktreePatch(wt2, "HEAD").ok, true);
     delete process.env.GIT_CONFIG_COUNT;
+    // checkout limpo pela visão sem as variáveis: o snapshot recusa mesmo sem caminho nenhum
+    const prevWt = process.env.GIT_WORK_TREE;
+    const clean = join(dir, "wt-limpa"); assert.ok(worktreeAdd(repo, clean, "HEAD").ok);
+    process.env.GIT_WORK_TREE = join(dir, "outra-arvore");
+    try { const c = worktreeSnapshot(repo, clean, { deny: [], maxBytes: 1024 }); assert.match("error" in c ? c.error : "", /\(GIT_WORK_TREE\)/); }
+    finally { if (prevWt === undefined) delete process.env.GIT_WORK_TREE; else process.env.GIT_WORK_TREE = prevWt; }
     const prevIndex = process.env.GIT_INDEX_FILE;
     process.env.GIT_INDEX_FILE = join(dir, "indice-alternativo"); // regra de filtro só num índice alternativo
     try { assert.match(worktreePatch(wt2, "HEAD").error ?? "", /variável do git herdada por ambiente \(GIT_INDEX_FILE\)/); }

@@ -199,6 +199,11 @@ describe("rollback do apply", () => {
     assert.ok(!("error" in a), JSON.stringify(a));
     assert.equal(a.read, 0o040);
     assert.deepEqual(a.outside, []);
+    for (const [value, read] of [["0002", 0o044], ["2", 0o044], ["01", 0o040], ["0", 0], ["0640", 0o040]] as const) {
+      spawnSync("git", ["config", "core.sharedRepository", value], { cwd: root });
+      const r = objectAccess(root, 0o077);
+      assert.ok(!("error" in r) && r.read === read, `${value}: ${JSON.stringify(r)}`);
+    }
     spawnSync("git", ["-c", "user.name=duo", "-c", "user.email=duo@localhost", "commit", "-q", "--allow-empty", "-m", "b"], { cwd: root });
     const linked = join(mkdtempSync(join(tmpdir(), "duo-linked-")), "wt");
     assert.equal(spawnSync("git", ["worktree", "add", "-q", linked], { cwd: root }).status, 0);

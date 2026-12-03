@@ -411,7 +411,7 @@ function resolveAttrTree(cwd: string, value: string, label: string): { tree: str
 /** Config herdada por ambiente (GIT_CONFIG_COUNT/KEY_n/VALUE_n, GIT_CONFIG_PARAMETERS). O gitEnv a remove de toda
  * chamada interna, mas o git do usuário a lê, e qualquer chave dela pode mudar os atributos (core.attributesFile,
  * attr.tree, core.ignoreCase, includes condicionais): a conferência de filtros recusa em vez de reproduzir uma parte. */
-function inheritedConfigRefusal(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): { error: string } | null {
+export function inheritedConfigRefusal(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): { error: string } | null {
   // GIT_CONFIG_COUNT=0 não traz chave nenhuma. Índice, repositório ou worktree alternativos também mudam de onde o
   // git do usuário lê o .gitattributes (o gitEnv os remove das sondas).
   const hit = Object.entries(env).find(([k, v]) => { const key = platform === "win32" ? k.toUpperCase() : k; return v && (/^GIT_(CONFIG_PARAMETERS|INDEX_FILE|DIR|WORK_TREE|COMMON_DIR)$/.test(key) || (key === "GIT_CONFIG_COUNT" && !/^\s*0+\s*$/.test(v))); });
@@ -532,7 +532,10 @@ export function objectAccess(cwd: string, mask: number, source: string = cwd): O
   if (!shared.ok && !(shared.code === 1 && !shared.error)) return { error: `não foi possível ler o core.sharedRepository: ${shared.error ?? shared.stderr.trim()}` };
   const v = shared.ok ? shared.stdout.trim().toLowerCase() : null;
   // ausente: só o umask; chave sem valor vale group; valor desconhecido conta como o mais aberto
-  const extra = v === null || /^(false|no|off|umask|0)$/.test(v) ? 0 : /^(|group|true|yes|on|1)$/.test(v) ? 0o040 : /^0[0-7]+$/.test(v) ? parseInt(v, 8) & 0o044 : 0o044;
+  // número: o git lê 0/1/2 (com zeros à esquerda) como umask/group/everybody antes de tratar como modo octal
+  const num = v !== null && /^[0-7]+$/.test(v) ? parseInt(v, 8) : null;
+  const extra = v === null || /^(false|no|off|umask)$/.test(v) || num === 0 ? 0 : /^(|group|true|yes|on)$/.test(v) || num === 1 ? 0o040
+    : num === 2 || /^(all|world|everybody)$/.test(v) ? 0o044 : num !== null ? num & 0o044 : 0o044;
   const objects = runQuick(gitBin(), ["rev-parse", "--path-format=absolute", "--git-path", "objects"], { cwd, env: gitEnv() });
   try {
     if (!objects.ok) throw new Error(objects.stderr.trim());
@@ -563,6 +566,9 @@ export function widens(mode: number, mask: number): boolean {
 export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[]; maxBytes: number; excludePaths?: readonly string[] }): { ok: true; snapshot: string | null; copiedBytes: number } | { ok: false; error: string } {
   // Tudo é comparado com o commit da worktree (o capturado), não com o HEAD vivo do projeto: se ele já trocou, recusa
   // antes de ler qualquer conteúdo, e um HEAD que troque depois não muda a base dos diffs nem dos filtros.
+  // Antes de enumerar: com checkout limpo pela visão sem as variáveis, a lista sairia vazia e nada recusaria.
+  const inherited = inheritedConfigRefusal();
+  if (inherited) return { ok: false, error: inherited.error };
   const baseCommit = headCommit(wt);
   if (!baseCommit) return { ok: false, error: "a worktree do snapshot não tem commit-base" };
   if (headCommit(root) !== baseCommit) return { ok: false, error: "o HEAD do projeto mudou desde a criação da worktree; o snapshot é recusado" };

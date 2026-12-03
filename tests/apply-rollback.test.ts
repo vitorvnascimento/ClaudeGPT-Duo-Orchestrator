@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
-import { parentModes, pathStates, rollbackApply, type Planned } from "../src/orchestration/control.js";
+import { modeWidening, parentModes, pathStates, rollbackApply, type Planned } from "../src/orchestration/control.js";
 
 function repo(): string {
   const d = mkdtempSync(join(tmpdir(), "duo-rollback-"));
@@ -153,6 +153,17 @@ describe("rollback do apply", () => {
     rmSync(join(root, "s.txt"));
     assert.deepEqual(rollbackApply(root, [{ ...e!, before: { ...(e!.before as object), gid: foreign } as Planned["before"] }]), { restored: [], changed: [], lost: ["s.txt"] });
     assert.equal(existsSync(join(root, "s.txt")), false);
+  });
+
+  it("a kept file more private than git would recreate it is listed; a deletion and an open file are not", posix, () => {
+    const root = repo(), wt = mkdtempSync(join(tmpdir(), "duo-wt-"));
+    for (const f of ["priv.txt", "grp.txt", "open.txt", "del.txt"]) { writeFileSync(join(root, f), "x\n"); writeFileSync(join(wt, f), "y\n"); }
+    chmodSync(join(root, "priv.txt"), 0o600); chmodSync(join(root, "grp.txt"), 0o640); chmodSync(join(root, "open.txt"), 0o644); chmodSync(join(root, "del.txt"), 0o600);
+    rmSync(join(wt, "del.txt"));
+    const p = plan(root, ["priv.txt", "grp.txt", "open.txt", "del.txt"]);
+    assert.deepEqual(modeWidening(p, wt, 0o022), ["priv.txt", "grp.txt"]);
+    assert.deepEqual(modeWidening(p, wt, 0o027), ["priv.txt"]);
+    assert.deepEqual(modeWidening(p, undefined, 0o022), ["priv.txt", "grp.txt", "del.txt"], "sem a worktree, conta como edição");
   });
 
   it("a file with another hard link refuses the backup", posix, () => {

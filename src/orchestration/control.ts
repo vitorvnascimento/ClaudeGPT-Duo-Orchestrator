@@ -549,6 +549,11 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   // Só depois da conferência (um conteúdo local que mudou não vai para lá), que se repete para valer também para o guardado.
   const before = pathStates(projectRoot, patchFiles, true);
   if ("error" in before) return { ok: false, message: `não foi possível guardar o estado anterior dos arquivos do patch: ${redact(before.error)}; nada foi aplicado` };
+  if (process.platform !== "win32") {
+    const mask = process.umask(0o022); process.umask(mask);
+    const wider = modeWidening(before.map((b, i) => ({ rel: patchFiles[i]!, abs: join(projectRoot, patchFiles[i]!), before: b })), task.worktree, mask);
+    if (wider.length) return { ok: false, message: `o git apply recriaria ${redact(wider.join(", "))} com leitura ou escrita além das de agora (umask ${mask.toString(8).padStart(3, "0")}); nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
+  }
   const dirModes = parentModes(projectRoot, patchFiles);
   const plan: Planned[] = patchFiles.map((rel, i) => ({ rel, abs: join(projectRoot, rel), before: before[i]!, dirModes }));
   const late = driftOf();
@@ -605,6 +610,20 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
     ok: true,
     message: `patch aplicado ao working tree (sem commit). O worktree descartável continua em ${task.worktree}; remova com: git worktree remove "${task.worktree}"${warning}`,
   };
+}
+
+/** POSIX: o git recria o arquivo editado com 0666 menos o umask (um 0600 viraria 0644). Arquivo que o patch mantém e
+ * cujo modo atual é mais fechado que isso, em leitura ou escrita, é listado (o apply recusa). Caminho que some na
+ * worktree da tarefa é exclusão (não é recriado); sem a worktree, conta como edição. */
+export function modeWidening(plan: Planned[], worktree: string | undefined, mask: number): string[] {
+  const open = 0o666 & ~mask;
+  return plan.filter((p) => {
+    const b = p.before;
+    if (!b || b === "dir" || b.link || !(open & ~b.mode & 0o666)) return false;
+    if (!worktree) return true;
+    try { lstatSync(join(worktree, p.rel)); return true; }
+    catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
+  }).map((p) => p.rel);
 }
 
 export function acceptTask(projectRoot: string, taskId: string, accepted: boolean, note: string, env: NodeJS.ProcessEnv = process.env): { ok: boolean; message: string } {

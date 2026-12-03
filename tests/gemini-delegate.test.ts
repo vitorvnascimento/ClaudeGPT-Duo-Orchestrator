@@ -669,6 +669,29 @@ describe("delegação ao gemini", () => {
     } finally { spawnSync("chflags", ["nouchg", join(s.root, "a.txt")]); }
   });
 
+  it("an edit git would recreate more open than the file is now is refused before anything is written", { skip: process.platform === "win32" }, async () => {
+    const s = setup();
+    s.write("priv.txt", "p0\n"); s.write("del.txt", "d0\n");
+    s.git("add", "priv.txt", "del.txt"); s.git("commit", "-qm", "privados");
+    chmodSync(join(s.root, "priv.txt"), 0o600); chmodSync(join(s.root, "del.txt"), 0o600);
+    const edit = await run(s, req({ scope: { allowedPaths: ["priv.txt"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "priv.txt": "p1\n" }) });
+    assert.equal(edit.summary.state, "succeeded", JSON.stringify(edit.summary));
+    const prev = process.umask(0o022);
+    try {
+      const r = applyTask(s.root, String(edit.summary.taskId), s.env);
+      assert.equal(r.ok, false, r.message);
+      assert.match(r.message, /recriaria priv\.txt com leitura ou escrita além das de agora \(umask 022\); nada foi aplicado/);
+      assert.equal(s.read("priv.txt"), "p0\n");
+      assert.equal(statSync(join(s.root, "priv.txt")).mode & 0o777, 0o600);
+      // exclusão de um arquivo privado não recria nada: segue
+      const del = await run(s, req({ scope: { allowedPaths: ["del.txt"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "del.txt": null }) });
+      assert.equal(del.summary.state, "succeeded", JSON.stringify(del.summary));
+      const d = applyTask(s.root, String(del.summary.taskId), s.env);
+      assert.equal(d.ok, true, d.message);
+      assert.equal(existsSync(join(s.root, "del.txt")), false);
+    } finally { process.umask(prev); }
+  });
+
   it("with apply.whitespace=error a patch that removes trailing spaces is applied", requiresSymlink, async () => {
     const s = setup();
     s.write("src/app.ts", "export const app = 1;   \n"); s.git("add", "src/app.ts"); s.git("commit", "-qm", "espaços");

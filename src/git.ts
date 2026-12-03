@@ -389,6 +389,25 @@ export function patchPaths(cwd: string, patch: Buffer): { paths: string[] } | { 
 
 /** attr.tree da config deste checkout, resolvido para o id da árvore. Só ausente ou vazio conta como não definido;
  * falha na leitura ou valor que não é árvore recusa (fail-closed: é a única conferência da regra que vive lá). */
+/** GIT_ATTR_SOURCE herdado: as chamadas internas o tiram (gitEnv), mas o git do usuário lê dele; uma regra de filtro
+ * que só existe nessa árvore precisa ser conferida à parte. No Windows o nome ignora caixa. */
+function inheritedAttrSource(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
+  const hit = Object.entries(env).find(([k]) => (platform === "win32" ? k.toUpperCase() : k) === "GIT_ATTR_SOURCE");
+  return hit?.[1] || undefined;
+}
+
+/** Resolve uma expressão de árvore de atributos (attr.tree ou GIT_ATTR_SOURCE) para o id; recusa se não for árvore. */
+function resolveAttrTree(cwd: string, value: string, label: string): { tree: string } | { error: string } {
+  // Resolve a expressão como está (HEAD:src incluso) e só depois descasca o id até a árvore.
+  const obj = runQuick(gitBin(), ["rev-parse", "--verify", "--quiet", "--end-of-options", value], { cwd, env: gitEnv() });
+  const objId = obj.stdout.trim();
+  const oid = obj.ok && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(objId)
+    ? runQuick(gitBin(), ["rev-parse", "--verify", "--quiet", `${objId}^{tree}`], { cwd, env: gitEnv() }) : obj;
+  const id = oid.stdout.trim();
+  if (!obj.ok || !oid.ok || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(id)) return { error: `${label} não resolve para uma árvore (${value}); a conferência de filtros recusa o arquivo` };
+  return { tree: id };
+}
+
 function configuredAttrTree(cwd: string): { tree?: string } | { error: string } {
   const r = runQuick(gitBin(), ["config", "--get", "--null", "attr.tree"], { cwd, env: gitEnv() });
   if (!r.ok) return r.code === 1 && !r.error ? {} : { error: `não foi possível ler o attr.tree da config: ${r.error ?? r.stderr.trim()}` };
@@ -400,14 +419,7 @@ function configuredAttrTree(cwd: string): { tree?: string } | { error: string } 
   try { value = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
   catch { return { error: "attr.tree da config não é UTF-8 válido; a conferência de filtros recusa o arquivo" }; }
   if (!value) return {};
-  // Resolve a expressão como está (HEAD:src incluso) e só depois descasca o id até a árvore.
-  const obj = runQuick(gitBin(), ["rev-parse", "--verify", "--quiet", "--end-of-options", value], { cwd, env: gitEnv() });
-  const objId = obj.stdout.trim();
-  const oid = obj.ok && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(objId)
-    ? runQuick(gitBin(), ["rev-parse", "--verify", "--quiet", `${objId}^{tree}`], { cwd, env: gitEnv() }) : obj;
-  const id = oid.stdout.trim();
-  if (!obj.ok || !oid.ok || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(id)) return { error: `attr.tree da config não resolve para uma árvore (${value}); a conferência de filtros recusa o arquivo` };
-  return { tree: id };
+  return resolveAttrTree(cwd, value, "attr.tree da config");
 }
 
 export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTree?: string, cached = false): { path: string; filter: string } | { error: string } | null {
@@ -418,6 +430,17 @@ export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, 
     const configured = configuredAttrTree(cwd);
     if ("error" in configured) return configured;
     if (configured.tree) { const hit = gitFilterHit(cwd, list, false, configured.tree); if (hit) return hit; }
+    const source = inheritedAttrSource();
+    if (source) {
+      // Resolve no próprio checkout; numa worktree destacada do duo (.duo/worktrees/<id>) uma expressão do checkout
+      // de origem (`@{upstream}`) não existe, então tenta lá em seguida. O id vale nas duas (banco comum).
+      const own = resolveAttrTree(cwd, source, "GIT_ATTR_SOURCE herdado");
+      const origin = "error" in own && /[\\/]\.duo[\\/]worktrees[\\/][^\\/]+[\\/]?$/.test(cwd) ? resolve(cwd, "..", "..", "..") : null;
+      const fallback = origin ? resolveAttrTree(origin, source, "GIT_ATTR_SOURCE herdado") : null;
+      const inherited = fallback && !("error" in fallback) ? fallback : own;
+      if ("error" in inherited) return inherited;
+      const hit = gitFilterHit(cwd, list, false, inherited.tree); if (hit) return hit;
+    }
   }
   const off = [...noHooks(cwd), "-c", "attr.tree="];
   // Índice vivo: um .gitattributes em conflito o git não lê do índice (a regra dele sumiria), então recusa.
@@ -572,6 +595,10 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
       // "wrong type". Com fileMode=false, arquivo comum assume o modo antigo do patch (o conteúdo continua conferido).
       const applied = spawnSync(gitBin(), [...noHooks(wt), "-c", "core.fileMode=false", "apply", "--whitespace=nowarn", "--binary", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
       if (applied.status !== 0 || applied.error) return { ok: false, error: applied.error?.message ?? applied.stderr };
+      // Saída 0 não prova o diff inteiro: uma exclusão que o git não conseguiu fazer (arquivo aberto no Windows,
+      // imutável) só gera aviso, e o `add -A` devolveria ao snapshot um arquivo que o usuário apagou.
+      const whole = spawnSync(gitBin(), [...noHooks(wt), "-c", "core.fileMode=false", "apply", "-R", "--check", "--whitespace=nowarn", "-"], { cwd: wt, env: gitEnv(), input: patch, encoding: "utf8", timeout: 60_000, windowsHide: true });
+      if (whole.status !== 0 || whole.error) return { ok: false, error: `snapshot recusado: o git apply terminou sem aplicar o diff inteiro na worktree (${(whole.error?.message ?? whole.stderr).trim().slice(0, 400)})` };
       // Link rastreado (ex.: `git add` de um link novo) segue as regras dos não rastreados. Confere o que o patch
       // gravou na worktree (privada), não o projeto, que pode mudar entre o diff e a conferência; e antes de copiar
       // qualquer não rastreado, para nada ser escrito através de um link inseguro.

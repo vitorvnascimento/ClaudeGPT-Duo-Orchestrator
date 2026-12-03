@@ -789,6 +789,97 @@ it("uma regra de filtro só na árvore do attr.tree configurado também recusa o
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+it("uma regra de filtro só na árvore do GIT_ATTR_SOURCE herdado recusa o snapshot e o patch sem gravar o texto", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-attrsrc2-")));
+  const prev = process.env.GIT_ATTR_SOURCE;
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (input: string | undefined, ...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8", input }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    plain(undefined, "init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    plain(undefined, "add", ".");
+    plain(undefined, "-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const rule = plain("segredo.txt filter=crypt\n", "hash-object", "-w", "--stdin");
+    process.env.GIT_ATTR_SOURCE = plain(`100644 blob ${rule}\t.gitattributes\n`, "mktree");
+    writeFileSync(join(repo, "segredo.txt"), "texto-sentinela-attrsrc-checkout\n");
+    const wt1 = join(dir, "wt1");
+    assert.ok(worktreeAdd(repo, wt1, "HEAD").ok);
+    const snap = worktreeSnapshot(repo, wt1, { deny: [], maxBytes: 1024 * 1024 });
+    assert.equal(snap.ok, false);
+    assert.match("error" in snap ? snap.error : "", /filter=crypt.*segredo\.txt/);
+    const clear = spawnSync("git", ["hash-object", "--no-filters", join(repo, "segredo.txt")], { cwd: repo, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(spawnSync("git", ["cat-file", "-e", clear], { cwd: repo }).status, 0);
+    rmSync(join(repo, "segredo.txt"));
+    const wt2 = join(dir, "wt2");
+    assert.ok(worktreeAdd(repo, wt2, "HEAD").ok);
+    writeFileSync(join(wt2, "segredo.txt"), "texto-sentinela-attrsrc-wt\n");
+    const p = worktreePatch(wt2, "HEAD");
+    assert.equal(p.ok, false);
+    assert.match(p.error ?? "", /filter=crypt.*segredo\.txt/);
+    // valor que não resolve para árvore: recusa em vez de pular a fonte
+    process.env.GIT_ATTR_SOURCE = "ref-que-nao-existe";
+    const bad = worktreePatch(wt2, "HEAD");
+    assert.equal(bad.ok, false);
+    assert.match(bad.error ?? "", /GIT_ATTR_SOURCE herdado não resolve/);
+  } finally {
+    if (prev === undefined) delete process.env.GIT_ATTR_SOURCE; else process.env.GIT_ATTR_SOURCE = prev;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("GIT_ATTR_SOURCE com expressão do checkout (@{upstream}) vale na worktree destacada do duo", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-attrsrc3-")));
+  const prev = process.env.GIT_ATTR_SOURCE;
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const branch = plain("symbolic-ref", "--short", "HEAD");
+    plain("config", `branch.${branch}.remote`, ".");
+    plain("config", `branch.${branch}.merge`, `refs/heads/${branch}`);
+    process.env.GIT_ATTR_SOURCE = "@{upstream}";
+    writeFileSync(join(repo, "a.md"), "a2\n");
+    const wt = join(repo, ".duo", "worktrees", "t1");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    const snap = worktreeSnapshot(repo, wt, { deny: [], maxBytes: 1024 * 1024 });
+    assert.ok(snap.ok, "error" in snap ? snap.error : "");
+    writeFileSync(join(wt, "a.md"), "a3\n");
+    const p = worktreePatch(wt, "HEAD");
+    assert.ok(p.ok, p.error);
+  } finally {
+    if (prev === undefined) delete process.env.GIT_ATTR_SOURCE; else process.env.GIT_ATTR_SOURCE = prev;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("o snapshot recusa uma exclusão que o git apply não conseguiu fazer na worktree", { skip: process.platform !== "darwin" }, () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-snapdel-")));
+  const wt = join(dir, "wt");
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    const plain = (...args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    plain("init", "-q");
+    writeFileSync(join(repo, "a.md"), "a\n"); writeFileSync(join(repo, "b.md"), "b\n");
+    plain("add", ".");
+    plain("-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    assert.ok(worktreeAdd(repo, wt, "HEAD").ok);
+    rmSync(join(repo, "a.md"));
+    spawnSync("chflags", ["uchg", join(wt, "a.md")]);
+    const snap = worktreeSnapshot(repo, wt, { deny: [], maxBytes: 1024 * 1024 });
+    assert.equal(snap.ok, false);
+    assert.match("error" in snap ? snap.error : "", /sem aplicar o diff inteiro/);
+  } finally {
+    spawnSync("chflags", ["nouchg", join(wt, "a.md")]);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("attr.tree com subárvore (HEAD:sub) é aceito e lido", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-attrsub-")));
   try {

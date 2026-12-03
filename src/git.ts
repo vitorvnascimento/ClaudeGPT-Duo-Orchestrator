@@ -409,7 +409,7 @@ function configuredAttrTree(cwd: string): { tree?: string } | { error: string } 
   return { tree: id };
 }
 
-function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTree?: string): { path: string; filter: string } | { error: string } | null {
+export function gitFilterHit(cwd: string, list: string[], worktreeOnly = false, baseTree?: string): { path: string; filter: string } | { error: string } | null {
   if (!list.length) return null;
   // As sondas de disco/índice ignoram o attr.tree (ele esconderia o .gitattributes); a árvore configurada do próprio
   // checkout vira uma sonda à parte. Qualquer das fontes recusa o arquivo.

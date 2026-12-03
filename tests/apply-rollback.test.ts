@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
-import { pathStates, rollbackApply, type Planned } from "../src/orchestration/control.js";
+import { parentModes, pathStates, rollbackApply, type Planned } from "../src/orchestration/control.js";
 
 function repo(): string {
   const d = mkdtempSync(join(tmpdir(), "duo-rollback-"));
@@ -91,6 +91,26 @@ describe("rollback do apply", () => {
     rmSync(join(root, "l"));
     assert.deepEqual(rollbackApply(root, p).restored, ["l"]);
     assert.ok(readlinkSync(join(root, "l"), { encoding: "buffer" }).equals(target));
+  });
+
+  it("a private folder the apply emptied comes back with its own mode", posix, () => {
+    const root = repo();
+    mkdirSync(join(root, "priv")); writeFileSync(join(root, "priv", "x"), "x\n"); chmodSync(join(root, "priv"), 0o700);
+    const p = plan(root, ["priv/x"]).map((e) => ({ ...e, dirModes: parentModes(root, ["priv/x"]) }));
+    rmSync(join(root, "priv"), { recursive: true });
+    assert.deepEqual(rollbackApply(root, p).restored, ["priv/x"]);
+    assert.equal(statSync(join(root, "priv")).mode & 0o777, 0o700);
+  });
+
+  it("a replace ref does not change the bytes restored", () => {
+    const root = repo();
+    writeFileSync(join(root, "a.txt"), "original\n");
+    const p = plan(root, ["a.txt"]);
+    const other = spawnSync("git", ["hash-object", "-w", "--stdin"], { cwd: root, input: "substituto\n", encoding: "utf8" }).stdout.trim();
+    spawnSync("git", ["replace", (p[0]!.before as { id: string }).id, other], { cwd: root });
+    rmSync(join(root, "a.txt"));
+    assert.deepEqual(rollbackApply(root, p).restored, ["a.txt"]);
+    assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "original\n");
   });
 
   it("names with a newline or a leading quote are hashed as themselves", posix, () => {

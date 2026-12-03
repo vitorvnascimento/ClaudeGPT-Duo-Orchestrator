@@ -567,6 +567,18 @@ describe("delegação ao gemini", () => {
     assert.equal(s.read("link"), "outro.txt");
   });
 
+  it("deleting a file with a git filter is refused before its checkout bytes reach the object database", requiresSymlink, async () => {
+    const s = setup();
+    s.write(".gitattributes", "*.sec filter=crypt\n"); s.write("x.sec", "texto-claro\n");
+    s.git("add", ".gitattributes", "x.sec"); s.git("commit", "-qm", "filtro");
+    const out = await run(s, req({ scope: { allowedPaths: ["x.sec"] } }), { FAKE_AGY_WRITES: JSON.stringify({ "x.sec": null }) });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    const r = applyTask(s.root, String(out.summary.taskId), s.env);
+    assert.equal(r.ok, false);
+    assert.match(r.message, /filtro do git \(filter=crypt\).*x\.sec/);
+    assert.equal(s.read("x.sec"), "texto-claro\n");
+  });
+
   it("a patch file changed since the base is refused before its bytes reach the object database", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 3;\n" }) });

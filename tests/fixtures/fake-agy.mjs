@@ -53,7 +53,8 @@ const stdin = await readStdin();
 log({ cmd: "agy-run", args, stdin, home: process.env.HOME, tmpdir: process.env.TMPDIR, cwd: process.cwd() });
 // Simula escritas do executor no cwd (worktree), como o write_file real faria.
 const writes = JSON.parse(process.env.FAKE_AGY_WRITES ?? "{}");
-for (const [rel, content] of Object.entries(writes)) { mkdirSync(dirname(join(process.cwd(), rel)), { recursive: true }); writeFileSync(join(process.cwd(), rel), content); }
+// null apaga o arquivo (exclusão no patch)
+for (const [rel, content] of Object.entries(writes)) { if (content === null) { rmSync(join(process.cwd(), rel), { force: true }); continue; } mkdirSync(dirname(join(process.cwd(), rel)), { recursive: true }); writeFileSync(join(process.cwd(), rel), content); }
 // Conferência pós-tarefa (Windows): escrita fora da worktree e um comando de outro escritor durante a tentativa.
 for (const [abs, content] of Object.entries(JSON.parse(process.env.FAKE_AGY_ABS_WRITES ?? "{}"))) writeFileSync(abs, content);
 if (process.env.FAKE_AGY_EXEC) {

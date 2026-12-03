@@ -51,8 +51,9 @@ export function gitEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Pl
   const clean = Object.fromEntries(Object.entries(env).filter(([k]) => {
     const key = platform === "win32" ? k.toUpperCase() : k;
     // GIT_ATTR_SOURCE/GIT_ATTR_NOSYSTEM trocariam os atributos lidos: uma regra de filtro nova sumiria da conferência.
-    // GIT_DIFF_OPTS (--unified=0) tiraria o contexto do patch.
-    return !LOCAL_GIT_ENV.has(key) && key !== "GIT_NO_LAZY_FETCH" && key !== "GIT_ALLOW_PROTOCOL" && key !== "GIT_ATTR_SOURCE" && key !== "GIT_ATTR_NOSYSTEM" && key !== "GIT_DIFF_OPTS";
+    // GIT_DIFF_OPTS (--unified=0) tiraria o contexto do patch. GIT_*_PATHSPECS mudariam a leitura de `:(literal)` e de
+    // globs: um caminho consultado deixaria de casar e sumiria da conferência sem erro.
+    return !LOCAL_GIT_ENV.has(key) && key !== "GIT_NO_LAZY_FETCH" && key !== "GIT_ALLOW_PROTOCOL" && key !== "GIT_ATTR_SOURCE" && key !== "GIT_ATTR_NOSYSTEM" && key !== "GIT_DIFF_OPTS" && !/^GIT_(LITERAL|GLOB|NOGLOB|ICASE)_PATHSPECS$/.test(key);
   }));
   // Clone parcial: objeto ausente não autoriza baixar nem iniciar auxiliar de transporte.
   return { ...clean, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };

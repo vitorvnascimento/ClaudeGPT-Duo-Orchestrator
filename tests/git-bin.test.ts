@@ -206,6 +206,11 @@ describe("resolução do git", () => {
     assert.equal(env.GIT_AUTHOR_NAME, "x");
   });
 
+  it("variáveis herdadas que mudam a leitura de pathspecs não chegam às consultas (:(literal) segue casando)", () => {
+    const env = { PATH: "p", GIT_LITERAL_PATHSPECS: "1", GIT_GLOB_PATHSPECS: "1", GIT_NOGLOB_PATHSPECS: "1", GIT_ICASE_PATHSPECS: "1" };
+    assert.deepEqual(gitEnv(env, "darwin"), { PATH: "p", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" });
+  });
+
   it("Windows: GIT_CONFIG herdado com outra caixa também sai da consulta", () => {
     // O ambiente do Windows não diferencia caixa: Git_Config chega ao git como GIT_CONFIG.
     const env = { Git_Config: "vazio.cfg", git_dir: "x", PATH: "p" };

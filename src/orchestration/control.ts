@@ -207,7 +207,8 @@ export function classifyGeminiChain(projectRoot: string, chainId: string): Chain
   const store = new Store(projectRoot);
   const tasks = store.listRuns().flatMap((r) => store.listTasks(r))
     .filter((t) => (t.selection?.chainRoot ?? t.selection?.chainId ?? t.taskId) === chainId);
-  if (!tasks.length) return "orphan";
+  // Sem task legível, o registro da cadeia ainda pode listar tentativas: sem prova de fim delas, nunca podar.
+  if (!tasks.length) return store.listRuns().some((r) => { try { return !!store.loadChain(r.runId, chainId); } catch { return true; } }) ? "active" : "orphan";
   const chain = store.loadChain(tasks[0]!.runId, chainId);
   if (!chain) return "orphan";
   const latest = tasks.find((t) => t.taskId === chain.latestTaskId) ?? null;
@@ -216,6 +217,9 @@ export function classifyGeminiChain(projectRoot: string, chainId: string): Chain
   // Só o fim do processo principal (Windows), em qualquer tentativa da cadeia (a HOME é compartilhada): descendentes
   // podem seguir usando a HOME; nunca podar.
   if (tasks.some(descendantsUnresolved)) return "active";
+  // Tentativa registrada na cadeia que não se lê: sem prova de que os descendentes dela saíram; nunca podar.
+  const readable = new Set(tasks.map((t) => t.taskId));
+  if (chain.attempts.some((a) => !readable.has(a.taskId))) return "active";
   // Só a última tentativa decide: uma anterior aplicada não encerra uma cadeia que seguiu (retomada ou retentativa).
   if (latest?.applied || latest?.accepted) return "terminal";
   // Estado persistido da cadeia: blocked e running interrompido (inclui tentativa planned) são retomáveis.

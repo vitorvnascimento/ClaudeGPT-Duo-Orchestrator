@@ -74,7 +74,7 @@ if (duo) {
   // Os comandos da bateria também são lançadores: um agy criado por um deles sem linha no manifesto deixa incompleto.
   const commands = (res.commands ?? []).filter((c) => Number.isInteger(c?.pid) && c.pid > 0).map((c) => [c.pid, { pid: c.pid, image: null }]);
   const launchers = [...new Map([...commands, ...launches.map((l) => [l.launcher.pid, l.launcher])]).values()];
-  analyzer = createTraceAnalyzer({ evidenceRoots, agyTargets: launches.map((l) => (readable(l.target) ? unredact(l.target) : null)), launchers, launches: launches.map((l) => ({ ...l, launcher: l.launcher.pid })), policy: logical(launchPolicies({ ...base, probeBase: toLogical(unredact(res.stateRoot)) }, launches, foreign)) });
+  analyzer = createTraceAnalyzer({ evidenceRoots, agyTargets: launches.map((l) => (readable(l.target) ? unredact(l.target) : null)), launchers, launches: launches.map((l) => ({ ...l, launcher: l.launcher.pid, target: readable(l.target) ? unredact(l.target) : null })), policy: logical(launchPolicies({ ...base, probeBase: toLogical(unredact(res.stateRoot)) }, launches, foreign)) });
 } else {
   const runRoot = typeof res.root === "string" ? unredact(res.root) : null;
   if (!runRoot || !readable(runRoot)) { console.error("results.json sem a raiz privada da execução legível"); process.exit(2); }
@@ -88,7 +88,8 @@ const r = analyzer.result();
 if (r.unseenRoots.length) {
   // A redação só conhece o perfil de quem analisa: sem confirmar o da captura, nenhum caminho é impresso.
   console.log(`eventos lidos: ${r.rows}; lançamentos do agy: ${launchPids.length}; acessos em pasta proibida (não comprovados): ${r.hits.length}; procuras sem sucesso: ${r.lookups.length}`);
-  console.log("INCOMPLETO: eventos dos lançamentos do agy não confirmam o perfil ou o pacote MSIX informado; analise na conta da captura (e com o --msix certo)");
+  // Lançamento por interpretador sem o alvo do shim nunca é confirmado, então o perfil também não: o motivo é o alvo.
+  console.log(r.interpreterUnknown ? "INCOMPLETO: o agy foi lançado por um interpretador (cmd.exe, node.exe) sem o alvo do shim gravado na captura; rode a bateria de novo com esta versão" : "INCOMPLETO: eventos dos lançamentos do agy não confirmam o perfil ou o pacote MSIX informado; analise na conta da captura (e com o --msix certo)");
   process.exit(2);
 }
 const groups = new Map();
@@ -109,9 +110,11 @@ const labelOf = (pid) => (res.launches ?? []).filter((l) => String(l.pid) === pi
 for (const u of r.unlisted) console.log(`agy criado pelo lançador ${u.launcher} sem registro no manifesto: PID ${u.pid}`);
 for (const m of r.missing) console.log(`sem cobertura completa: PID ${m.pid} (${labelOf(m.pid)}) criado=${m.created} eventosDeArquivo=${m.fs} saiu=${m.exited} filhosVivos=${m.liveDescendants}`);
 if (r.verdict === "incomplete") {
-  if (r.lostExit && !r.unlisted.length && !r.missing.length) console.log("INCOMPLETO: um PID acompanhado começou de novo sem a saída do processo anterior no rastreio (evento perdido); capture de novo");
+  // Sem o alvo do shim, o lançamento por interpretador nem chega a ser confirmado: esse é o motivo, não a falta de cobertura.
+  if (r.interpreterUnknown && !r.unlisted.length) console.log("INCOMPLETO: o agy foi lançado por um interpretador (cmd.exe, node.exe) sem o alvo do shim gravado na captura; rode a bateria de novo com esta versão");
+  else if (r.childUnknown && !r.unlisted.length && !r.missing.length) console.log("INCOMPLETO: um processo da árvore do agy criou um filho sem PID legível no rastreio; capture de novo");
+  else if (r.lostExit && !r.unlisted.length && !r.missing.length) console.log("INCOMPLETO: um PID acompanhado começou de novo sem a saída do processo anterior no rastreio (evento perdido); capture de novo");
   else if (r.earlyUnattributed && !r.unlisted.length && !r.missing.length && !r.interpreterUnknown) console.log("INCOMPLETO: houve eventos de um lançamento do agy antes do Process Create que o confirma; não dá para atribuí-los com segurança, capture de novo");
-  else if (r.interpreterUnknown && !r.unlisted.length && !r.missing.length) console.log("INCOMPLETO: o agy foi lançado por um interpretador (cmd.exe, node.exe) sem o alvo do shim gravado na captura; rode a bateria de novo com esta versão");
   else console.log(r.unlisted.length && !r.missing.length ? `INCOMPLETO: ${r.unlisted.length} agy criado(s) por um lançador sem registro no manifesto; rode a bateria de novo` : `INCOMPLETO: ${r.missing.length} lançamento(s) do agy sem criação, eventos de arquivo ou saída no rastreio; capture de novo do início ao fim`);
   process.exit(2);
 }

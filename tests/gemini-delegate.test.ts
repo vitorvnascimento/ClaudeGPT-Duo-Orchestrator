@@ -478,6 +478,15 @@ describe("delegação ao gemini", () => {
     const r = applyTask(s.root, t.taskId, s.env, { ackDrift: true }); // tentativa ilegível: a conferência fica incompleta
     assert.ok(r.ok, r.message);
     assert.ok(t.geminiStateDir && existsSync(t.geminiStateDir));
+    assert.equal(classifyGeminiChain(s.root, t.selection?.chainRoot ?? t.selection?.chainId ?? t.taskId), "active"); // o prune também guarda
+  });
+
+  it("prune keeps the HOME of a chain whose only attempt cannot be read", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 3;\n" }) });
+    const t = task(s, out.summary.taskId);
+    rmSync(join(new Store(s.root).taskDir(t.runId, t.taskId), "task.json"));
+    assert.equal(classifyGeminiChain(s.root, t.selection?.chainRoot ?? t.selection?.chainId ?? t.taskId), "active");
   });
 
   it("apply refuses a patch path that the current policy denies (denied after the verification)", requiresSymlink, async () => {

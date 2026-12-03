@@ -2,7 +2,7 @@
 // Retrato antes/depois do checkout principal, das worktrees irmãs, do .git de cada uma e das raízes de config
 // reais do agy. Só detecta, não contém. Qualquer falha de leitura ou do git deixa a conferência incompleta, nunca limpa.
 import { spawnSync } from "node:child_process";
-import { lstatSync, opendirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, opendirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path";
 import { gitBin, gitEnv, hashPathStrict, HookPreflightError, noHooks } from "../git.js";
 
@@ -98,11 +98,13 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
   // status com saída 0 ainda pode pular um diretório que não conseguiu abrir
   for (const line of status.stderr.split(/\r?\n/)) if (line.trim() && !BENIGN_STDERR.test(line)) out.errors.push(`${co}: git status: ${line.trim()}`);
   const dirty: string[] = [];
+  const untrackedDirs = new Set<string>(); // "?? pasta/": o git não enumerou o conteúdo (repositório aninhado)
   const parts = status.stdout.split("\0");
   for (let i = 0; i < parts.length; i++) {
     const entry = parts[i] as string;
     if (entry.length < 4) continue;
     dirty.push(entry.slice(3));
+    if (entry.startsWith("??") && entry.endsWith("/")) untrackedDirs.add(entry.slice(3));
     if (/[RC]/.test(entry.slice(0, 2)) && parts[i + 1]) dirty.push(parts[++i] as string);
   }
   const files = dict();
@@ -111,7 +113,8 @@ function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): voi
     if ("error" in h) out.errors.push(h.error);
     else files[rel] = "hash" in h ? h.hash : "missing";
     // Pasta inteira numa linha do status (repositório aninhado não rastreado): o conteúdo não foi enumerado nem conferido.
-    if ("hash" in h && h.hash === "dir") {
+    // Também um caminho rastreado trocado por um checkout (o status mostra só a troca de tipo, sem "?? pasta/").
+    if ("hash" in h && h.hash === "dir" && (untrackedDirs.has(rel) || existsSync(join(co, rel, ".git")))) {
       (out.uncheckedSubmodules ??= []).push(join(co, rel));
       out.errors.push(`${co}: repositório aninhado não conferido: ${rel}`);
     }

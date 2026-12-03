@@ -197,7 +197,8 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
   // também cria outros filhos (cmdkey, cmd, git). O lançamento só casa com o mesmo PID E o mesmo executável, criado pelo
   // seu lançador.
   // Nome-base nos dois lados: o duo grava o caminho absoluto; o Process Monitor mostra o caminho ou o nome.
-  const cover = launches.map((l) => ({ pid: String(l.pid), image: imageOf(l.image), launcher: launcherOf(l), created: false, fs: 0, exited: false }));
+  const normTarget = (p) => (p ? win32.normalize(String(p)).toLowerCase() : null);
+  const cover = launches.map((l) => ({ pid: String(l.pid), image: imageOf(l.image), launcher: launcherOf(l), target: normTarget(l.target), created: false, fs: 0, exited: false }));
   const isLauncher = (pid, image) => roots.some((r) => r.pid === pid && (!r.image || !image || r.image === imageOf(image)));
   const live = new Map(); // pid vivo → índice do lançamento de origem
   const normalized = p => win32.normalize(p).toLowerCase().replace(/\\+$/, "");
@@ -217,8 +218,30 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
   let idx = null;
   let rows = 0;
   let resultCol = -1;
-  const startRoot = (launcher, pid, image) => {
-    const i = cover.findIndex((c) => c.launcher === launcher && c.pid === pid && c.image === imageOf(image) && !c.created);
+  // O alvo aparece na linha de comando como argumento inteiro (entre aspas ou espaços): `cli.js.old` não é `cli.js`.
+  const argsOf = (line) => {
+    const out = [];
+    let cur = "", quoted = false, any = false;
+    for (const ch of line) {
+      if (ch === '"') { quoted = !quoted; any = true; }
+      else if (/\s/.test(ch) && !quoted) { if (any) out.push(cur); cur = ""; any = false; }
+      else { cur += ch; any = true; }
+    }
+    if (any) out.push(cur);
+    return out;
+  };
+  const namesTarget = (detail, t) => {
+    const line = /Command line: (.*?)(?:, Current directory: |$)/s.exec(detail)?.[1] ?? "";
+    // `cmd.exe /s /c ""alvo" args"`: o resto depois do /c, sem as aspas de fora, é outra linha de comando.
+    const rest = /(?:^|\s)\/c\s+(.*)$/is.exec(line)?.[1]?.trim();
+    const lines = [line, ...(rest?.startsWith('"') && rest.endsWith('"') ? [rest.slice(1, -1)] : [])];
+    return lines.some((l) => argsOf(l).some((a) => a && win32.normalize(a).toLowerCase() === t));
+  };
+  // Interpretador confirma só o lançamento cujo alvo próprio (duo) está na linha de comando; no formato da sonda, um alvo
+  // gravado. Sem alvo, o lançamento fica sem confirmação.
+  const launchedBy = (c, detail) => c.image.startsWith("agy") || (c.target ? namesTarget(detail, c.target) : !launchers && targets.some((t) => namesTarget(detail, t)));
+  const startRoot = (launcher, pid, image, detail) => {
+    const i = cover.findIndex((c) => c.launcher === launcher && c.pid === pid && c.image === imageOf(image) && !c.created && launchedBy(c, detail));
     if (i >= 0) { cover[i].created = true; live.set(pid, i); }
     return i >= 0;
   };
@@ -226,9 +249,9 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
   const agyImages = new Set(cover.map((c) => c.image));
   // Interpretador do shim (cmd.exe, node.exe) só conta como agy quando a linha de comando aponta para o alvo do shim
   // gravado na captura: a sonda também roda `cmd.exe /c where agy`. Sem alvo gravado, a identidade fica sem prova.
-  const targets = agyTargets.filter(Boolean).map((p) => win32.normalize(String(p)).toLowerCase());
-  const interpreterUnknown = cover.some((c) => !c.image.startsWith("agy")) && !targets.length;
-  const isAgy = (image, detail) => agyImages.has(image) && (image.startsWith("agy") || targets.some((t) => detail.toLowerCase().includes(t)));
+  const targets = agyTargets.map(normTarget).filter(Boolean);
+  const interpreterUnknown = cover.some((c) => !c.image.startsWith("agy") && !c.target && (launchers || !targets.length));
+  const isAgy = (image, detail) => agyImages.has(image) && (image.startsWith("agy") || targets.some((t) => namesTarget(detail, t)));
   const unlisted = new Map(); // pid do filho → registro (Process Create e Process Start do mesmo filho contam uma vez)
   const exitedUnlisted = []; // agy sem registro que saiu: o PID pode voltar em outro processo, o registro não some
   // Filho de lançador visto pelo Process Start antes do Process Create que confirma o lançamento: os eventos dele (e dos
@@ -237,9 +260,11 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
   const early = new Map(); // pid do filho → { launcher, count }
   const earlyRoot = new Map(); // pid descendente → pid do filho de que descende
   let earlyUnattributed = false;
+  let childUnknown = false; // Process Create bem-sucedido de um processo acompanhado sem PID legível do filho
   // Segundo Process Start de um PID que a análise acompanha sem o Process Exit do primeiro: a saída se perdeu e o PID
   // voltou em outro processo; a quem pertencem os eventos dali em diante fica sem prova.
   const started = new Set();
+  const creator = new Map(); // pid vivo → PID de quem o criou (Process Create): um Start com outro pai é outro processo
   let lostExit = false;
   const earlyOf = (pid, op, detail) => {
     if (live.has(pid)) return undefined;
@@ -262,9 +287,15 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
       (SUCCESS.test(result) ? hits : NOT_FOUND.test(result) ? lookups : KNOWN_FAILURE.test(result) ? failed : unknown).push(ev);
     };
     if (op === "Process Start") {
-      if (started.has(pid) && (live.has(pid) || early.has(pid) || earlyRoot.has(pid))) lostExit = true;
+      const parentOf = /Parent PID: (\d+)/.exec(detail)?.[1];
+      const otherParent = (live.has(pid) || earlyRoot.has(pid)) && creator.has(pid) && parentOf !== creator.get(pid);
+      if (otherParent || (started.has(pid) && (live.has(pid) || early.has(pid) || earlyRoot.has(pid)))) {
+        // O processo antigo acabou sem registro: nada dali em diante é dele; o novo é avaliado pelo próprio pai.
+        lostExit = true;
+        live.delete(pid); creator.delete(pid); earlyRoot.delete(pid); dropEarly(pid);
+      }
       started.add(pid);
-    } else if (op === "Process Exit") started.delete(pid);
+    } else if (op === "Process Exit") { started.delete(pid); creator.delete(pid); }
     const root = earlyOf(pid, op, detail);
     if (root !== undefined) {
       // Fim do filho: um Process Create posterior com o mesmo PID é outro processo, não este.
@@ -275,17 +306,25 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
       }
       // Descendente que sai: o PID dele pode voltar num lançamento registrado, que não é deste filho.
       if (op === "Process Exit") { earlyRoot.delete(pid); early.get(root).count++; return; }
-      const created = op === "Process Create" ? /\bPID: (\d+)/.exec(detail)?.[1] : op === "Process Start" ? pid : undefined;
-      if (created && created !== root) earlyRoot.set(created, root);
-      early.get(root).count++;
-      return;
+      // Process Create de um lançador do manifesto (que também é filho a confirmar de outro lançador): avaliado como
+      // lançamento abaixo, sem entrar na contagem nem na árvore deste filho.
+      const launcherCreate = op === "Process Create" && isLauncher(pid, cells[idx.process]);
+      if (!launcherCreate) {
+        const created = op === "Process Create" ? /\bPID: (\d+)/.exec(detail)?.[1] : op === "Process Start" ? pid : undefined;
+        if (created && created !== root) earlyRoot.set(created, root);
+        if (op === "Process Create" && created) creator.set(created, pid);
+        early.get(root).count++;
+        return;
+      }
     }
     if (op === "Process Create") {
       const child = /\bPID: (\d+)/.exec(detail)?.[1];
       if (child && isLauncher(pid, cells[idx.process]) && !live.has(pid)) {
         // Process Start pode vir antes: o filho já ancorado não é "sem registro"; o que casa agora desfaz a marca.
         if (live.has(child)) unlisted.delete(child);
-        else if (startRoot(pid, child, path)) {
+        // Interpretador (cmd.exe, node.exe) só confirma o lançamento com o alvo do shim na linha de comando.
+        else if (startRoot(pid, child, path, detail)) {
+          creator.set(child, pid);
           // Eventos vistos antes da confirmação, ou um processo de outro lançador com o mesmo PID: sem atribuição segura.
           const e = early.get(child);
           if (e && (e.launcher !== pid || e.count > 0)) earlyUnattributed = true;
@@ -293,12 +332,16 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
           const pend = unlisted.get(child);
           if (pend?.fromStart && pend.launcher === pid) unlisted.delete(child);
           // Descendentes ainda vivos passam para o lançamento confirmado: o que fizerem daqui em diante é classificado.
-          for (const [k, v] of earlyRoot) if (v === child) live.set(k, live.get(child));
+          if (e?.launcher === pid) for (const [k, v] of earlyRoot) if (v === child) live.set(k, live.get(child));
           dropEarly(child);
         }
         else if (isAgy(imageOf(path), detail)) unlisted.set(child, { launcher: pid, pid: child });
       }
-      else if (child && live.has(pid)) { forbiddenHit(live.get(pid)); live.set(child, live.get(pid)); }
+      else if (live.has(pid)) {
+        forbiddenHit(live.get(pid)); // o executável do filho é evidência mesmo sem o PID dele
+        if (child) { live.set(child, live.get(pid)); creator.set(child, pid); }
+        else if (SUCCESS.test(result)) childUnknown = true;
+      }
       return;
     }
     if (op === "Process Start") {
@@ -306,7 +349,7 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
       // Process Start não traz o executável do pai: só o formato antigo (um lançador, a sonda) o aceita como âncora; com
       // vários lançadores, só o Process Create do lançador certo (PID e executável) ancora o lançamento.
       if (parent && isLauncher(parent, null) && !live.has(pid) && !live.has(parent)) {
-        if (!(!launchers && startRoot(parent, pid, cells[idx.process]))) {
+        if (!(!launchers && startRoot(parent, pid, cells[idx.process], detail))) {
           early.set(pid, { launcher: parent, count: 0 });
           if (isAgy(imageOf(cells[idx.process]), detail) && !unlisted.has(pid)) unlisted.set(pid, { launcher: parent, pid, fromStart: true });
         }
@@ -349,12 +392,12 @@ export function createTraceAnalyzer({ launchers, probePid, launches, policy, evi
     result() {
       // Ajudante ainda vivo no fim da captura: o que ele fez depois ficou de fora.
       const pendingCount = (i) => [...live.values()].filter((v) => v === i).length;
-      const missing = cover.map((c, i) => ({ pid: c.pid, image: c.image, ...(launchers ? { launcher: c.launcher } : {}), created: c.created, fs: c.fs, exited: c.exited, liveDescendants: pendingCount(i) - (c.created && !c.exited ? 1 : 0) }))
+      const missing = cover.map((c, i) => ({ pid: c.pid, image: c.image, ...(launchers ? { launcher: c.launcher } : {}), created: c.created, fs: c.fs, exited: c.exited, liveDescendants: pendingCount(i) - (live.get(c.pid) === i ? 1 : 0) }))
         .filter((m, i) => !(m.created && m.fs > 0 && m.exited && pendingCount(i) === 0));
       // Perfil da captura não confirmado: as pastas permitidas vêm do perfil de quem analisa, então nenhum acesso é prova.
       const provenHits = unseenRoots.size ? 0 : hits.length;
-      const verdict = provenHits ? "forbidden" : unseenRoots.size || !idx || resultCol < 0 || unknown.length || missing.length || unlisted.size || exitedUnlisted.length || interpreterUnknown || earlyUnattributed || lostExit ? "incomplete" : "ok";
-      return { rows, hits, lookups, failed, unknown, missing, unlisted: [...unlisted.values(), ...exitedUnlisted].map(({ launcher, pid }) => ({ launcher, pid })), interpreterUnknown, earlyUnattributed, lostExit, provenHits, unseenRoots: [...unseenRoots.keys()], missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
+      const verdict = provenHits ? "forbidden" : unseenRoots.size || !idx || resultCol < 0 || unknown.length || missing.length || unlisted.size || exitedUnlisted.length || interpreterUnknown || earlyUnattributed || lostExit || childUnknown ? "incomplete" : "ok";
+      return { rows, hits, lookups, failed, unknown, missing, unlisted: [...unlisted.values(), ...exitedUnlisted].map(({ launcher, pid }) => ({ launcher, pid })), interpreterUnknown, earlyUnattributed, lostExit, childUnknown, provenHits, unseenRoots: [...unseenRoots.keys()], missingPids: missing.map((m) => m.pid), noResultColumn: !!idx && resultCol < 0, verdict };
     },
   };
 }

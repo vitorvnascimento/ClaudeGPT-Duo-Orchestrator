@@ -722,6 +722,10 @@ export function pruneGeminiStates(
     try { lstatSync(join(projectRoot, ".duo")); }
     catch (e) { return gone(e) ? "orphan" : "active"; }
     try { statSync(join(projectRoot, ".duo")); } catch (e) { return gone(e) ? "resumable" : "active"; }
+    // O mesmo para .duo/runs: link para volume desmontado esconde os registros, e sem eles a cadeia pareceria órfã.
+    const runs = join(projectRoot, ".duo", "runs");
+    try { lstatSync(runs); } catch (e) { if (!gone(e)) return "active"; return opts.classify(projectRoot, chainId); }
+    try { statSync(runs); } catch (e) { return gone(e) ? "resumable" : "active"; }
     return opts.classify(projectRoot, chainId);
   };
   const eligible = (cls: ChainClass, mtimeMs: number) =>

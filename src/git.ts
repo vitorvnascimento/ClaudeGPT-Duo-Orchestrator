@@ -667,7 +667,8 @@ export function linkIntoWorktree(root: string, wt: string, rels: string[], exclu
  * absoluto, sai da raiz ou aponta para ela. O texto vale porque nenhuma delas pode ser link (conferido depois).
  */
 function linkComponents(rel: string, dest: string): string[] | null {
-  if (!dest || /[\0\uFFFD]/.test(dest) || isAbsolute(dest) || winPath.isAbsolute(dest) || /^[\\/]/.test(dest)) return null;
+  // Com core.symlinks=false o destino é um arquivo comum, sem o limite do sistema: longo demais, nem é dividido.
+  if (!dest || dest.length > 4096 || /[\0\uFFFD]/.test(dest) || isAbsolute(dest) || winPath.isAbsolute(dest) || /^[\\/]/.test(dest)) return null;
   const split = (p: string) => p.split(process.platform === "win32" ? /[\\/]/ : "/");
   const parts: string[] = [], out: string[] = [];
   for (const seg of [...split(rel).slice(0, -1), ...split(dest)]) {
@@ -680,7 +681,7 @@ function linkComponents(rel: string, dest: string): string[] | null {
 }
 
 /** Nenhum componente é link no disco desta raiz (ausente vale: o apply cria ali uma pasta ou arquivo comum)? */
-function componentsAreReal(root: string, comps: string[]): boolean {
+export function componentsAreReal(root: string, comps: string[]): boolean {
   try {
     const top = realpathSync.native(root);
     return comps.every((c) => {
@@ -690,7 +691,7 @@ function componentsAreReal(root: string, comps: string[]): boolean {
   } catch { return false; }
 }
 
-export function worktreePatch(wt: string, base: string, exclude: string[] = [], checkout?: string, head?: string): { ok: boolean; patch: string; patchBytes?: Buffer; files: string[]; error?: string } {
+export function worktreePatch(wt: string, base: string, exclude: string[] = [], checkout?: string, head?: string): { ok: boolean; patch: string; patchBytes?: Buffer; files: string[]; error?: string; linkComponents?: string[] } {
   const paths = ["--", ".", ...exclude.map((rel) => `:(exclude,literal)${rel}`)];
   // Antes do primeiro `git add`: arquivo alterado ou novo com filtro do git nunca entra cru no banco de objetos.
   const tracked = git(wt, ["diff", "--name-only", "--no-renames", "-z", base, ...paths]);
@@ -769,13 +770,18 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = [], 
   if (links.length) {
     // Só os componentes atravessados, na árvore do patch (a árvore inteira não cabe na saída em repositórios grandes):
     // um link ali que no disco é arquivo comum (core.symlinks=false) ou que o patch troca não tem destino provado.
+    // Uma consulta por profundidade: com uma pasta e um caminho dentro dela juntos, o ls-tree lista a pasta inteira.
     const wanted = [...new Set(links.flatMap((l) => l.comps))], treeLinks = new Set<string>();
-    for (let i = 0; i < wanted.length;) {
-      const batch: string[] = [];
-      for (let size = 0; i < wanted.length && (!batch.length || size + wanted[i]!.length < 16_000); i++) { batch.push(wanted[i]!); size += wanted[i]!.length + 1; }
-      const ls = git(wt, ["ls-tree", "-z", "--full-tree", tree.stdout.trim(), "--", ...batch]);
-      if (!ls.ok) return { ok: false, patch: "", files: touched, error: `não foi possível ler a árvore do patch: ${ls.stderr}` };
-      for (const e of ls.stdout.split("\0")) if (e.startsWith("120000 ")) treeLinks.add(e.slice(e.indexOf("\t") + 1));
+    const byDepth = new Map<number, string[]>();
+    for (const c of wanted) { const d = c.split("/").length; byDepth.set(d, [...(byDepth.get(d) ?? []), c]); }
+    for (const level of byDepth.values()) {
+      for (let i = 0; i < level.length;) {
+        const batch: string[] = [];
+        for (let size = 0; i < level.length && (!batch.length || size + level[i]!.length < 16_000); i++) { batch.push(level[i]!); size += level[i]!.length + 1; }
+        const ls = git(wt, ["ls-tree", "-z", "--full-tree", tree.stdout.trim(), "--", ...batch]);
+        if (!ls.ok) return { ok: false, patch: "", files: touched, error: `não foi possível ler a árvore do patch: ${ls.stderr}` };
+        for (const e of ls.stdout.split("\0")) if (e.startsWith("120000 ")) treeLinks.add(e.slice(e.indexOf("\t") + 1));
+      }
     }
     // Também no checkout que recebe o patch: uma pasta ignorada pode existir só lá, como link para fora.
     for (const { rel, comps } of links) {
@@ -788,5 +794,6 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = [], 
   const patch = git(wt, ["diff", "--binary", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base, tree.stdout.trim(), ...paths]);
   if (!names.ok || !patch.ok) return { ok: false, patch: "", files: [], error: names.stderr || patch.stderr };
   // patchBytes é o patch fiel (gravar, conferir digest, aplicar); patch é a mesma saída em texto, só para leitura.
-  return { ok: true, patch: patch.stdout, patchBytes: patch.stdoutBytes ?? Buffer.from(patch.stdout, "utf8"), files: names.stdout.split("\0").filter(Boolean) };
+  // linkComponents: pastas que os destinos dos links atravessam; o apply confere de novo no checkout daquela hora.
+  return { ok: true, patch: patch.stdout, patchBytes: patch.stdoutBytes ?? Buffer.from(patch.stdout, "utf8"), files: names.stdout.split("\0").filter(Boolean), linkComponents: [...new Set(links.flatMap((l) => l.comps))] };
 }

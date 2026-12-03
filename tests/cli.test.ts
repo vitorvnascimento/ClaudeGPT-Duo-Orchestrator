@@ -1,7 +1,7 @@
 // CLI como processo real: cancelamento, init (preview/backup), doctor e report. CLIs de IA simuladas.
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -289,11 +289,13 @@ it("status mostra os runs e tasks legíveis e lista a Chain ilegível, sem abort
   const broken = join(s.root, ".duo", "runs", runId, "chains", "task-broken5.d");
   mkdirSync(broken, { recursive: true });
   writeFileSync(join(broken, "000000000001.json"), "{");
+  new Store(s.root).updateRun(runId, (r) => { r.taskIds.push("task-semjson05"); });
   const json = cli(s, ["status", "--json"]);
   assert.equal(json.status, 0, json.stderr);
   const run = JSON.parse(json.stdout).runs[0];
   assert.equal(run.tasks.length, 1);
   assert.match(run.unreadable.join(" "), /task-broken5/);
+  assert.match(run.unreadable.join(" "), /task-semjson05 \(task\.json ausente/);
   assert.match(cli(s, ["status"]).stdout, /registro ilegível: task-broken5/);
 });
 
@@ -308,6 +310,11 @@ it("cancel acha o run pela pasta atual quando a config do Git fica malformada", 
   assert.equal(JSON.parse(r.stdout).ok, true, r.stdout + r.stderr);
   // run que não está na pasta atual: o erro do Git continua aparecendo
   assert.match(cli(s, ["cancel", "--run-id", "run-inexistente1"]).stderr, /rev-parse falhou/);
+  // subpasta com uma cópia do registro: não é a raiz do checkout, o erro do Git continua
+  const sub = join(s.root, "sub");
+  cpSync(join(s.root, ".duo", "runs", runId), join(sub, ".duo", "runs", runId), { recursive: true });
+  const fromSub = spawnSync(process.execPath, [CLI, "cancel", "--run-id", runId], { cwd: sub, env: s.env, encoding: "utf8" });
+  assert.match(fromSub.stderr, /rev-parse falhou/);
 });
 
 it("status --json lista slots ativos", () => {

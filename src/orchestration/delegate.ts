@@ -1616,6 +1616,7 @@ function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntac
   let diffPath: string | null = null;
   let patchPath: string | null = null;
   let patchSha256: string | undefined;
+  let patchLinkComponents: string[] | undefined;
   let staleBase = false;
 
   if (task.needs.includes("computer_use")) {
@@ -1637,6 +1638,7 @@ function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntac
       patchPath = join(task.artifactsDir, "changes.patch");
       writeFileSync(patchPath, p.patchBytes);
       patchSha256 = createHash("sha256").update(p.patchBytes).digest("hex");
+      patchLinkComponents = p.linkComponents ?? [];
       diffPath = patchPath;
     }
     const mainChanged = diffStates(projectRoot, baseState(task), scopeRels).changed.filter((x) => !x.startsWith(".duo/") && inScope(x, entries));
@@ -1681,6 +1683,7 @@ function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntac
     diffPath,
     patchPath,
     ...(patchSha256 ? { patchSha256 } : {}),
+    ...(patchLinkComponents ? { patchLinkComponents } : {}),
     ...(images ? { images } : {}),
   };
 }

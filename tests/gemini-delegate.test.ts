@@ -446,6 +446,26 @@ describe("delegação ao gemini", () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it("apply checks again that no folder a link target crosses became a link in the checkout", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 3;\n" }) });
+    const store = new Store(s.root);
+    const t = store.loadTask(String(out.summary.runId), String(out.summary.taskId))!;
+    assert.deepEqual(t.verification?.patchLinkComponents, []);
+    t.verification!.patchLinkComponents = ["fora"];
+    store.saveTask(t);
+    const outside = mkdtempSync(join(tmpdir(), "duo-fora-"));
+    symlinkSync(outside, join(s.root, "fora"));
+    try {
+      const r = applyTask(s.root, t.taskId, s.env);
+      assert.equal(r.ok, false);
+      assert.match(r.message, /destino de um link simbólico/);
+      assert.equal(s.read("src/app.ts") === "export const app = 3;\n", false);
+    } finally { rmSync(join(s.root, "fora")); rmSync(outside, { recursive: true, force: true }); }
+    const ok = applyTask(s.root, t.taskId, s.env);
+    assert.ok(ok.ok, ok.message);
+  });
+
   it("chain state is removed after apply", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 3;\n" }) });
@@ -1460,6 +1480,86 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
     } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* já saiu */ } }
   });
 
+  it("an observed executor exit is recorded in task.json even when the task's Chain is unreadable", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const dead = deadPid();
+    t.state = "cancelled";
+    t.pids = { bridge: null, child: dead };
+    store.saveTask(t);
+    const revs = join(store.runDir(t.runId), "chains", `${t.selection?.chainId ?? t.taskId}.d`);
+    const head = Math.max(...readdirSync(revs).map((f) => Number(f.slice(0, 12)) || 0));
+    writeFileSync(join(revs, `${String(head + 1).padStart(12, "0")}.json`), "{");
+    assert.equal(recordChildExit(store, t, dead), true);
+    assert.equal(store.readTask(t.runId, t.taskId)?.pids.childExited, true);
+  });
+
+  it("cancel stops the executors even when the run's cancel mark cannot be written", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", detached: true });
+    const exited = new Promise((r) => child.once("exit", r));
+    const runD = join(store.runDir(t.runId), "run.d");
+    try {
+      t.state = "blocked";
+      t.pids = { bridge: null, child: child.pid! };
+      store.saveTask(t);
+      chmodSync(runD, 0o555);
+      const r = await cancelRun(s.root, t.runId, 0, s.env);
+      assert.equal(r.ok, false);
+      assert.match(r.message, /marca de cancelamento do run não foi gravada/);
+      await Promise.race([exited, new Promise((_, no) => setTimeout(() => no(new Error("executor ainda vivo")), 5000))]);
+    } finally { chmodSync(runD, 0o755); try { process.kill(-child.pid!, "SIGKILL"); } catch { /* já saiu */ } }
+  });
+
+  it("cancel never confirms a task whose record lacks a PID field", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    t.state = "blocked";
+    store.saveTask(t);
+    const raw = JSON.parse(readFileSync(join(store.taskDir(t.runId, t.taskId), "task.json"), "utf8"));
+    raw.pids = {};
+    writeFileSync(join(store.taskDir(t.runId, t.taskId), "task.json"), JSON.stringify(raw));
+    const r = await cancelRun(s.root, t.runId, 0, s.env);
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.cancelled, []);
+    assert.equal(store.readTask(t.runId, t.taskId)?.state, "blocked");
+  });
+
+  it("cancel does not report a task as cancelled when its record cannot be written", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    t.state = "blocked";
+    t.pids = { bridge: null, child: null };
+    store.saveTask(t);
+    const dir = store.taskDir(t.runId, t.taskId);
+    chmodSync(dir, 0o555);
+    try {
+      const r = await cancelRun(s.root, t.runId, 0, s.env);
+      assert.equal(r.ok, false);
+      assert.deepEqual(r.cancelled, []);
+    } finally { chmodSync(dir, 0o755); }
+    assert.equal(store.readTask(t.runId, t.taskId)?.state, "blocked");
+  });
+
+  it("pending-drift recovery goes on past a malformed task record", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    startDrift(t, s.root, s.env, "attempt-malformed");
+    t.state = "blocked";
+    t.pids = { bridge: deadPid(), child: deadPid() };
+    store.saveTask(t);
+    const raw = JSON.parse(readFileSync(join(store.taskDir(t.runId, t.taskId), "task.json"), "utf8"));
+    raw.pids = null;
+    writeFileSync(join(store.taskDir(t.runId, t.taskId), "task.json"), JSON.stringify(raw));
+    assert.doesNotThrow(() => refreshInterrupted(store, undefined, s.env));
+  });
+
   it("cancel goes on past a task record without PIDs and stops the next task's executor", { skip: process.platform === "win32" }, async () => {
     const s = setup();
     const store = new Store(s.root);
@@ -1596,6 +1696,23 @@ describe("conferência pós-tarefa: ciclo de vida (revisão 2)", () => {
     const broken = join(store.runDir(t.runId), "chains", "task-broken4.d");
     mkdirSync(broken, { recursive: true });
     writeFileSync(join(broken, "000000000001.json"), "{");
+    await cancelRun(s.root, t.runId, 0, s.env);
+    const fresh = task(s, t.taskId);
+    assert.equal(fresh.drift?.status, "complete", JSON.stringify(fresh.drift));
+    assert.ok(fresh.drift?.changed.some((p) => p.endsWith("late.txt")), JSON.stringify(fresh.drift));
+    assert.equal(fresh.drift?.incomplete, true);
+  });
+
+  it("a registered task without task.json in the applies history marks the check incomplete", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    startDrift(t, s.root, s.env, "attempt-missing");
+    writeFileSync(join(s.root, "late.txt"), "x\n");
+    t.state = "running";
+    t.pids = { bridge: deadPid(), child: deadPid() };
+    store.saveTask(t);
+    store.updateRun(t.runId, (r) => { r.taskIds.push("task-semjson02"); });
     await cancelRun(s.root, t.runId, 0, s.env);
     const fresh = task(s, t.taskId);
     assert.equal(fresh.drift?.status, "complete", JSON.stringify(fresh.drift));

@@ -203,10 +203,13 @@ export function recordChildExit(store: Store, task: Task, pid: number, flag: "ch
   // nunca uma gravação fora do lock (ela poderia desfazer uma recuperação que terminou no meio).
   try {
     return withDriftLock(task, () => {
-      const fresh = store.loadTask(task.runId, task.taskId);
-      if (!fresh) return false;
-      if (fresh.pids.child === pid && !fresh.pids[flag]) { fresh.pids[flag] = true; store.saveTask(fresh); }
-      return true;
+      // Chain ilegível não impede a marca: lida e conferida no task.json, que o saveTask grava antes de sincronizar a Chain.
+      let fresh: Task | null;
+      try { fresh = store.loadTask(task.runId, task.taskId); } catch { fresh = store.readTask(task.runId, task.taskId); }
+      if (!fresh?.pids) return false;
+      if (fresh.pids.child === pid && !fresh.pids[flag]) { fresh.pids[flag] = true; try { store.saveTask(fresh); } catch { /* conferido abaixo */ } }
+      const disk = store.readTask(task.runId, task.taskId);
+      return !!disk?.pids && (disk.pids.child !== pid || disk.pids[flag] === true);
     });
   } catch { return false; }
 }
@@ -238,7 +241,7 @@ function appliesInWindow(store: Store, task: Task, since: number, until: number,
     for (const r of store.listRuns()) {
       const unreadable = new Set<string>();
       for (const id of store.listTaskIds(r, unreadable)) {
-        try { const t = store.loadTask(r.runId, id); if (t) found.push(t); }
+        try { const t = store.loadTask(r.runId, id); if (t) found.push(t); else unreadable.add(`${id} (task.json ausente ou ilegível)`); }
         catch (error) { unreadable.add(`${id} (${(error as Error).message})`); }
       }
       for (const u of unreadable) errors.push(`histórico de applies: registro ilegível ${u}`);

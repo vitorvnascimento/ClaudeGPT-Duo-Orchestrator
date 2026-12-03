@@ -97,6 +97,8 @@ export type Verification = {
   patchPath: string | null;
   /** SHA-256 dos bytes do patch gravado: o apply só integra esses bytes. */
   patchSha256?: string;
+  /** Pastas que os destinos dos links do patch atravessam: o apply confere que nenhuma virou link no checkout. */
+  patchLinkComponents?: string[];
   /** Arquivos de imagem válidos (assinatura binária conferida) produzidos no escopo. */
   images?: { path: string; format: string; bytes: number; width: number | null; height: number | null }[];
 };

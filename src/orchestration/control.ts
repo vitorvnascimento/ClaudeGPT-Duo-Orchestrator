@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, isPidTreeAlive, killPidTree } from "../adapters/process.js";
 import { loadConfig } from "../config.js";
-import { captureState, git, hashPath, headCommit, patchPaths, repoRoot } from "../git.js";
+import { captureState, componentsAreReal, git, hashPath, headCommit, patchPaths, repoRoot } from "../git.js";
 import { redact } from "../redact.js";
 import { inScope, isDenied, validateScope } from "../permissions/scope.js";
 import { TRANSITIONS, canTransition, isTerminal, transition } from "../state/machine.js";
@@ -19,7 +19,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Tasks legíveis do run: uma Chain ou task ilegível fica de fora (anotada em errors), sem parar a varredura. */
 export function readableTasks(store: Store, run: Parameters<Store["listTasks"]>[0], errors: Set<string> = new Set()): Task[] {
   return store.listTaskIds(run, errors).flatMap((id) => {
-    try { const t = store.loadTask(run.runId, id); return t ? [t] : []; }
+    try { const t = store.loadTask(run.runId, id); if (!t) errors.add(`${id} (task.json ausente ou ilegível)`); return t ? [t] : []; }
     catch (error) { errors.add(`${id} (${(error as Error).message})`); return []; }
   });
 }
@@ -77,14 +77,15 @@ export function refreshInterrupted(store: Store, taskId?: string, env: NodeJS.Pr
 function settlePendingDrift(store: Store, taskId: string | undefined, env: NodeJS.ProcessEnv): void {
   for (const run of store.listRuns()) {
     for (const task of readableTasks(store, run)) {
-      if ((taskId && task.taskId !== taskId) || !driftNeedsSettling(task)) continue;
-      if (task.pids.bridge && isPidAlive(task.pids.bridge)) continue; // a ponte ativa termina a própria conferência
-      // Relida depois de ver a ponte morta: ela pode ter gravado leaderExited logo antes de cair.
-      let fresh: Task | null;
-      try { fresh = store.loadTask(run.runId, task.taskId); } catch { continue; }
-      if (!fresh || !driftNeedsSettling(fresh)) continue;
-      try { finishDrift(store, fresh, env, { executorAlive: executorMaybeAlive(fresh.pids.child, fresh.pids.childExited, fresh.pids.leaderExited), recovery: true }); }
-      catch { /* fica o marcador: a próxima recuperação tenta de novo */ }
+      // Registro com campos inesperados (pids nulo) falha só nesta task: o marcador fica para a próxima recuperação.
+      try {
+        if ((taskId && task.taskId !== taskId) || !driftNeedsSettling(task)) continue;
+        if (task.pids.bridge && isPidAlive(task.pids.bridge)) continue; // a ponte ativa termina a própria conferência
+        // Relida depois de ver a ponte morta: ela pode ter gravado leaderExited logo antes de cair.
+        const fresh = store.loadTask(run.runId, task.taskId);
+        if (!fresh || !driftNeedsSettling(fresh)) continue;
+        finishDrift(store, fresh, env, { executorAlive: executorMaybeAlive(fresh.pids.child, fresh.pids.childExited, fresh.pids.leaderExited), recovery: true });
+      } catch { /* fica o marcador: a próxima recuperação tenta de novo */ }
     }
   }
 }
@@ -93,14 +94,18 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
   const store = new Store(projectRoot);
   const run = store.loadRun(runId);
   if (!run) return { ok: false, message: `run não encontrado: ${runId}`, cancelled: [] };
-  store.updateRun(runId, (fresh) => { fresh.cancelled = true; fresh.nextStep = "run cancelado pelo usuário"; });
+  // Marca não gravada (pasta do run sem escrita) não impede parar os processos registrados: o cancel sai incompleto.
+  let markError: string | null = null;
+  try { store.updateRun(runId, (fresh) => { fresh.cancelled = true; fresh.nextStep = "run cancelado pelo usuário"; }); }
+  catch (error) { markError = (error as Error).message; }
   // Chain ilegível: anotada, e o cancelamento segue com as demais tasks (sai incompleto no fim).
   // A task é lida e gravada mesmo com a Chain dela ilegível: o executor dela ainda precisa ser parado.
   const chainErrors = new Set<string>();
   const noteChain = (id: string, error: unknown) => chainErrors.add(`${id} (${(error as Error).message})`);
   const ids = () => store.listTaskIds(run, chainErrors);
   // Registro com JSON válido e sem a forma de uma task (id, estado, PIDs) é ilegível: entra como não cancelado.
-  const pid = (v: unknown) => v === null || v === undefined || (Number.isSafeInteger(v) && (v as number) > 0);
+  // Os dois PIDs têm de estar gravados (null = sem processo): campo ausente não prova que não há processo.
+  const pid = (v: unknown) => v === null || (Number.isSafeInteger(v) && (v as number) > 0);
   // Marca de saída que não é booleana ("false") faria o PID valer como já encerrado: nunca sinalizado e apagado.
   const flag = (v: unknown) => v === undefined || typeof v === "boolean";
   const shaped = (t: Task | null, id: string) =>
@@ -180,7 +185,8 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
       if (fresh.pids.child && fresh.pids.childExited && !driftNeedsSettling(fresh)) fresh.pids.child = null;
       save(fresh);
     }
-    if (fresh.state === "cancelled") cancelled.push(fresh.taskId);
+    // Só conta o que está gravado: a gravação do task.json pode ter falhado (pasta sem escrita) com a transição feita na memória.
+    if (fresh.state === "cancelled") { if (store.readTask(run.runId, fresh.taskId)?.state === "cancelled") cancelled.push(fresh.taskId); else skipped.push(fresh.taskId); }
     } catch { skipped.push(listed); }
   }
   store.telemetry({ event: "run_cancelled", runId, tasks: cancelled });
@@ -192,8 +198,10 @@ export async function cancelRun(projectRoot: string, runId: string, graceMs = 10
   // Executor decidido pelo registro final: fim completo gravado limpa; só o fim do principal (Windows) segue incompleto.
   const execOpen = ids().filter((id) => { const t = load(id); return !t || (!!t.pids.child && !t.pids.childExited && (!!t.pids.leaderExited || unstopped.includes(id))); });
   unrecorded.length = 0; unrecorded.push(...new Set([...pending, ...notCancelled, ...execOpen, ...bridgeUnstopped]));
-  if (chainErrors.size) return { ok: false, message: `run ${runId} cancelado nas tasks legíveis, mas não foi possível ler a Chain ${[...chainErrors].join(", ")}${unrecorded.length ? ` nem confirmar ${unrecorded.join(", ")}` : ""}; confira esses processos à mão antes de rodar duo cancel de novo`, cancelled };
-  if (unrecorded.length) return { ok: false, message: `run ${runId} cancelado, mas não foi possível ler a task, encerrar o executor ou gravar o fim dele em ${unrecorded.join(", ")}; confira esses processos à mão antes de rodar duo cancel de novo`, cancelled };
+  const mark = markError ? ` A marca de cancelamento do run não foi gravada (${markError}): uma ponte ativa não a vê; rode duo cancel de novo depois de liberar a escrita.` : "";
+  if (chainErrors.size) return { ok: false, message: `run ${runId} cancelado nas tasks legíveis, mas não foi possível ler a Chain ${[...chainErrors].join(", ")}${unrecorded.length ? ` nem confirmar ${unrecorded.join(", ")}` : ""}; confira esses processos à mão antes de rodar duo cancel de novo${mark}`, cancelled };
+  if (unrecorded.length) return { ok: false, message: `run ${runId} cancelado, mas não foi possível ler a task, encerrar o executor ou gravar o fim dele em ${unrecorded.join(", ")}; confira esses processos à mão antes de rodar duo cancel de novo${mark}`, cancelled };
+  if (markError) return { ok: false, message: `run ${runId}: tasks canceladas.${mark}`, cancelled };
   return { ok: true, message: `run ${runId} cancelado`, cancelled };
 }
 
@@ -336,6 +344,11 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   // Tarefa de antes do digest: sem como provar que o patch é o verificado, nada é aplicado.
   if (!digest) return { ok: false, message: "a tarefa é de uma versão sem o digest do patch verificado; nada foi aplicado. Rode a tarefa de novo." };
   if (createHash("sha256").update(patchBytes).digest("hex") !== digest) return { ok: false, message: "o patch não é o que a verificação conferiu (digest diferente); nada foi aplicado. Rode a tarefa de novo." };
+  // Destino de link conferido na verificação: uma pasta atravessada que virou link no checkout desde então o levaria para fora.
+  const linkComps = task.verification?.patchLinkComponents;
+  if (linkComps === undefined ? /^new (file )?mode 120000$/m.test(patchBytes.toString("latin1")) : !componentsAreReal(projectRoot, linkComps)) {
+    return { ok: false, message: "o destino de um link simbólico do patch atravessa uma pasta que não é mais comum no checkout (ou a tarefa não registrou essa conferência); nada foi aplicado. Rode a tarefa de novo." };
+  }
   if (patchChangesGitlink(patchBytes)) {
     return { ok: false, message: `o patch muda um submódulo (gitlink), que o git apply sem índice ignoraria; nada foi aplicado. Integre à mão a partir da worktree: ${task.worktree}` };
   }

@@ -355,9 +355,10 @@ describe("prune", () => {
     mkdirSync(join(project, ".duo"));
     const dirsBy: Record<string, string> = {};
     for (const id of ["active", "resumable", "terminal"]) { const d = chainStateDir(project, id, env); createPrivateHome(d, env); dirsBy[id] = d; }
+    // órfã: projeto que existe e não tem mais o .duo
     const gone = tmp("duo-gs-gone-");
     dirsBy.orphan = chainStateDir(gone, "orphan", env);
-    rmSync(gone, { recursive: true, force: true });
+    createPrivateHome(dirsBy.orphan, env);
     return { project, dirsBy };
   }
   const classify = (_p: string, id: string): ChainClass => (id === "orphan" ? "orphan" : id as ChainClass);
@@ -400,6 +401,17 @@ describe("prune", () => {
     try { removed = pruneGeminiStates({ classify }, env); } finally { chmodSync(project, 0o755); }
     assert.deepEqual(removed, [dirsBy.orphan]);
     for (const id of ["active", "resumable", "terminal"]) assert.ok(existsSync(dirsBy[id] as string), id);
+  });
+
+  it("a project root that is gone (deleted or on an unmounted volume) keeps its chain until --older-than", () => {
+    const env = fakeEnv();
+    const missing = tmp("duo-gs-unmounted-");
+    const dir = chainStateDir(missing, "resumable", env);
+    createPrivateHome(dir, env);
+    rmSync(missing, { recursive: true, force: true });
+    assert.deepEqual(pruneGeminiStates({ classify: () => "orphan" }, env), []);
+    assert.ok(existsSync(dir));
+    assert.deepEqual(pruneGeminiStates({ classify: () => "orphan", olderThanDays: 0 }, env), [dir]);
   });
 
   it("a chain whose recorded executor child is alive counts as active", () => {

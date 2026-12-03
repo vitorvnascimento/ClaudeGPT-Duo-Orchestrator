@@ -358,7 +358,8 @@ async function main(argv: string[]): Promise<number> {
       let root: string;
       try { root = projectRootOf(cwd); }
       catch (error) {
-        if (!/^run-[a-z0-9-]{6,64}$/.test(runId) || !existsSync(join(cwd, ".duo", "runs", runId))) throw error;
+        // Só na raiz do checkout (onde fica o .git): numa subpasta, um .duo copiado traria PIDs de outro registro.
+        if (!/^run-[a-z0-9-]{6,64}$/.test(runId) || !existsSync(join(cwd, ".git")) || !existsSync(join(cwd, ".duo", "runs", runId))) throw error;
         root = cwd;
       }
       const r = await cancelRun(root, runId);

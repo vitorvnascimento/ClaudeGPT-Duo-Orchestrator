@@ -467,6 +467,10 @@ it("com core.symlinks=false, o destino de um link rastreado editado como arquivo
     const out = worktreePatch(wt, "HEAD");
     assert.equal(out.ok, false, out.patch);
     assert.match(String(out.error), /link simbólico que aponta para fora.*\bl\b/);
+    writeFileSync(join(wt, "l"), "a/".repeat(3000) + "b.md"); // longo demais para um destino de link: recusado sem dividir
+    const long = worktreePatch(wt, "HEAD");
+    assert.equal(long.ok, false);
+    assert.match(String(long.error), /link simbólico que aponta para fora.*\bl\b/);
     writeFileSync(join(wt, "l"), "b.md");
     const inside = worktreePatch(wt, "HEAD"); // destino ainda inexistente dentro da worktree: vale o texto
     assert.ok(inside.ok, inside.error);
@@ -505,9 +509,12 @@ it("link válido numa árvore grande (listagem inteira passaria do limite de sa�
     spawnSync("git", ["checkout-index", "-f", "--", "a.md"], { cwd: wt });
     spawnSync("git", ["update-index", "--skip-worktree", "--stdin"], { cwd: wt, input: Array.from({ length: 20_000 }, (_, i) => `big/${long}${i}`).join("\n") + "\n" });
     symlinkSync("a.md", join(wt, "elo"));
+    // destino dentro da pasta larga: a consulta não pode listar os irmãos do arquivo
+    symlinkSync(`big/${long}7`, join(wt, "elo2"));
     const out = worktreePatch(wt, "HEAD");
     assert.ok(out.ok, out.error);
-    assert.deepEqual(out.files, ["elo"]);
+    assert.deepEqual(out.files, ["elo", "elo2"]);
+    assert.deepEqual(out.linkComponents?.sort(), ["a.md", "big", `big/${long}7`].sort());
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

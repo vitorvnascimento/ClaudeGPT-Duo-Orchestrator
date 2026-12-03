@@ -7,12 +7,14 @@ import { geminiParentEnvProblem } from "../src/permissions/gemini-auth.js";
 
 describe("childEnv no Windows", () => {
   it("remove cobrança em qualquer caixa e troca variáveis que diferem só na caixa", () => {
-    const { env, removed } = childEnv({ gemini_api_key: "k", Anthropic_Api_Key: "a", Home: "C:\\real", Path: "p" }, { HOME: "D:\\priv" }, "win32");
+    // PATH absoluto pela regra do host: entradas relativas nunca passam para os filhos
+    const p = process.platform === "win32" ? "C:\\bin" : "/bin";
+    const { env, removed } = childEnv({ gemini_api_key: "k", Anthropic_Api_Key: "a", Home: "C:\\real", Path: p }, { HOME: "D:\\priv" }, "win32");
     assert.equal("gemini_api_key" in env, false);
     assert.equal("Anthropic_Api_Key" in env, false);
     assert.equal("Home" in env, false);
     assert.equal(env.HOME, "D:\\priv");
-    assert.equal(env.Path, "p");
+    assert.equal(env.Path, p);
     assert.deepEqual(removed, ["Anthropic_Api_Key", "gemini_api_key"]);
   });
 
@@ -73,7 +75,8 @@ describe("perfil privado no Windows", () => {
   });
 
   it("ambiente do agy com o perfil inteiro trocado", () => {
-    const { env } = privateProfileEnv({ userprofile: "C:\\real", Path: "p" }, { home: "C:\\S\\home", tmpDir: "C:\\S\\tmp" }, "win32");
+    const p = process.platform === "win32" ? "C:\\bin" : "/bin";
+    const { env } = privateProfileEnv({ userprofile: "C:\\real", Path: p }, { home: "C:\\S\\home", tmpDir: "C:\\S\\tmp" }, "win32");
     assert.equal(env.USERPROFILE, "C:\\S\\home");
     assert.equal(env.HOME, "C:\\S\\home");
     assert.equal(env.APPDATA, "C:\\S\\home\\AppData\\Roaming");
@@ -85,7 +88,7 @@ describe("perfil privado no Windows", () => {
     assert.equal(env.NoDefaultCurrentDirectoryInExePath, "1"); // cmd.exe do hook não procura node na worktree
     assert.equal(env.AGY_CLI_DISABLE_AUTO_UPDATE, "true"); // o updater troca o binário compartilhado no meio do uso
     assert.equal("userprofile" in env, false);
-    assert.equal(env.Path, "p");
+    assert.equal(env.Path, p);
   });
 
   it("no macOS o ambiente é o de hoje (HOME e TMPDIR)", () => {

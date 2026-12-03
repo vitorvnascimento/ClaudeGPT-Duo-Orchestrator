@@ -1,9 +1,19 @@
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
-import { delimiter, extname, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
+import { extname, isAbsolute, join, posix, resolve, sep } from "node:path";
 
 export type Resolved =
   | { ok: true; command: string; prefixArgs: string[]; source: "path" | "config" }
   | { ok: false; reason: string };
+
+/**
+ * Entradas do PATH que não dependem da pasta atual: absolutas e, no Windows, com unidade ou UNC (`\tools` muda com a
+ * unidade atual). Relativa ou vazia (".", "bin", "") apontaria para um checkout com um binário plantado. Os chamadores
+ * usam a regra deste host (o PATH é resolvido pelo disco real), também quando simulam outra plataforma nos testes.
+ */
+export function absolutePathDirs(value: string, platform: NodeJS.Platform = process.platform): string[] {
+  const win = platform === "win32";
+  return value.split(win ? ";" : ":").filter((d) => d && (win ? /^"?(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(d) : posix.isAbsolute(d)));
+}
 
 function isExecutableFile(p: string): boolean {
   try {
@@ -54,10 +64,8 @@ export function resolveExecutable(name: string, configured?: string[] | null, en
     if (!isExecutableFile(command)) return { ok: false, reason: `comando configurado não encontrado ou não executável: ${command}` };
     return { ok: true, command, prefixArgs: rest, source: "config" };
   }
-  // Entrada relativa do PATH (".", "bin") vale para a pasta atual, que pode ser um checkout com um binário plantado:
-  // nunca entra na busca (nem na primeira sonda de versão).
-  const absolute = platform === "win32" ? win32.isAbsolute : posix.isAbsolute;
-  const dirs = (env.PATH ?? env.Path ?? "").split(delimiter).filter((d) => d && absolute(d));
+  // Entrada relativa do PATH nunca entra na busca (nem na primeira sonda de versão).
+  const dirs = absolutePathDirs(env.PATH ?? env.Path ?? "", process.platform);
   if (platform === "win32") {
     const exts = [".exe", ".com"];
     let shim: string | undefined;

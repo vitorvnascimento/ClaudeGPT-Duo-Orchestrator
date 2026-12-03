@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { DuoConfig, Provider } from "../config.js";
 import { runQuick } from "../adapters/process.js";
 import { LOCAL_GIT_ENV } from "../git.js";
-import type { Resolved } from "../adapters/resolve.js";
+import { absolutePathDirs, type Resolved } from "../adapters/resolve.js";
 import { readEffectiveCodexConfig, type EffectiveCodexConfig } from "./codex-effective-config.js";
 
 /** Variáveis que selecionam API paga, gateway ou nuvem em vez da assinatura. Nunca repassadas aos executores. */
@@ -70,7 +70,8 @@ export function childEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> 
     }
     if (win && overridden.has(n)) continue;
     if (LOCAL_GIT_ENV.has(n)) continue; // executor e aceite usam o mesmo repositório que a ponte confere
-    env[k] = v;
+    // PATH do filho sem entradas relativas: um `#!/usr/bin/env node` (sonda de versão, executor) acharia o node do checkout.
+    env[k] = n === "PATH" && typeof v === "string" ? absolutePathDirs(v).join(process.platform === "win32" ? ";" : ":") : v;
   }
   return { env: { ...env, ...extra }, removed: removed.sort() };
 }

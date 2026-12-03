@@ -168,10 +168,11 @@ function groupIsAlive(child: ChildProcess): boolean {
 }
 
 /** taskkill.exe pelo caminho absoluto do System32: pelo nome, o Windows podia achar uma cópia no diretório atual ou no PATH. */
-function taskkillPath(): string {
-  // Só raiz absoluta com letra de unidade: SystemRoot vazio ou relativo resolveria pelo diretório atual da ponte.
-  const root = [process.env.SystemRoot, process.env.windir].find((r) => !!r && /^[A-Za-z]:\\/.test(r)) ?? "C:\\Windows";
-  return win32.join(root, "System32", "taskkill.exe");
+export function taskkillPath(env: NodeJS.ProcessEnv = process.env): string {
+  // Só raiz absoluta com letra de unidade (qualquer separador: D:/Windows vale): vazio ou relativo resolveria pelo
+  // diretório atual da ponte.
+  const root = [env.SystemRoot, env.windir].find((r) => !!r && /^[A-Za-z]:[\\/]/.test(r)) ?? "C:\\Windows";
+  return win32.join(win32.normalize(root), "System32", "taskkill.exe");
 }
 
 function signalTree(child: ChildProcess, sig: NodeJS.Signals): void {

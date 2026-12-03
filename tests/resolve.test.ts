@@ -1,9 +1,11 @@
 import { strict as assert } from "node:assert";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, relative } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { describe, it } from "node:test";
-import { resolveExecutable } from "../src/adapters/resolve.js";
+import { absolutePathDirs, resolveExecutable } from "../src/adapters/resolve.js";
+import { childEnv } from "../src/permissions/auth.js";
+import { taskkillPath } from "../src/adapters/process.js";
 
 // Shims reais do npm (cmd-shim) para pacotes com bin .js e com bin .exe.
 const JS_SHIM = `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n`;
@@ -19,17 +21,38 @@ function npmPrefix(files: Record<string, string>): string {
 }
 
 describe("resolveExecutable ignora entradas relativas do PATH", () => {
-  for (const [platform, file] of [["win32", "agy.exe"], [process.platform === "win32" ? "linux" : process.platform, "agy"]] as const) {
-    it(`${platform}: um agy numa pasta relativa (checkout) nunca é escolhido; o da instalação absoluta é`, () => {
-      const planted = npmPrefix({ [file]: "" });
+  it("um agy numa pasta relativa (checkout) nunca é escolhido; o da instalação absoluta é", () => {
+    const file = process.platform === "win32" ? "agy.exe" : "agy";
+    // a pasta plantada fica dentro da pasta atual (mesma unidade): relative() devolve um caminho relativo de verdade
+    const planted = mkdtempSync(join(process.cwd(), ".duo-resolve-rel-"));
+    try {
+      writeFileSync(join(planted, file), "", { mode: 0o755 });
       const official = npmPrefix({ [file]: "" });
       const rel = relative(process.cwd(), planted);
-      const r = resolveExecutable("agy", null, { PATH: [rel, official].join(delimiter) }, platform);
+      assert.ok(!isAbsolute(rel), rel);
+      const r = resolveExecutable("agy", null, { PATH: [rel, official].join(delimiter) });
       assert.ok(r.ok, JSON.stringify(r));
       assert.equal((r as { command: string }).command, join(official, file));
-      assert.equal(resolveExecutable("agy", null, { PATH: rel }, platform).ok, false);
-    });
-  }
+      assert.equal(resolveExecutable("agy", null, { PATH: rel }).ok, false);
+    } finally { rmSync(planted, { recursive: true, force: true }); }
+  });
+
+  it("absolutePathDirs: só entradas absolutas (no Windows, com unidade ou UNC)", () => {
+    assert.deepEqual(absolutePathDirs(["C:\\tools", "\\tools", "/tools", "\\\\srv\\share", ".", "bin", "", "D:rel", "\"E:\\q\""].join(";"), "win32"), ["C:\\tools", "\\\\srv\\share", "\"E:\\q\""]);
+    assert.deepEqual(absolutePathDirs(["/usr/bin", ".", "bin", "", "./x", "/opt/n"].join(":"), "linux"), ["/usr/bin", "/opt/n"]);
+  });
+
+  it("taskkill.exe sai da unidade do SystemRoot com qualquer separador", () => {
+    assert.equal(taskkillPath({ SystemRoot: "D:/Windows" }), "D:\\Windows\\System32\\taskkill.exe");
+    assert.equal(taskkillPath({ windir: "D:\\Windows" }), "D:\\Windows\\System32\\taskkill.exe");
+    assert.equal(taskkillPath({ SystemRoot: "Windows" }), "C:\\Windows\\System32\\taskkill.exe");
+  });
+
+  it("o ambiente dos filhos leva o PATH sem entradas relativas", () => {
+    const abs = process.platform === "win32" ? "C:\\tools" : "/usr/bin";
+    const { env } = childEnv({ PATH: [".", abs, "", "bin"].join(delimiter) });
+    assert.equal(env.PATH, abs);
+  });
 });
 
 describe("resolveExecutable no Windows (shims do npm)", () => {

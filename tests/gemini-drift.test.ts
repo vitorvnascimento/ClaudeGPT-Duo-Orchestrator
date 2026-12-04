@@ -1127,13 +1127,19 @@ it("F5: junção para dentro de uma base de AppData não deixa a busca incomplet
   const kind = process.platform === "win32" ? "junction" : "dir";
   symlinkSync(env.LOCALAPPDATA, join(env.LOCALAPPDATA, "Application Data"), kind);
   symlinkSync(history, join(env.LOCALAPPDATA, "History"), kind);
+  // nome traduzido (Windows em português), mesmo destino
+  symlinkSync(history, join(env.LOCALAPPDATA, "Histórico"), kind);
   symlinkSync(env.LOCALAPPDATA, join(env.APPDATA, "LocalJ"), kind);
   assert.deepEqual(geminiConfigRoots(env).errors, []);
   const outside = tmp("duo-compat-fora-");
   mkdirSync(join(outside, "x"));
   symlinkSync(outside, join(env.APPDATA, "Fora"), kind);
   symlinkSync(app, join(env.LOCALAPPDATA, "Acima"), kind); // ancestral da base: não está dentro dela
+  // mesmo destino do History, mas a junção não está direto no Local: não é a do Windows
+  mkdirSync(join(env.LOCALAPPDATA, "Editor"));
+  symlinkSync(history, join(env.LOCALAPPDATA, "Editor", "Hist"), kind);
   const { errors } = geminiConfigRoots(env);
+  assert.ok(errors.some(e => e.includes(join(env.LOCALAPPDATA, "Editor", "Hist")) && e.includes("redirecionada")), JSON.stringify(errors));
   assert.ok(errors.some(e => e.includes(join(env.APPDATA, "Fora")) && e.includes("redirecionada")), JSON.stringify(errors));
   assert.ok(errors.some(e => e.includes(join(env.LOCALAPPDATA, "Acima")) && e.includes("redirecionada")), JSON.stringify(errors));
 });
@@ -1217,7 +1223,7 @@ it("F5: junção aceita só se o destino está ao alcance da busca pelo caminho 
   mkdirSync(pkgFundo, { recursive: true });
   const pkgLink = join(env.LOCALAPPDATA, "Editor", "Pacote");
   symlinkSync(pkgFundo, pkgLink, kind);
-  // Microsoft\Windows só vale para as junções de compatibilidade conhecidas (nome e destino)
+  // Microsoft\Windows só vale para os destinos das junções de compatibilidade conhecidas, com a junção direto no Local
   const osFundo = join(env.LOCALAPPDATA, "Microsoft", "Windows", "Fundo", "x");
   mkdirSync(osFundo, { recursive: true });
   const osLink = join(env.LOCALAPPDATA, "Outro");

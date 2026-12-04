@@ -7,10 +7,11 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import { modeWidening, parentModes, pathStates, rollbackApply, type Planned } from "../src/orchestration/control.js";
-import { objectAccess, objectExposes, reachableRead, regroups } from "../src/git.js";
+import { LOCAL_GIT_ENV, objectAccess, objectExposes, reachableRead, regroups } from "../src/git.js";
 
 // Sem GIT_DIR, GIT_CONFIG etc. de quem roda a suíte: o git das preparações escreveria fora dos repositórios temporários.
-for (const k of Object.keys(process.env)) if (k.startsWith("GIT_")) delete process.env[k];
+// Só as variáveis que desviam o repositório saem; GIT_CONFIG_GLOBAL/NOSYSTEM de quem isola a suíte ficam.
+for (const k of Object.keys(process.env)) if (LOCAL_GIT_ENV.has(process.platform === "win32" ? k.toUpperCase() : k)) delete process.env[k];
 
 const roots: string[] = [];
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }); });

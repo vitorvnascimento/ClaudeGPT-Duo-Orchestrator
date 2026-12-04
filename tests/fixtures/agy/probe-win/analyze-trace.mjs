@@ -144,5 +144,5 @@ if (r.verdict !== "forbidden" && invalid.length) {
   console.log(`INCOMPLETO: lançamento sem PID ou executável: ${invalid.join(", ")}`);
   process.exit(2);
 }
-console.log(r.verdict === "forbidden" ? `PROIBIDO: ${r.provenHits} acesso(s) da árvore do agy fora das pastas permitidas` : "OK: a árvore do agy não acessou o perfil real fora das pastas permitidas");
+console.log(r.verdict === "forbidden" ? `PROIBIDO: ${r.provenHits} acesso(s) da árvore do agy fora das pastas permitidas` : "OK: nenhum acesso bem-sucedido da árvore do agy a caminhos classificados como proibidos (config do agente e do agy, estado de outras cadeias); outros caminhos do perfil não entram no veredito");
 process.exit(r.verdict === "forbidden" ? 1 : 0);

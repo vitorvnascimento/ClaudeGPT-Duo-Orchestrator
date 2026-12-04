@@ -30,9 +30,10 @@ const EXEC_ALIAS_REL = /^Microsoft[\\/]WindowsApps[\\/].*\.exe$/i;
 // cada projeto ou sobra de execução com "gemini" no nome viraria raiz (centenas, e minutos por varredura).
 // Estado do duo (o real ou o de um pacote MSIX): fora da busca ampla, coberto só pela conferência estreita das cadeias.
 const STATE_REL = /^(?:Packages[\\/][^\\/]+[\\/]LocalCache[\\/]Local[\\/])?duo[\\/]gemini-state(?:[\\/]|$)/i;
-// Junções de compatibilidade do perfil no Local (nome em minúsculas -> destino relativo ao Local): pastas do próprio
-// Windows, sem config de agente, mais fundas do que a busca alcança.
-const COMPAT_JUNCTIONS: Record<string, string> = { "history": "microsoft\\windows\\history", "temporary internet files": "microsoft\\windows\\inetcache" };
+// Destinos (relativos ao Local) das junções de compatibilidade do perfil: pastas do próprio Windows, sem config de
+// agente, mais fundas do que a busca alcança. Casa pelo destino porque o nome da junção é traduzido (History vira
+// Histórico no Windows em português).
+const COMPAT_TARGETS = new Set(["microsoft\\windows\\history", "microsoft\\windows\\inetcache"]);
 /** Teto de pastas (projetos + cadeias) listadas na conferência estreita, somando todas as raízes de estado. */
 export const CHAIN_SCAN_LIMIT = 2000;
 const TEMP_REL = /^(?:Packages[\\/][^\\/]+[\\/]LocalCache[\\/]Local[\\/])?Temp(?:[\\/]|$)/i;
@@ -121,8 +122,9 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
   };
   const isCompat = (path: string, r: string) => {
     if (!env.LOCALAPPDATA || !localReal) return false;
-    const target = COMPAT_JUNCTIONS[relative(env.LOCALAPPDATA, path).toLowerCase()];
-    return !!target && relative(localReal, r).toLowerCase().replace(/\//g, "\\") === target;
+    // só uma junção direto no Local, como as do Windows
+    const rel = relative(env.LOCALAPPDATA, path);
+    return !!rel && !/[\\/]/.test(rel) && COMPAT_TARGETS.has(relative(localReal, r).toLowerCase().replace(/\//g, "\\"));
   };
   const deferred: [string, string, string][] = [];
   type Pending = { path: string; protectedPath: boolean; base: string; followed?: boolean };

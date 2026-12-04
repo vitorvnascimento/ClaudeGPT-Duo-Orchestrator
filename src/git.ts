@@ -564,6 +564,22 @@ export function widens(mode: number, mask: number): boolean {
   return ((((mode & 0o100) ? 0o777 : 0o666) & ~mask) & ~mode & 0o777) !== 0;
 }
 
+export function nestedRoots(root: string, paths: string[]): string[] {
+  const gitAt = new Map<string, boolean>();
+  const nestedRoot = (rel: string): string | null => {
+    if (rel.endsWith("/")) return rel;
+    const parts = rel.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      const d = parts.slice(0, i).join("/");
+      let has = gitAt.get(d);
+      if (has === undefined) gitAt.set(d, has = existsSync(join(root, d, ".git")));
+      if (has) return `${d}/`;
+    }
+    return null;
+  };
+  return [...new Set(paths.map(nestedRoot).filter((d): d is string => d !== null))];
+}
+
 export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[]; maxBytes: number; excludePaths?: readonly string[] }): { ok: true; snapshot: string | null; copiedBytes: number } | { ok: false; error: string } {
   // Tudo é comparado com o commit da worktree (o capturado), não com o HEAD vivo do projeto: se ele já trocou, recusa
   // antes de ler qualquer conteúdo, e um HEAD que troque depois não muda a base dos diffs nem dos filtros.
@@ -585,19 +601,7 @@ export function worktreeSnapshot(root: string, wt: string, opts: { deny: string[
   // checkout; copiado, viraria parte do projeto. Recusa com o motivo em vez de escolher.
   // Dentro de uma pasta que o projeto já rastreia, o git não para no `.git` interno: lista os arquivos um a um, e um
   // rastreado alterado ali também mudaria o outro checkout. Por isso os dois lados passam pela conferência de ancestrais.
-  const gitAt = new Map<string, boolean>();
-  const nestedRoot = (rel: string): string | null => {
-    if (rel.endsWith("/")) return rel;
-    const parts = rel.split("/");
-    for (let i = 1; i < parts.length; i++) {
-      const d = parts.slice(0, i).join("/");
-      let has = gitAt.get(d);
-      if (has === undefined) gitAt.set(d, has = existsSync(join(root, d, ".git")));
-      if (has) return `${d}/`;
-    }
-    return null;
-  };
-  const nested = [...new Set([...trackedFiles, ...untrackedNames.names].filter(allowed).map(nestedRoot).filter((d): d is string => d !== null))];
+  const nested = nestedRoots(root, [...trackedFiles, ...untrackedNames.names].filter(allowed));
   if (nested.length) return { ok: false, error: `repositório aninhado não rastreado no checkout: ${nested.join(", ")}; o snapshot é recusado (registre-o como submódulo, ignore-o no .gitignore ou mova-o para fora)` };
   const newFiles = untrackedNames.names.filter((rel) => allowed(rel));
   let copiedBytes = 0;
@@ -930,7 +934,12 @@ export function worktreePatch(wt: string, base: string, exclude: string[] = [], 
     // Uma consulta por profundidade: com uma pasta e um caminho dentro dela juntos, o ls-tree lista a pasta inteira.
     const wanted = [...new Set(links.flatMap((l) => l.comps))], treeLinks = new Set<string>();
     const byDepth = new Map<number, string[]>();
-    for (const c of wanted) { const d = c.split("/").length; byDepth.set(d, [...(byDepth.get(d) ?? []), c]); }
+    for (const c of wanted) {
+      const depth = c.split("/").length;
+      const level = byDepth.get(depth);
+      if (level) level.push(c);
+      else byDepth.set(depth, [c]);
+    }
     for (const level of byDepth.values()) {
       for (let i = 0; i < level.length;) {
         const batch: string[] = [];

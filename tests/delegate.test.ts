@@ -3,8 +3,8 @@ import { tierRank } from "../src/orchestration/complexity.js";
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { isPidAlive } from "../src/adapters/process.js";
 import { applyTask, patchChangesGitlink, refreshInterrupted } from "../src/orchestration/control.js";
@@ -887,6 +887,30 @@ describe("preservação, verificação real e segredos", () => {
 });
 
 describe("worktree e base desatualizada", () => {
+  for (const link of [false, true]) it(`retomada confere a pasta-mãe da worktree (link=${link})`, { skip: !link && process.platform === "win32" }, async () => {
+    const s = setup();
+    const first = await run(s, baseRequest("claude", { isolation: "worktree" }), {
+      FAKE_REPORT: JSON.stringify({ status: "blocked", blockedReason: "Precisa de decisão do cérebro" }),
+    });
+    assert.equal(first.summary.state, "blocked", JSON.stringify(first.summary));
+    const t = task(s, first.summary.taskId);
+    const parent = dirname(t.worktree!);
+    if (process.platform !== "win32") chmodSync(parent, 0o755);
+    if (link) {
+      renameSync(parent, parent + "-original");
+      symlinkSync(parent + "-original", parent, process.platform === "win32" ? "junction" : "dir");
+    }
+    const resumed = await delegate({ cwd: s.root, resumeTaskId: t.taskId, env: { ...s.env, FAKE_WRITE: APP_EDIT }, authPaths: s.authPaths });
+    if (link) {
+      assert.equal(resumed.summary.state, "blocked", JSON.stringify(resumed.summary));
+      assert.match(String(resumed.summary.outcome), /pasta de estado .* é um link/);
+      if (process.platform !== "win32") assert.equal(statSync(parent + "-original").mode & 0o777, 0o755);
+    } else {
+      assert.equal(resumed.summary.state, "succeeded", JSON.stringify(resumed.summary));
+      assert.equal(statSync(parent).mode & 0o777, 0o700);
+    }
+  });
+
   it("patch de worktree é aplicado quando a base não mudou", async () => {
     const s = setup();
     const out = await run(s, baseRequest("claude", { isolation: "worktree" }), { FAKE_WRITE: APP_EDIT });
@@ -896,6 +920,19 @@ describe("worktree e base desatualizada", () => {
     assert.equal(applied.ok, true, applied.message);
     assert.match(s.read("src/app.ts"), /nova = 2/);
     assert.equal(applyTask(s.root, String(out.summary.taskId)).message, "patch já aplicado anteriormente; nada a fazer");
+  });
+
+  for (const marker of ["pasta", "arquivo"]) it(`apply recusa .git aninhado criado após o snapshot (${marker})`, async () => {
+    const s = setup();
+    const out = await run(s, baseRequest("claude", { isolation: "worktree" }), { FAKE_WRITE: APP_EDIT });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    if (marker === "pasta") mkdirSync(join(s.root, "src", ".git"));
+    else s.write("src/.git", "gitdir: ../.git/worktrees/exemplo\n");
+    const applied = applyTask(s.root, String(out.summary.taskId));
+    assert.equal(applied.ok, false, applied.message);
+    assert.match(applied.message, /repositório aninhado.*src\//);
+    assert.equal(s.read("src/app.ts"), "export const app = 1;\n");
+    assert.ok(!task(s, out.summary.taskId).applied);
   });
 
   it("patch sobre base desatualizada é rejeitado", async () => {

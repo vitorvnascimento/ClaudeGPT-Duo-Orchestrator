@@ -963,25 +963,24 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
 
   let execCwd = projectRoot;
   if (worktreeMode) {
-    const wt = task.worktree ?? join(store.base, "worktrees", task.taskId);
+    const parent = join(store.base, "worktrees");
+    const wt = task.worktree ?? join(parent, task.taskId);
+    if (relative(parent, dirname(wt))) return block(`a worktree salva está fora da pasta de worktrees: ${wt}`);
+    // Confere de cima para baixo para não seguir um link da pasta de estado.
+    for (const dir of [store.base, parent]) {
+      if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) return block(`a pasta de estado ${dir} é um link; remova o link antes de delegar`);
+    }
     // Worktree já registrada que sumiu (movida ou apagada): recriar trocaria a base da conversa e deixaria as edições
     // parciais de fora do patch. Bloqueia antes de mexer no snapshot ou iniciar o executor.
     if (task.worktree && !existsSync(wt)) return block(`a worktree da tarefa não está mais em ${wt} (movida ou apagada); devolva-a ao lugar ou comece uma tarefa nova`);
-    // Só uma worktree ainda não registrada é criada: a registrada só é conferida ou recusada (corrida com uma mudança).
+    // Uma tarefa antiga pode retomar sob uma pasta que perdeu o modo privado.
+    if (process.platform !== "win32") {
+      if (!task.worktree) mkdirSync(parent, { recursive: true, mode: 0o700 });
+      const fd = openSync(parent, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
+      try { fchmodSync(fd, 0o700); } finally { closeSync(fd); }
+    }
+    // Só uma worktree ainda não registrada é criada: a registrada só é conferida ou recusada.
     if (!task.worktree && !existsSync(wt)) {
-      // Pasta das worktrees só do dono: a cópia de um arquivo privado (modo, grupo ou pasta fechada na origem) não fica
-      // ao alcance de quem não lia a origem.
-      if (process.platform !== "win32") {
-        // Sem seguir link: uma pasta do estado que é link levaria o chmod para fora do projeto.
-        const parent = dirname(wt);
-        for (let dir = parent; dir.startsWith(projectRoot + sep); dir = dirname(dir)) {
-          try { if (lstatSync(dir).isSymbolicLink()) return block(`a pasta de estado ${dir} é um link; remova o link antes de delegar`); }
-          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-        }
-        mkdirSync(parent, { recursive: true, mode: 0o700 });
-        const fd = openSync(parent, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
-        try { fchmodSync(fd, 0o700); } finally { closeSync(fd); }
-      }
       const r = worktreeAdd(projectRoot, wt, task.base.head as string);
       if (!r.ok) return block(`falha ao criar worktree: ${redact(r.stderr.slice(0, 300))}`);
       const snapshot = worktreeSnapshot(projectRoot, wt, { excludePaths: ctx.excludePaths, deny: cfg.scope.deny, maxBytes: cfg.limits.maxSnapshotBytes });

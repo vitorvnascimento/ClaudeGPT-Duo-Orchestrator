@@ -2,6 +2,7 @@
 import { strict as assert } from "node:assert";
 import { chmodSync, chownSync, existsSync, linkSync, readlinkSync, statSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
@@ -31,6 +32,31 @@ describe("rollback do apply", () => {
     assert.deepEqual(rollbackApply(root, p), { restored: ["a.txt"], changed: ["b.txt", "c.txt"], lost: [] });
     assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "a0\n");
     assert.equal(readFileSync(join(root, "b.txt"), "utf8"), "edição do usuário\n");
+  });
+
+  for (const fail of [false, true]) it(`rollback prepara o blob em privado mesmo se o chmod falhar (falha=${fail})`, (t) => {
+    const root = repo(), rel = "arquivo.txt", abs = join(root, rel);
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(abs, "anterior");
+    const p = plan(root, [rel]);
+    rmSync(abs);
+    let publishedEarly: boolean | undefined;
+    const fs: typeof import("node:fs") = createRequire(import.meta.url)("node:fs");
+    const chmod = fs.fchmodSync;
+    const hook = t.mock.method(fs, "fchmodSync", (fd: number, mode: number) => {
+      publishedEarly = existsSync(abs);
+      if (!publishedEarly) writeFileSync(abs, "edição", { flag: "wx" });
+      if (fail) throw new Error("falha de chmod simulada");
+      chmod(fd, mode);
+    });
+    syncBuiltinESMExports();
+    try {
+      const result = rollbackApply(root, p);
+      assert.equal(publishedEarly, false, "destino visível antes de concluir o chmod");
+      assert.deepEqual(result, { restored: [], changed: fail ? [] : [rel], lost: fail ? [rel] : [] });
+      assert.equal(readFileSync(abs, "utf8"), "edição");
+      assert.deepEqual(fs.readdirSync(root).sort(), [".git", rel]);
+    } finally { hook.mock.restore(); syncBuiltinESMExports(); }
   });
 
   it("a new file and a mode change are reported, never removed or undone", posix, () => {

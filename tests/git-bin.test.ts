@@ -8,6 +8,7 @@ import { after, before, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { LOCAL_GIT_ENV, findGit, git, gitEnv, isLinkedWorktree, noHooks, repoRoot, worktreeAdd, worktreePatch, worktreeSnapshot, patchTouchesLink } from "../src/git.js";
+import { makeSandbox } from "./helpers.js";
 import { childEnv } from "../src/permissions/auth.js";
 
 // GIT_CONFIG, GIT_DIR etc. herdados de quem roda a suíte desviariam o git da preparação para fora dos repositórios
@@ -498,6 +499,32 @@ it("com core.symlinks=false, o destino de um link rastreado editado como arquivo
     assert.equal(via.ok, false, via.patch);
     assert.match(String(via.error), /link simbólico que aponta para fora.*\bl\b/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("agrupa componentes da mesma profundidade com trabalho linear", (t) => {
+  const s = makeSandbox();
+  t.after(() => s.cleanup());
+  const comps = Array.from({ length: 48 }, (_, i) => `nivel-${i}`);
+  // Link no índice, texto no disco: funciona também no Windows sem privilégio de symlink.
+  s.git("config", "core.symlinks", "false");
+  const blob = s.git("rev-parse", "HEAD:README.md").trim();
+  s.git("update-index", "--add", "--cacheinfo", `120000,${blob},elo`);
+  s.git("commit", "-qm", "link");
+  s.write("elo", comps.join("/../"));
+
+  // Conta as travessias dos prefixos da lista, sem depender do relógio ou do custo do git.
+  const iterate = Array.prototype[Symbol.iterator];
+  let visits = 0;
+  Array.prototype[Symbol.iterator] = function () {
+    if (this[0] === comps[0] && this.length < comps.length) visits += this.length;
+    return iterate.call(this);
+  };
+  try {
+    const out = worktreePatch(s.root, "HEAD");
+    assert.ok(out.ok, out.error);
+    assert.deepEqual(out.linkComponents, comps);
+    assert.ok(visits <= 2 * comps.length, `${visits} componentes percorridos para ${comps.length} caminhos`);
+  } finally { Array.prototype[Symbol.iterator] = iterate; }
 });
 
 it("link válido numa árvore grande (listagem inteira passaria do limite de saída) gera o patch", { skip: process.platform === "win32" }, () => {

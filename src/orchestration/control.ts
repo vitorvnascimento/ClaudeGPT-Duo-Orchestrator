@@ -1,12 +1,12 @@
 // Comandos de controle determinísticos: cancelamento, integração de worktree, decisões e detecção de interrupção.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, fchmodSync, fchownSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fchownSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, isPidTreeAlive, killPidTree, runQuick } from "../adapters/process.js";
 import { loadConfig } from "../config.js";
-import { captureState, componentsAreReal, git, gitBin, gitEnv, gitFilterHit, patchTouchesLink, widens, regroups, newGids, objectAccess, objectExposes, reachableRead, hashPath, headCommit, patchPaths, repoRoot } from "../git.js";
+import { captureState, componentsAreReal, git, gitBin, gitEnv, gitFilterHit, patchTouchesLink, widens, regroups, newGids, objectAccess, objectExposes, reachableRead, hashPath, headCommit, nestedRoots, patchPaths, repoRoot } from "../git.js";
 import { redact } from "../redact.js";
 import { inScope, isDenied, validateScope } from "../permissions/scope.js";
 import { TRANSITIONS, canTransition, isTerminal, transition } from "../state/machine.js";
@@ -436,6 +436,19 @@ export function parentModes(root: string, rels: string[]): Map<string, DirMeta> 
   return out;
 }
 
+function publishBlob(tmp: string, abs: string): boolean {
+  try { linkSync(tmp, abs); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") return false;
+    if (process.platform !== "win32") throw error;
+    // Sem hard link no volume, resta uma janela entre conferir a ausência e renomear.
+    if (lstatSync(abs, { throwIfNoEntry: false })) return false;
+    renameSync(tmp, abs);
+  }
+  return true;
+}
+
 /**
  * Depois de um git apply que falhou no meio. Ele remove os originais antes de recriá-los, então um arquivo que não se
  * substitui (aberto sem compartilhar exclusão no Windows, disco cheio) deixaria os outros apagados. Só volta o que
@@ -458,19 +471,24 @@ export function rollbackApply(root: string, plan: Planned[]): { restored: string
       const abs = join(dir, basename(p.abs));
       if (b.link !== undefined) symlinkSync(b.link, abs);
       else {
-        // fechado até dono e grupo voltarem; sem isso o arquivo criado agora sai (é só dele) e o caminho é relatado
-        const fd = openSync(abs, "wx", 0o600);
+        // O nome final só aparece depois de o blob, o dono e o modo estarem prontos.
+        const tmp = join(dir, `.duo-rollback-${randomUUID()}`);
+        const fd = openSync(tmp, "wx", 0o600);
+        let published: boolean;
         try {
-          if (b.uid !== undefined && b.gid !== undefined) {
-            const f = fstatSync(fd);
-            if (f.uid !== b.uid || f.gid !== b.gid) fchownSync(fd, b.uid, b.gid);
-          }
-          // sem refs/replace: o id é dos bytes guardados, não de um substituto
-          const r = spawnSync(gitBin(), ["--no-replace-objects", "cat-file", "blob", b.id], { cwd: root, env: gitEnv(), stdio: ["ignore", fd, "pipe"], timeout: 120_000, windowsHide: true });
-          if (r.status !== 0) throw new Error(String(r.stderr));
-          fchmodSync(fd, b.mode & 0o7777);
-        } catch (error) { closeSync(fd); rmSync(abs, { force: true }); throw error; }
-        closeSync(fd);
+          try {
+            // Sem refs/replace: o id é dos bytes guardados, não de um substituto.
+            const r = spawnSync(gitBin(), ["--no-replace-objects", "cat-file", "blob", b.id], { cwd: root, env: gitEnv(), stdio: ["ignore", fd, "pipe"], timeout: 120_000, windowsHide: true });
+            if (r.status !== 0) throw new Error(String(r.stderr));
+            if (b.uid !== undefined && b.gid !== undefined) {
+              const f = fstatSync(fd);
+              if (f.uid !== b.uid || f.gid !== b.gid) fchownSync(fd, b.uid, b.gid);
+            }
+            fchmodSync(fd, b.mode & 0o7777);
+          } finally { closeSync(fd); }
+          published = publishBlob(tmp, abs);
+        } finally { rmSync(tmp, { force: true }); }
+        if (!published) { changed.push(p.rel); continue; }
       }
       restored.push(p.rel);
     } catch { lost.push(p.rel); }
@@ -538,6 +556,12 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
   // A política vale na hora do apply: um caminho que saiu do escopo ou passou a ser negado recusa o patch inteiro.
   const unauthorized = patchFiles.filter((rel) => !inScope(rel, scope.entries) || isDenied(rel, cfg.scope.deny) !== null);
   if (unauthorized.length) return { ok: false, message: `o patch mexe em caminhos que a política atual não autoriza (fora do escopo ou negados): ${redact(unauthorized.join(", "))}; nada foi aplicado` };
+  const nestedRefusal = () => {
+    const nested = nestedRoots(projectRoot, patchFiles);
+    return nested.length ? { ok: false, message: `o patch entra em repositório aninhado: ${redact(nested.join(", "))}; nada foi aplicado` } : null;
+  };
+  const nested = nestedRefusal();
+  if (nested) return nested;
   const driftOf = () => patchFiles.filter((rel) => hashPath(join(projectRoot, rel)) !== (hashes[rel] ?? null));
   const drift = driftOf();
   if (drift.length) return { ok: false, message: `arquivos do patch mudaram desde a base: ${redact(drift.join(", "))}. Rejeitado para não sobrescrever alterações.` };
@@ -621,6 +645,9 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
       back.lost.length ? ` Não voltaram: ${list(back.lost)}.` : "",
     ].join("") || " Os arquivos do patch ficaram como estavam.";
   };
+  // Outro checkout pode ter surgido enquanto o backup e o --check rodavam.
+  const lateNested = nestedRefusal();
+  if (lateNested) return lateNested;
   const applied = git(projectRoot, [...modeArgs, "apply", ...wsArgs, "-"], 60_000, patchBytes);
   if (!applied.ok) return { ok: false, message: `git apply falhou: ${applied.stderr.slice(0, 400)}${recover()}` };
   // Saída 0 não prova o apply inteiro: o git só avisa quando não consegue apagar um arquivo (aberto no Windows, imutável).

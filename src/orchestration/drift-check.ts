@@ -30,8 +30,9 @@ const EXEC_ALIAS_REL = /^Microsoft[\\/]WindowsApps[\\/].*\.exe$/i;
 // cada projeto ou sobra de execução com "gemini" no nome viraria raiz (centenas, e minutos por varredura).
 // Estado do duo (o real ou o de um pacote MSIX): fora da busca ampla, coberto só pela conferência estreita das cadeias.
 const STATE_REL = /^(?:Packages[\\/][^\\/]+[\\/]LocalCache[\\/]Local[\\/])?duo[\\/]gemini-state(?:[\\/]|$)/i;
-// Pastas do Windows sob o Local que as junções de compatibilidade do perfil apontam (History, INetCache).
-const OS_REL = /^Microsoft[\\/]Windows[\\/]/i;
+// Junções de compatibilidade do perfil no Local (nome em minúsculas -> destino relativo ao Local): pastas do próprio
+// Windows, sem config de agente, mais fundas do que a busca alcança.
+const COMPAT_JUNCTIONS: Record<string, string> = { "history": "microsoft\\windows\\history", "temporary internet files": "microsoft\\windows\\inetcache" };
 /** Teto de pastas (projetos + cadeias) listadas na conferência estreita, somando todas as raízes de estado. */
 export const CHAIN_SCAN_LIMIT = 2000;
 const TEMP_REL = /^(?:Packages[\\/][^\\/]+[\\/]LocalCache[\\/]Local[\\/])?Temp(?:[\\/]|$)/i;
@@ -98,21 +99,32 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
       // pastas fora da busca (próprias, Temp): uma junção para dentro delas não é coberta
       // junção para dentro de um estado do duo: a busca não desce ali, e as cadeias só têm três arquivos conferidos
       if (!bases.some(b => under(r, b)) || ownReal.some(o => under(r, o)) || isTemp(r, localReal) || (!!localReal && STATE_REL.test(relative(localReal, r)))) return false;
-      // A busca para em CONFIG_SCAN_LEVELS: o destino só está coberto se a busca o alcança pelo caminho físico pelo
+      if (linkLevel === undefined) return false;
+      const key = join(realpathSync.native(dirname(path)), basename(path));
+      // A busca para em CONFIG_SCAN_LEVELS: o destino só está coberto se alguma base o alcança pelo caminho físico pelo
       // menos tão raso quanto pela junção (o que aparece n níveis abaixo da junção está n níveis abaixo do destino).
-      const pair = basePairs.find(([, real]) => under(r, real));
-      if (!pair || linkLevel === undefined) return false;
-      // Exceção: as junções de compatibilidade do Windows (History, Temporary Internet Files) levam a pastas do próprio
-      // sistema sob Local\Microsoft\Windows, sem config de agente.
-      if (r !== pair[1] && !(!!localReal && OS_REL.test(relative(localReal, r)))) {
-        const at = place(pair[0], join(pair[0], relative(pair[1], r)));
-        if (!at.descend || at.level === undefined || at.level > linkLevel) return false;
-      }
-      // chave pela pasta-mãe canônica: a mesma junção com a base escrita de outro jeito (c:\ ou C:\) é a mesma entrada
-      links[join(realpathSync.native(dirname(path)), basename(path))] = r;
+      // Exceção exata: as junções de compatibilidade do perfil (par nome/destino conhecido no Local).
+      if (isCompat(path, r) || basePairs.some(([b, real]) => { const l = reach(b, real, r); return l !== undefined && l <= linkLevel; })) { links[key] = r; return true; }
+      // Ainda pode estar dentro de uma raiz lida por inteiro: decidido no fim, com as raízes conhecidas.
+      deferred.push([path, key, r]);
       return true;
     } catch { return false; }
   };
+  // Nível em que a busca alcança `r` pela base, conferindo cada ancestral (um pai que a busca não percorre esconde o resto).
+  const reach = (base: string, real: string, r: string): number | undefined => {
+    if (r === real) return 0;
+    if (!under(r, real)) return undefined;
+    const parts = relative(real, r).split(/[\\/]/);
+    for (let i = 1; i < parts.length; i++) if (!place(base, join(base, ...parts.slice(0, i))).descend) return undefined;
+    const at = place(base, join(base, ...parts));
+    return at.descend ? at.level : undefined;
+  };
+  const isCompat = (path: string, r: string) => {
+    if (!env.LOCALAPPDATA || !localReal) return false;
+    const target = COMPAT_JUNCTIONS[relative(env.LOCALAPPDATA, path).toLowerCase()];
+    return !!target && relative(localReal, r).toLowerCase().replace(/\//g, "\\") === target;
+  };
+  const deferred: [string, string, string][] = [];
   type Pending = { path: string; protectedPath: boolean; base: string; followed?: boolean };
   // Onde a entrada fica em relação à base: se o nome conta (match), se a busca desce nela e se é o LocalCache de um
   // pacote MSIX trocado por junção (seguido, com o destino gravado em `links`).
@@ -129,6 +141,8 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
       if (parts.length <= 2) return { match: false, descend: true };
       if (parts.length === 3) return /^LocalCache$/i.test(parts[2]!) ? { match: false, descend: true, follow: true } : { match: false, descend: false };
       if (parts.length === 4) return { match: false, descend: /^(Local|Roaming|LocalLow)$/i.test(parts[3]!), level: 0 };
+      // mais fundo só dentro de LocalCache\<Local|Roaming|LocalLow> (o resto do pacote nunca é percorrido)
+      if (!/^LocalCache$/i.test(parts[2]!) || !/^(Local|Roaming|LocalLow)$/i.test(parts[3]!)) return { match: false, descend: false };
       level = parts.length - 4;
     }
     return { match: true, descend: level < CONFIG_SCAN_LEVELS, level };
@@ -216,8 +230,17 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
   // Junção aceita cujo destino físico cai num estado do duo (ex.: LocalCache de pacote trocado por junção, que o
   // padrão de caminho não reconhece): a busca não desce ali e as cadeias só têm três arquivos conferidos.
   for (const [at, r] of Object.entries(links)) if ([...states].some(st => under(r, st))) errors.push(`${at}: junção para dentro do estado do duo`);
+  // LocalCache seguido trocado de destino durante a busca: as raízes achadas por ele não são as do destino gravado.
+  for (const [l, p] of followedTo) { try { if (realpathSync.native(l) !== p) errors.push(`${l}: pasta redirecionada durante a busca de config`); } catch (e) { errors.push(`${l}: ${errCode(e)}`); } }
   const physical = (p: string) => { const f = followedTo.find(([l]) => p === l || p.startsWith(l + sep)); return f ? f[1] + p.slice(f[0].length) : p; };
-  return { roots: [...new Set([...roots].map(physical))].sort(), errors, links, states: [...states].sort() };
+  const found = [...new Set([...roots].map(physical))].sort();
+  const foundReal = found.map(p => { try { return realpathSync.native(p); } catch { return p; } });
+  // destino fundo dentro de uma raiz achada: o retrato lê a raiz inteira, então está coberto
+  for (const [path, key, r] of deferred) {
+    if (foundReal.some(f => under(r, f))) links[key] = r;
+    else errors.push(`${path}: pasta redirecionada na busca de config`);
+  }
+  return { roots: found, errors, links, states: [...states].sort() };
 }
 
 /** Identidade do checkout no disco (caixa e separador canônicos, C:\repo = c:/repo); sem a pasta, só a grafia

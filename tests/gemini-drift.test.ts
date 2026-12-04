@@ -1212,9 +1212,28 @@ it("F5: junção aceita só se o destino está ao alcance da busca pelo caminho 
   // nível lógico 2 -> nível físico 1: tudo que a junção expõe a busca já vê mais raso
   const perto = join(env.LOCALAPPDATA, "Editor", "Perto");
   symlinkSync(raso, perto, kind);
+  // pasta de pacote que a busca nunca percorre (LocalState), mesmo rasa depois do recomeço de nível: não coberta
+  const pkgFundo = join(env.LOCALAPPDATA, "Packages", "Pkg", "LocalState", "data", "child");
+  mkdirSync(pkgFundo, { recursive: true });
+  const pkgLink = join(env.LOCALAPPDATA, "Editor", "Pacote");
+  symlinkSync(pkgFundo, pkgLink, kind);
+  // Microsoft\Windows só vale para as junções de compatibilidade conhecidas (nome e destino)
+  const osFundo = join(env.LOCALAPPDATA, "Microsoft", "Windows", "Fundo", "x");
+  mkdirSync(osFundo, { recursive: true });
+  const osLink = join(env.LOCALAPPDATA, "Outro");
+  symlinkSync(osFundo, osLink, kind);
+  // destino fundo dentro de uma raiz achada (lida por inteiro no retrato): coberto
+  const perfis = join(env.LOCALAPPDATA, "Gemini", "profiles", "a");
+  mkdirSync(perfis, { recursive: true });
+  const perfisLink = join(env.LOCALAPPDATA, "Perfis");
+  symlinkSync(perfis, perfisLink, kind);
   const found = geminiConfigRoots(env);
   assert.ok(found.errors.some(e => e.includes(longe)), JSON.stringify(found.errors));
   assert.ok(!found.errors.some(e => e.includes(perto)), JSON.stringify(found.errors));
+  assert.ok(found.errors.some(e => e.includes(pkgLink)), JSON.stringify(found.errors));
+  assert.ok(found.errors.some(e => e.includes(osLink)), JSON.stringify(found.errors));
+  assert.ok(!found.errors.some(e => e.includes(perfisLink)), JSON.stringify(found.errors));
+  assert.ok(found.roots.includes(join(env.LOCALAPPDATA, "Gemini")), JSON.stringify(found.roots));
 });
 
 it("F5: duo\\gemini-state fica fora da busca no Local real e no Local de qualquer pacote MSIX (pasta física distinta)", () => {

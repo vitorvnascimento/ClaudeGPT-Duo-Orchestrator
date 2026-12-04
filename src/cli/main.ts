@@ -181,8 +181,8 @@ async function main(argv: string[]): Promise<number> {
       const apply = args.flags.apply === true;
       const npm = npmCommand(), prefix = globalPrefix();
       const plan = updatePlan(apply, npm, prefix, latest.tarballUrl);
-      if (!plan.run) {
         const shell = process.platform === "win32" ? " no PowerShell" : "";
+      if (!plan.run) {
         const how = apply
           ? `Não deu para confirmar a instalação global ativa (clone, link, dependência de projeto ou npm fora do padrão). Rode${shell}: ${plan.manual}`
           : npm && prefix ? `Para instalar: duo update --apply\n  (equivale a,${shell || " no shell"}: ${plan.manual})` : `Para instalar, rode${shell}: ${plan.manual}`;
@@ -191,7 +191,7 @@ async function main(argv: string[]): Promise<number> {
       }
       print(`Instalando duo ${latest.version} a partir de ${latest.tarballUrl} ...`);
       const r = spawnSync(plan.run.cmd, plan.run.args, { stdio: "inherit", shell: false, env: installerEnv() });
-      if (r.status !== 0) throw new Error(`npm install falhou (código ${r.status ?? r.error?.message}); tente: ${plan.manual}`);
+      if (r.status !== 0) throw new Error(`npm install falhou (código ${r.status ?? r.error?.message}); tente${shell}: ${plan.manual}`);
       print(`duo atualizado para ${latest.version}.${process.platform === "win32" ? " Abra um terminal novo antes de usar o duo de novo." : ""}`);
       return 0;
     }

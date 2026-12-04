@@ -208,13 +208,14 @@ describe("aviso de nova versão", () => {
       mkdirSync(join(pkg, "dist", "src", "cli"), { recursive: true });
       writeFileSync(join(pkg, "dist", "src", "cli", "main.js"), "");
       if (process.platform === "win32") {
-        assert.equal(launcherOwnedBy(dir, pkg, "win32"), false);
+        const local = join(dir, "node_modules", "duo-orchestrator");
+        assert.equal(launcherOwnedBy(dir, local, "win32"), false);
         writeFileSync(join(dir, "duo.cmd"), '"%_prog%" "%dp0%\\node_modules\\other\\cli.js" %*');
-        assert.equal(launcherOwnedBy(dir, pkg, "win32"), false);
+        assert.equal(launcherOwnedBy(dir, local, "win32"), false);
         writeFileSync(join(dir, "duo.cmd"), '"%_prog%" "D:\\tools\\node_modules\\duo-orchestrator\\dist\\src\\cli\\main.js" %*');
-        assert.equal(launcherOwnedBy(dir, pkg, "win32"), false);
+        assert.equal(launcherOwnedBy(dir, local, "win32"), false);
         writeFileSync(join(dir, "duo.cmd"), '"%_prog%" "%dp0%\\node_modules\\duo-orchestrator\\dist\\src\\cli\\main.js" %*');
-        assert.equal(launcherOwnedBy(dir, join(dir, "node_modules", "duo-orchestrator"), "win32"), true);
+        assert.equal(launcherOwnedBy(dir, local, "win32"), true);
         assert.equal(launcherOwnedBy(dir, pkg, "win32"), false);
       } else {
         assert.equal(launcherOwnedBy(dir, pkg, process.platform), false);
@@ -244,6 +245,7 @@ describe("aviso de nova versão", () => {
     assert.equal(noPrefix.manual, `npm install -g --ignore-scripts ${url}`);
     assert.equal(updatePlan(true, null, "C:\\Tools\\R&D", url, "win32").manual, `npm install -g --ignore-scripts --prefix 'C:\\Tools\\R&D' ${url}`);
     assert.equal(updatePlan(true, null, "C:\\a\\$team\\%TEMP%\\it's", url, "win32").manual, `npm install -g --ignore-scripts --prefix 'C:\\a\\$team\\%TEMP%\\it''s' ${url}`);
+    assert.equal(updatePlan(true, null, "C:\\Users\\O\u2019Brien\\npm", url, "win32").manual, `npm install -g --ignore-scripts --prefix 'C:\\Users\\O\u2019\u2019Brien\\npm' ${url}`);
     assert.equal(updatePlan(true, null, "/opt/team\\tools", url, "darwin").manual, `npm install -g --ignore-scripts --prefix '/opt/team\\tools' ${url}`);
     assert.equal(updatePlan(true, null, "/opt/it's $HOME", url, "darwin").manual, `npm install -g --ignore-scripts --prefix '/opt/it'\\''s $HOME' ${url}`);
   });

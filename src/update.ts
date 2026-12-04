@@ -238,7 +238,8 @@ export function launcherOwnedBy(prefix: string, pkg: string, platform: NodeJS.Pl
 /** Argumento literal para colar no shell da plataforma: PowerShell no Windows, sh no POSIX; ambos com aspas simples. */
 function shellArg(a: string, platform: NodeJS.Platform): string {
   if ((platform === "win32" ? /^[\w.:\\/@+=,-]+$/ : /^[\w.:/@+=,-]+$/).test(a)) return a;
-  return platform === "win32" ? `'${a.replace(/'/g, "''")}'` : `'${a.replace(/'/g, "'\\''")}'`;
+  // O PowerShell também fecha aspas simples com ‘ ’ ‚ ‛: cada uma é dobrada, como a ASCII.
+  return platform === "win32" ? `'${a.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'` : `'${a.replace(/'/g, "'\\''")}'`;
 }
 
 /**

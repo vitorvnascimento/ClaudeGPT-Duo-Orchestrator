@@ -59,6 +59,48 @@ describe("rollback do apply", () => {
     } finally { hook.mock.restore(); syncBuiltinESMExports(); }
   });
 
+  for (const editor of [false, true]) it(`sem hard link no Windows, a cópia exclusiva nunca substitui o destino (editor=${editor})`, (t) => {
+    const root = repo(), rel = "arquivo.txt", abs = join(root, rel);
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(abs, "anterior");
+    const p = plan(root, [rel]);
+    rmSync(abs);
+    const fs: typeof import("node:fs") = createRequire(import.meta.url)("node:fs");
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    // O editor grava logo depois de qualquer conferência de ausência, antes da publicação.
+    let armed = false;
+    const edit = () => { if (armed && editor) { armed = false; writeFileSync(abs, "edição", { flag: "wx" }); } };
+    const lstat = fs.lstatSync, copy = fs.copyFileSync;
+    const hooks = [
+      t.mock.method(fs, "linkSync", () => { armed = true; throw Object.assign(new Error("sem hard link"), { code: "EPERM" }); }),
+      t.mock.method(fs, "lstatSync", ((path: string, opts?: object) => { const r = lstat(path, opts as never); if (path === abs) edit(); return r; }) as typeof fs.lstatSync),
+      t.mock.method(fs, "copyFileSync", (src: string, dest: string, mode?: number) => { edit(); copy(src, dest, mode); }),
+    ];
+    syncBuiltinESMExports();
+    try {
+      const result = rollbackApply(root, p);
+      assert.deepEqual(result, { restored: editor ? [] : [rel], changed: editor ? [rel] : [], lost: [] });
+      assert.equal(readFileSync(abs, "utf8"), editor ? "edição" : "anterior");
+      assert.deepEqual(fs.readdirSync(root).sort(), [".git", rel]);
+    } finally { for (const h of hooks) h.mock.restore(); Object.defineProperty(process, "platform", platform); syncBuiltinESMExports(); }
+  });
+
+  it("falha ao limpar o temporário não muda o que voltou", (t) => {
+    const root = repo(), rel = "arquivo.txt", abs = join(root, rel);
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(abs, "anterior");
+    const p = plan(root, [rel]);
+    rmSync(abs);
+    const fs: typeof import("node:fs") = createRequire(import.meta.url)("node:fs");
+    const hook = t.mock.method(fs, "rmSync", () => { throw Object.assign(new Error("preso pelo indexador"), { code: "EBUSY" }); });
+    syncBuiltinESMExports();
+    let result;
+    try { result = rollbackApply(root, p); } finally { hook.mock.restore(); syncBuiltinESMExports(); }
+    assert.deepEqual(result, { restored: [rel], changed: [], lost: [] });
+    assert.equal(readFileSync(abs, "utf8"), "anterior");
+  });
+
   it("a new file and a mode change are reported, never removed or undone", posix, () => {
     const root = repo();
     writeFileSync(join(root, "run.sh"), "echo\n"); chmodSync(join(root, "run.sh"), 0o644);

@@ -911,6 +911,21 @@ describe("worktree e base desatualizada", () => {
     }
   });
 
+  it("retomada com a pasta de worktrees ilegível bloqueia com o motivo", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+    const s = setup();
+    const first = await run(s, baseRequest("claude", { isolation: "worktree" }), {
+      FAKE_REPORT: JSON.stringify({ status: "blocked", blockedReason: "Precisa de decisão do cérebro" }),
+    });
+    const t = task(s, first.summary.taskId);
+    const parent = dirname(t.worktree!);
+    chmodSync(parent, 0o300);
+    try {
+      const resumed = await delegate({ cwd: s.root, resumeTaskId: t.taskId, env: { ...s.env, FAKE_WRITE: APP_EDIT }, authPaths: s.authPaths });
+      assert.equal(resumed.summary.state, "blocked", JSON.stringify(resumed.summary));
+      assert.match(String(resumed.summary.outcome), /pasta de worktrees .* só do dono \(EACCES\)/);
+    } finally { chmodSync(parent, 0o700); }
+  });
+
   it("patch de worktree é aplicado quando a base não mudou", async () => {
     const s = setup();
     const out = await run(s, baseRequest("claude", { isolation: "worktree" }), { FAKE_WRITE: APP_EDIT });

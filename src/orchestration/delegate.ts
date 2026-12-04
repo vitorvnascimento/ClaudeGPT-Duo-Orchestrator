@@ -976,8 +976,12 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     // Uma tarefa antiga pode retomar sob uma pasta que perdeu o modo privado.
     if (process.platform !== "win32") {
       if (!task.worktree) mkdirSync(parent, { recursive: true, mode: 0o700 });
-      const fd = openSync(parent, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
-      try { fchmodSync(fd, 0o700); } finally { closeSync(fd); }
+      try {
+        const fd = openSync(parent, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
+        try { fchmodSync(fd, 0o700); } finally { closeSync(fd); }
+      } catch (error) {
+        return block(`não foi possível manter a pasta de worktrees ${parent} só do dono (${(error as NodeJS.ErrnoException).code ?? String(error)}); ajuste a permissão (chmod 700) e tente de novo`);
+      }
     }
     // Só uma worktree ainda não registrada é criada: a registrada só é conferida ou recusada.
     if (!task.worktree && !existsSync(wt)) {

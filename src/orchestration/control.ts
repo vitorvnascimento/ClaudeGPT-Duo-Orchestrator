@@ -1,7 +1,7 @@
 // Comandos de controle determinísticos: cancelamento, integração de worktree, decisões e detecção de interrupção.
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, fchmodSync, fchownSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { closeSync, constants, copyFileSync, fchmodSync, fchownSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chainStatePath, removeChainStateSafe, type ChainClass } from "../state/gemini-state.js";
 import { isPidAlive, isPidTreeAlive, killPidTree, runQuick } from "../adapters/process.js";
@@ -11,7 +11,7 @@ import { redact } from "../redact.js";
 import { inScope, isDenied, validateScope } from "../permissions/scope.js";
 import { TRANSITIONS, canTransition, isTerminal, transition } from "../state/machine.js";
 import { recoverSlotsLocked, withAdmission } from "../state/slots.js";
-import { present, Store } from "../state/store.js";
+import { present, removeWithRetry, Store } from "../state/store.js";
 import { driftNeedsSettling, driftOutstanding, executorMaybeAlive, finishDrift, recordChildExit, childSignalable } from "./drift-check.js";
 import type { Task } from "../state/types.js";
 
@@ -442,9 +442,9 @@ function publishBlob(tmp: string, abs: string): boolean {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "EEXIST") return false;
     if (process.platform !== "win32") throw error;
-    // Sem hard link no volume, resta uma janela entre conferir a ausência e renomear.
-    if (lstatSync(abs, { throwIfNoEntry: false })) return false;
-    renameSync(tmp, abs);
+    // Sem hard link no volume: a cópia exclusiva nunca substitui um arquivo que apareceu no caminho.
+    try { copyFileSync(tmp, abs, constants.COPYFILE_EXCL); }
+    catch (copyError) { if ((copyError as NodeJS.ErrnoException).code === "EEXIST") return false; throw copyError; }
   }
   return true;
 }
@@ -487,7 +487,7 @@ export function rollbackApply(root: string, plan: Planned[]): { restored: string
             fchmodSync(fd, b.mode & 0o7777);
           } finally { closeSync(fd); }
           published = publishBlob(tmp, abs);
-        } finally { rmSync(tmp, { force: true }); }
+        } finally { try { removeWithRetry(tmp); } catch { /* temporário órfão: não muda o que voltou */ } }
         if (!published) { changed.push(p.rel); continue; }
       }
       restored.push(p.rel);

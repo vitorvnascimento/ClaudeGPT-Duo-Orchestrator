@@ -47,8 +47,8 @@ export const CONFIG_SCAN_LEVELS = 4;
  * Raízes de config reais do agy (F5), do ambiente original (antes do perfil privado): %USERPROFILE%\.gemini, as
  * pastas-ponto do perfil e os nomes de agente em qualquer nível de AppData, até os limites da descoberta.
  */
-export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], budget = CONFIG_SCAN_BUDGET): { roots: string[]; errors: string[]; links: Record<string, string> } {
-  const roots = new Set<string>(), errors: string[] = [];
+export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], budget = CONFIG_SCAN_BUDGET): { roots: string[]; errors: string[]; links: Record<string, string>; states: string[] } {
+  const roots = new Set<string>(), errors: string[] = [], states = new Set<string>();
   const links: Record<string, string> = Object.create(null) as Record<string, string>;
   // O MSIX pode dar dois caminhos à mesma pasta. Só as pastas próprias ficam de fora, por identidade.
   const id = (p: string) => { const st = lstatSync(p, { bigint: true }); return st.ino ? `${st.dev}:${st.ino}` : resolve(p); };
@@ -96,9 +96,13 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
   type Pending = { path: string; protectedPath: boolean; base: string; followed?: boolean };
   // Onde a entrada fica em relação à base: se o nome conta (match), se a busca desce nela e se é o LocalCache de um
   // pacote MSIX trocado por junção (seguido, com o destino gravado em `links`).
-  const place = (base: string, path: string): { match: boolean; descend: boolean; follow?: boolean } => {
+  const place = (base: string, path: string): { match: boolean; descend: boolean; follow?: boolean; state?: boolean } => {
     const parts = relative(base, path).split(/[\\/]/);
     let level = parts.length;
+    // Estado privado do duo (duo\gemini-state) sob um Local, o real ou o de um pacote MSIX (que pode ser outra pasta
+    // física, de um duo lançado pelo app empacotado): HOMEs do agy, fora da busca.
+    const local = base === env.LOCALAPPDATA ? (/^Packages$/i.test(parts[0]!) ? (/^Local$/i.test(parts[3] ?? "") ? 4 : -1) : 0) : -1;
+    if (local >= 0 && parts.length === local + 2 && /^duo$/i.test(parts[local]!) && /^gemini-state$/i.test(parts[local + 1]!)) return { match: false, descend: false, state: true };
     if (base === env.LOCALAPPDATA && /^Packages$/i.test(parts[0]!)) {
       // Pacote MSIX: só LocalCache\<Local|Roaming|LocalLow>, onde o Windows põe o AppData virtualizado dos processos do
       // pacote (e do agy lançado por eles); ali o nível recomeça. O resto do pacote (AC, LocalState...) fica de fora.
@@ -126,6 +130,12 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
           if (depth === 0) yield; // intercala as bases, mesmo com milhares de entradas diretas em uma delas
           const path = join(dir, entry.name);
           const at = protectedParent || profile ? { match: true, descend: true } : place(base, path);
+          if ("state" in at && at.state) {
+            // fora da busca ampla, mas devolvida (pelo caminho físico) para a conferência estreita das cadeias
+            if (entry.isSymbolicLink()) errors.push(`${path}: pasta de estado do duo redirecionada`);
+            else try { states.add(realpathSync.native(path)); } catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); }
+            continue;
+          }
           if (!at.match && !at.descend) continue;
           const protectedPath = protectedParent || (at.match && (profile ? F5_DOT : F5_APP).test(entry.name));
           if (profile && !protectedPath) continue;
@@ -183,7 +193,7 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
     walk(path, 1, protectedPath, false, subs, base).next(); // fora da base não há pausa: uma chamada lista a pasta inteira
     for (const sub of subs.reverse()) stack.push({ ...sub, first: false });
   }
-  return { roots: [...roots].sort(), errors, links };
+  return { roots: [...roots].sort(), errors, links, states: [...states].sort() };
 }
 
 /** Identidade do checkout no disco (caixa e separador canônicos, C:\repo = c:/repo); sem a pasta, só a grafia
@@ -208,10 +218,42 @@ export function driftCheckouts(projectRoot: string, ownWorktree: string | null):
   return { checkouts, errors };
 }
 
+/** Arquivos que decidem o próximo lançamento de cada cadeia (owner.json e a config do agy no HOME), um punhado por
+ * cadeia: o estado inteiro fica fora da busca, mas envenenar a config de outra cadeia apareceria aqui. Links não são
+ * seguidos; o HOME desta tarefa entra só com o owner.json (o agy dela escreve ali durante a tentativa). */
+export function chainConfigFiles(stateRoots: string[], ownChainDir?: string): { files: string[]; errors: string[] } {
+  const files: string[] = [], errors: string[] = [];
+  const same = (a: string, b?: string) => { if (!b) return false; if (resolve(a) === resolve(b)) return true; try { return realpathSync(a) === realpathSync(b); } catch { return false; } };
+  // Subpastas reais; uma que some entre a listagem e o lstat (apply/prune concorrente) sai sozinha, sem levar as irmãs.
+  const dirs = (d: string): string[] => {
+    let names: string[];
+    try { names = readdirSync(d); } catch (error) { if (!missing(error)) errors.push(`${d}: ${errCode(error)}`); return []; }
+    return names.flatMap((n) => {
+      try { return lstatSync(join(d, n)).isDirectory() ? [join(d, n)] : []; }
+      catch (error) { if (!missing(error)) errors.push(`${join(d, n)}: ${errCode(error)}`); return []; }
+    });
+  };
+  const seen = new Set<string>();
+  for (const root of stateRoots) {
+    // raiz (ou pasta acima) trocada por junção levaria a listagem a outra pasta: não conferida
+    try { if (redirectedAncestor(root)) { errors.push(`${root}: pasta de estado do duo redirecionada`); continue; } }
+    catch (error) { if (!missing(error)) errors.push(`${root}: ${errCode(error)}`); continue; }
+    let key = root; try { key = realpathSync.native(root); } catch { /* ausente: listagem vazia */ }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    // probes: perfis descartáveis das sondas (login, metadados), criados e apagados a cada uso
+    for (const project of dirs(root).filter((p) => basename(p).toLowerCase() !== "probes")) for (const chain of dirs(project)) {
+      files.push(join(chain, "owner.json"));
+      if (!same(chain, ownChainDir)) files.push(...["config.json", "mcp_config.json"].map((n) => join(chain, "home", ".gemini", "config", n)));
+    }
+  }
+  return { files, errors };
+}
+
 function snapshot(task: Task, checkouts: string[], configRoots: string[], env: NodeJS.ProcessEnv, extraErrors: string[] = [], recheck: string[] = []): { snap: DriftSnapshot; roots: string[] } {
-  // O estado privado do Gemini inteiro (HOMEs de todas as tarefas, sondas) fica de fora, não só o desta tarefa: cada HOME
+  // O estado privado do Gemini inteiro (HOMEs de todas as tarefas, sondas) fica fora da busca ampla: cada HOME
   // passa de 2000 entradas, muda a cada execução e deixava toda conferência incompleta (Windows real, 04/12/2026).
-  // Custo: escrita do agy no HOME de outra cadeia não aparece aqui; o hook continua recusando escrita fora da worktree.
+  // No lugar, só os arquivos que decidem o próximo lançamento de cada cadeia (chainConfigFiles).
   let stateRoot: string | null = null;
   try { stateRoot = geminiStateRoot(env); } catch { /* sem LOCALAPPDATA válido: o HOME desta tarefa continua de fora */ }
   const found = geminiConfigRoots(env, [stateRoot, task.geminiStateDir && join(task.geminiStateDir, "home"), task.worktree].filter((p): p is string => !!p));
@@ -220,7 +262,11 @@ function snapshot(task: Task, checkouts: string[], configRoots: string[], env: N
   // (ex.: projeto sob o Temp). Ausente no "antes" conta: surgir é mudança.
   const above: string[] = [];
   const why = task.worktree ? agyConfigAbove(task.worktree, { env, exists: (p) => { above.push(p); return false; } }) : null;
-  const roots = [...new Set([...configRoots, ...found.roots, ...above])].sort();
+  // owner.json desta cadeia mesmo sem a raiz do estado: a limpeza depende dele (trocado = HOME órfão). Raízes: a deste
+  // duo e as que a busca achou (a de um duo empacotado, no LocalCache de um pacote MSIX, é outra pasta física).
+  const chains = chainConfigFiles([...(stateRoot ? [stateRoot] : []), ...found.states], task.geminiStateDir);
+  const owner = task.geminiStateDir ? [join(task.geminiStateDir, "owner.json")] : [];
+  const roots = [...new Set([...configRoots, ...found.roots, ...above, ...chains.files, ...owner])].sort();
   const snap = takeDriftSnapshot({ checkouts, configRoots: roots, recheck });
   snap.errors.push(...extraErrors);
   // candidatos não listados: ausência deles neste retrato não prova criação nem remoção
@@ -230,6 +276,7 @@ function snapshot(task: Task, checkouts: string[], configRoots: string[], env: N
   snap.configLinks = found.links;
   snap.configComplete = !found.errors.length;
   if (found.errors.length) { snap.errors.push(...found.errors); snap.blind = true; }
+  if (chains.errors.length) { snap.errors.push(...chains.errors); snap.blind = true; }
   return { snap, roots };
 }
 

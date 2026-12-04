@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { git, hashPathStrict } from "../src/git.js";
-import { geminiConfigRoots } from "../src/orchestration/drift-check.js";
+import { chainConfigFiles, geminiConfigRoots } from "../src/orchestration/drift-check.js";
 import { batchByLength, compareDrift, takeDriftSnapshot } from "../src/orchestration/drift.js";
 
 let dirs: string[] = [];
@@ -783,8 +783,8 @@ for (const rel of ["LocalLow/Windsurf", "Roaming/Code/User/globalStorage/Codeium
   });
 }
 
-it("F5: a cadeia atual permite seu home e confere as raízes irmãs", () => {
-  const profile = tmp("duo-own-drift-"), app = join(profile, "AppData");
+it("F5: o estado do duo sai da busca ampla; owner.json e config das cadeias irmãs seguem vigiados", () => {
+  const profile = realpathSync(tmp("duo-own-drift-")), app = join(profile, "AppData");
   const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
   const state = join(env.LOCALAPPDATA, "duo", "gemini-state", "proj");
   const home = join(state, "atual", "home"), sibling = join(state, "outra");
@@ -792,7 +792,10 @@ it("F5: a cadeia atual permite seu home e confere as raízes irmãs", () => {
   const owner = join(state, "atual", "owner.json"); writeFileSync(owner, "{}");
   const { roots, errors } = geminiConfigRoots(env, [home]);
   assert.deepEqual(errors, []);
-  assert.deepEqual(roots, [join(profile, ".gemini"), owner, sibling].sort());
+  assert.deepEqual(roots, [join(profile, ".gemini")]);
+  const chains = chainConfigFiles([join(env.LOCALAPPDATA, "duo", "gemini-state")], join(state, "atual"));
+  const cfg = (n: string) => join(sibling, "home", ".gemini", "config", n);
+  assert.deepEqual(chains.files.sort(), [owner, join(sibling, "owner.json"), cfg("config.json"), cfg("mcp_config.json")].sort());
 });
 
 it("F5: junção aninhada com nome de agente não vira raiz percorrida", () => {
@@ -1194,4 +1197,37 @@ it("F5: pacote MSIX só conta pelo AppData virtualizado; LocalCache trocado por 
   assert.ok(!found.roots.some(r => r.includes("LocalState")), JSON.stringify(found.roots));
   assert.ok(found.roots.includes(join(pkgs, "Jogo_x", "LocalCache", "Roaming", "Windsurf")), JSON.stringify(found.roots));
   assert.equal(found.links[join(pkgs, "Jogo_x", "LocalCache")], realpathSync(gameTarget));
+});
+
+it("F5: duo\\gemini-state fica fora da busca no Local real e no Local de qualquer pacote MSIX (pasta física distinta)", () => {
+  const profile = realpathSync(tmp("duo-estado-")), app = join(profile, "AppData");
+  const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+  const real = join(env.LOCALAPPDATA, "duo", "gemini-state", "abc", "home", ".gemini");
+  const twin = join(env.LOCALAPPDATA, "Packages", "Claude_x", "LocalCache", "Local", "duo", "gemini-state", "def", "home");
+  const other = join(env.LOCALAPPDATA, "Packages", "Claude_x", "LocalCache", "Roaming", "duo", "gemini-state");
+  for (const d of [real, twin, other, env.APPDATA]) mkdirSync(d, { recursive: true });
+  const found = geminiConfigRoots(env);
+  assert.deepEqual(found.errors, []);
+  assert.ok(!found.roots.some(r => r.includes(`${sep}Local${sep}duo${sep}gemini-state`)), JSON.stringify(found.roots));
+  assert.ok(found.roots.includes(other), JSON.stringify(found.roots)); // só sob Local: Roaming\duo\gemini-state não é do duo
+  // as duas pastas de estado (a real e a do pacote) voltam para a conferência estreita das cadeias
+  assert.deepEqual(found.states, [join(env.LOCALAPPDATA, "duo", "gemini-state"), join(env.LOCALAPPDATA, "Packages", "Claude_x", "LocalCache", "Local", "duo", "gemini-state")].sort());
+});
+
+it("F6: config e owner.json de cada cadeia ficam vigiados; o HOME desta tarefa só pelo owner.json", () => {
+  const root = realpathSync(tmp("duo-cadeias-"));
+  const own = join(root, "abc", "task-1"), other = join(root, "abc", "task-2");
+  for (const c of [own, other]) mkdirSync(join(c, "home", ".gemini", "config"), { recursive: true });
+  mkdirSync(join(root, "probes", "sonda-1", "home", ".gemini", "config"), { recursive: true }); // descartável: fora
+  const { files, errors } = chainConfigFiles([root, root], own); // mesma raiz duas vezes: listada uma vez
+  assert.deepEqual(errors, []);
+  const cfg = (c: string, n: string) => join(c, "home", ".gemini", "config", n);
+  assert.deepEqual(files.sort(), [join(own, "owner.json"), join(other, "owner.json"), cfg(other, "config.json"), cfg(other, "mcp_config.json")].sort());
+  assert.deepEqual(chainConfigFiles([join(root, "nao-existe")]), { files: [], errors: [] });
+  // raiz trocada por link: não listada, conferência acusa
+  const link = join(realpathSync(tmp("duo-cadeias-link-")), "gemini-state");
+  symlinkSync(root, link, process.platform === "win32" ? "junction" : "dir");
+  const redirected = chainConfigFiles([link]);
+  assert.deepEqual(redirected.files, []);
+  assert.match(redirected.errors[0] ?? "", /redirecionada/);
 });

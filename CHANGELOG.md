@@ -2,17 +2,31 @@
 
 **English** · [Português](#português)
 
+## 0.6.3 — 2026-12-04
+
+### English
+
+- `duo update --apply` reports success only when the new version is actually in place: npm can exit 0 without changing anything (for example `dry-run=true` in `.npmrc`), and the duo now checks the installed version afterwards.
+- `duo update` refuses positional arguments, so `duo update --apply false` no longer installs.
+- When the running copy is not a global npm install (clone, `npm link` or project dependency), the message says so and explains how to update that copy; the printed `npm install -g` command is labelled as installing a separate global copy.
+
+### Português
+
+- O `duo update --apply` só declara sucesso quando a versão nova está de fato instalada: o npm pode sair com 0 sem mudar nada (por exemplo `dry-run=true` no `.npmrc`), e o duo agora confere a versão instalada depois.
+- O `duo update` recusa argumentos posicionais, então `duo update --apply false` não instala mais.
+- Quando a cópia em uso não é uma instalação global do npm (clone, `npm link` ou dependência de projeto), a mensagem diz isso e explica como atualizar essa cópia; o comando `npm install -g` mostrado é rotulado como instalação de uma cópia global separada.
+
 ## 0.6.2 — 2026-12-04
 
 ### English
 
 - `duo update --apply` now installs on Windows. It used to only print the same instructions again, because Windows `npm` is a `npm.cmd` that Node does not run without a shell; the duo now runs the `npm-cli.js` that ships with its own Node, still without a shell, `--ignore-scripts` and a minimal environment. When that file is missing (non-standard Node install), the message gives the `npm install -g` command to run instead of pointing back to `duo update --apply`. The install now targets the npm prefix of the running installation (`--prefix`, derived from where the package lives), so a shell `NPM_CONFIG_PREFIX` that the minimal environment drops cannot send the new version elsewhere; the prefix only counts when its global `duo` launcher points to this package; from a clone, `npm link` or a project dependency, the duo prints the command (literal quoting for PowerShell on Windows, `sh` elsewhere) instead of guessing, and `--apply` exits with an error because nothing was installed. `--apply=<value>` and `--apply` with `--json` or `--quiet` are rejected. On Windows, 0.6.1 and older cannot update themselves: run `npm install -g --ignore-scripts <release .tgz URL>` once (the URL is in the `duo update` output).
-- Release gate (2026-12-04, `728c5db`): macOS offline suite 1440 tests, 0 fail; Windows `npm test` 0 fail (1217 pass, 168 skipped macOS-only) and a real `duo update --apply` on win32 that installed v0.6.1 into the active npm prefix (candidate packed as 0.6.0 and installed globally first).
+- Release gate (2026-12-04, `728c5db`): macOS offline suite 1440 tests, 0 fail; Windows `npm test` 0 fail (1217 pass, 168 skipped; skipped tests, some of which cover protections that also apply on Windows, were not exercised there) and a real `duo update --apply` on win32 that installed v0.6.1 into the active npm prefix (candidate packed as 0.6.0 and installed globally first).
 
 ### Português
 
 - O `duo update --apply` agora instala no Windows. Antes ele só repetia as instruções, porque o `npm` do Windows é um `npm.cmd`, que o Node não executa sem shell; o duo agora roda o `npm-cli.js` que acompanha o próprio Node, ainda sem shell, com `--ignore-scripts` e ambiente mínimo. Quando esse arquivo não existe (Node instalado fora do padrão), a mensagem dá o comando `npm install -g` a rodar, em vez de mandar de volta para o `duo update --apply`. A instalação agora vai para o prefixo do npm da instalação em uso (`--prefix`, tirado de onde o pacote está), então um `NPM_CONFIG_PREFIX` do shell, que o ambiente mínimo descarta, não manda a versão nova para outro lugar; o prefixo só vale quando o lançador global `duo` dele aponta para este pacote; de um clone, `npm link` ou dependência de projeto, o duo mostra o comando (com aspas literais do PowerShell no Windows e do `sh` nos demais) em vez de adivinhar, e o `--apply` sai com erro porque nada foi instalado. `--apply=<valor>` e `--apply` com `--json` ou `--quiet` são recusados. No Windows, a 0.6.1 e as anteriores não se atualizam sozinhas: rode uma vez `npm install -g --ignore-scripts <URL do .tgz da release>` (a URL aparece na saída do `duo update`).
-- Gate de release (04/12/2026, `728c5db`): suíte offline do macOS com 1440 testes, 0 falhas; `npm test` no Windows com 0 falhas (1217 aprovados, 168 pulados por serem só do macOS) e um `duo update --apply` real no win32 que instalou a v0.6.1 no prefixo ativo do npm (candidato empacotado como 0.6.0 e instalado globalmente antes).
+- Gate de release (04/12/2026, `728c5db`): suíte offline do macOS com 1440 testes, 0 falhas; `npm test` no Windows com 0 falhas (1217 aprovados, 168 pulados; os pulados, alguns de proteções que também valem no Windows, não rodaram lá) e um `duo update --apply` real no win32 que instalou a v0.6.1 no prefixo ativo do npm (candidato empacotado como 0.6.0 e instalado globalmente antes).
 
 ## 0.6.1 — 2026-12-04
 

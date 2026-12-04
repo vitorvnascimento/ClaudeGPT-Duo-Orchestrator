@@ -152,6 +152,7 @@ async function main(argv: string[]): Promise<number> {
 
   switch (cmd) {
     case "update": {
+      if (args._.length !== 1) throw new Error("duo update não aceita argumentos posicionais (--apply não aceita valor)");
       if (args.flags.apply !== undefined && args.flags.apply !== true) throw new Error("--apply não aceita valor; use só --apply");
       if (args.flags.apply === true && (args.flags.json || args.flags.quiet)) throw new Error("--apply não combina com --json nem --quiet: elas pulariam a instalação");
       const quiet = Boolean(args.flags.quiet);
@@ -183,15 +184,20 @@ async function main(argv: string[]): Promise<number> {
       const plan = updatePlan(apply, npm, prefix, latest.tarballUrl);
         const shell = process.platform === "win32" ? " no PowerShell" : "";
       if (!plan.run) {
-        const how = apply
-          ? `Não deu para confirmar a instalação global ativa (clone, link, dependência de projeto ou npm fora do padrão). Rode${shell}: ${plan.manual}`
-          : npm && prefix ? `Para instalar: duo update --apply\n  (equivale a,${shell || " no shell"}: ${plan.manual})` : `Para instalar, rode${shell}: ${plan.manual}`;
+        // Sem prefixo, esta cópia não é a global do npm: o comando instalaria outra cópia, sem atualizar esta.
+        const how = !prefix
+          ? `Esta cópia do duo não é uma instalação global do npm (clone, npm link ou dependência de projeto)${apply ? " e não foi atualizada" : ""}. Clone ou link: git pull e npm run build no clone. Dependência: atualize pelo package.json do projeto. Para instalar uma cópia global separada${shell}: ${plan.manual}`
+          : apply ? `Não achei o npm junto do Node para instalar sozinho. Rode${shell}: ${plan.manual}`
+          : npm ? `Para instalar: duo update --apply\n  (equivale a,${shell || " no shell"}: ${plan.manual})` : `Para instalar, rode${shell}: ${plan.manual}`;
         print(`Nova versão ${latest.version} (instalada: ${current}). Novidades: ${latest.pageUrl}\n${how}`);
         return apply ? 1 : 0; // --apply pedido e nada instalado: falha, para scripts não seguirem com a versão velha
       }
       print(`Instalando duo ${latest.version} a partir de ${latest.tarballUrl} ...`);
       const r = spawnSync(plan.run.cmd, plan.run.args, { stdio: "inherit", shell: false, env: installerEnv() });
       if (r.status !== 0) throw new Error(`npm install falhou (código ${r.status ?? r.error?.message}); tente${shell}: ${plan.manual}`);
+      // O npm pode sair com 0 sem trocar nada (ex.: dry-run no .npmrc): só declara sucesso com a versão nova no lugar.
+      const installed = currentVersion();
+      if (installed !== latest.version) throw new Error(`o npm terminou sem erro, mas a versão instalada continua ${installed} (esperada ${latest.version}); confira a config do npm (ex.: dry-run no .npmrc) e rode${shell}: ${plan.manual}`);
       print(`duo atualizado para ${latest.version}.${process.platform === "win32" ? " Abra um terminal novo antes de usar o duo de novo." : ""}`);
       return 0;
     }

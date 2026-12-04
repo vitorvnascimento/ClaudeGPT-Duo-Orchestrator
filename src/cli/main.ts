@@ -25,7 +25,7 @@ import { tierOf, extraUsage } from "../adapters/tiers.js";
 import { doctor, formatDoctor } from "./doctor.js";
 import { applyInit, planInit, previewDiff } from "./init.js";
 import { spawnSync } from "node:child_process";
-import { acquireUpdateCheck, checkForUpdatesInBackground, compareVersions, currentVersion, installerEnv, npmCommand, refreshUpdateCache, releaseUpdateCheck, updateCheckDisabled, UPDATE_REPO } from "../update.js";
+import { acquireUpdateCheck, checkForUpdatesInBackground, compareVersions, currentVersion, globalPrefix, installerEnv, npmCommand, refreshUpdateCache, releaseUpdateCheck, updateCheckDisabled, updatePlan, UPDATE_REPO } from "../update.js";
 
 const HELP = `duo — ClaudeGPT - Duo Orchestrator by Fusic: ponte local entre Codex e Claude Code (CLIs oficiais, assinatura individual)
 
@@ -176,16 +176,18 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       // --ignore-scripts: o pacote não tem scripts de instalação; nada de terceiros roda na instalação.
-      const install = ["install", "-g", "--ignore-scripts", latest.tarballUrl];
-      const npm = npmCommand();
-      if (!args.flags.apply || !npm) {
-        const how = npm ? `Para instalar: duo update --apply\n  (equivale a: npm ${install.join(" ")})` : `Para instalar, rode: npm ${install.join(" ")}`;
+      const npm = npmCommand(), prefix = globalPrefix();
+      const plan = updatePlan(args.flags.apply === true, npm, prefix, latest.tarballUrl);
+      if (!plan.run) {
+        const how = args.flags.apply
+          ? `Não deu para confirmar a instalação global ativa (clone, link ou npm fora do padrão). Rode: ${plan.manual}`
+          : npm && prefix ? `Para instalar: duo update --apply\n  (equivale a: ${plan.manual})` : `Para instalar, rode: ${plan.manual}`;
         print(`Nova versão ${latest.version} (instalada: ${current}). Novidades: ${latest.pageUrl}\n${how}`);
         return 0;
       }
       print(`Instalando duo ${latest.version} a partir de ${latest.tarballUrl} ...`);
-      const r = spawnSync(npm.cmd, [...npm.prefix, ...install], { stdio: "inherit", shell: false, env: installerEnv() });
-      if (r.status !== 0) throw new Error(`npm install falhou (código ${r.status ?? r.error?.message}); tente: npm ${install.join(" ")}`);
+      const r = spawnSync(plan.run.cmd, plan.run.args, { stdio: "inherit", shell: false, env: installerEnv() });
+      if (r.status !== 0) throw new Error(`npm install falhou (código ${r.status ?? r.error?.message}); tente: ${plan.manual}`);
       print(`duo atualizado para ${latest.version}.${process.platform === "win32" ? " Abra um terminal novo antes de usar o duo de novo." : ""}`);
       return 0;
     }

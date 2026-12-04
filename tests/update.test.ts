@@ -11,6 +11,7 @@ import {
   currentVersion,
   fetchLatestRelease,
   installerEnv,
+  globalPrefix,
   npmCommand,
   parseLatestRelease,
   releaseUpdateCheck,
@@ -20,6 +21,7 @@ import {
   updateCachePath,
   updateCheckDisabled,
   updateNotice,
+  updatePlan,
 } from "../src/update.js";
 import { CLI } from "./helpers.js";
 
@@ -173,7 +175,6 @@ describe("aviso de nova versão", () => {
     const env = installerEnv({ PATH: "/bin", HOME: "/h", GITHUB_TOKEN: "ghp_x", GH_TOKEN: "x", NPM_TOKEN: "x", OPENAI_API_KEY: "x", ANTHROPIC_API_KEY: "x", HTTPS_PROXY: "http://u:p@proxy", npm_config__authToken: "x" });
     assert.deepEqual(env, { PATH: "/bin", HOME: "/h" });
     const main = readFileSync(join(CLI, "..", "main.js"), "utf8");
-    assert.match(main, /"--ignore-scripts"/);
     assert.match(main, /env: installerEnv\(\)/);
   });
 
@@ -184,9 +185,29 @@ describe("aviso de nova versão", () => {
     assert.deepEqual(npmCommand("win32", node, (p) => { seen.push(p); return true; }), { cmd: node, prefix: [cli] });
     assert.deepEqual(seen, [cli]);
     assert.equal(npmCommand("win32", node, () => false), null);
-    const main = readFileSync(join(CLI, "..", "main.js"), "utf8");
-    assert.doesNotMatch(main, /process\.platform === "win32"\) \{\s*print\(`Nova versão/);
-    assert.match(main, /spawnSync\(npm\.cmd, \[\.\.\.npm\.prefix, \.\.\.install\]/);
+  });
+
+  it("prefixo global vem do caminho da instalação ativa; clone, link ou layout estranho dão null", () => {
+    assert.equal(globalPrefix("C:\\Users\\V A\\AppData\\Roaming\\npm\\node_modules\\duo-orchestrator\\", "win32"), "C:\\Users\\V A\\AppData\\Roaming\\npm");
+    assert.equal(globalPrefix("C:\\npm\\Node_Modules\\Duo-Orchestrator", "win32"), "C:\\npm");
+    assert.equal(globalPrefix("/opt/homebrew/lib/node_modules/duo-orchestrator/", "darwin"), "/opt/homebrew");
+    assert.equal(globalPrefix("/home/v/.nvm/versions/node/v24.1.0/lib/node_modules/duo-orchestrator", "linux"), "/home/v/.nvm/versions/node/v24.1.0");
+    assert.equal(globalPrefix("/Users/v/src/duo-orchestrator/", "darwin"), null);
+    assert.equal(globalPrefix("/x/node_modules/duo-orchestrator", "darwin"), null);
+    assert.equal(globalPrefix("C:\\src\\duo-orchestrator", "win32"), null);
+  });
+
+  it("plano do update: só instala com --apply, npm sem shell e prefixo confirmado", () => {
+    const url = `${REPO}/releases/download/v9.9.9/duo-orchestrator-9.9.9.tgz`;
+    const node = "C:\\nodejs\\node.exe", cli = "C:\\nodejs\\node_modules\\npm\\bin\\npm-cli.js", pre = "C:\\Users\\V A\\AppData\\Roaming\\npm";
+    const win = updatePlan(true, { cmd: node, prefix: [cli] }, pre, url);
+    assert.deepEqual(win.run, { cmd: node, args: [cli, "install", "-g", "--ignore-scripts", "--prefix", pre, url] });
+    assert.equal(win.manual, `npm install -g --ignore-scripts --prefix "${pre}" ${url}`);
+    assert.equal(updatePlan(false, { cmd: node, prefix: [cli] }, pre, url).run, null);
+    assert.equal(updatePlan(true, null, pre, url).run, null);
+    const noPrefix = updatePlan(true, { cmd: "npm", prefix: [] }, null, url);
+    assert.equal(noPrefix.run, null);
+    assert.equal(noPrefix.manual, `npm install -g --ignore-scripts ${url}`);
   });
 
   it("cache adulterado com URL de outro domínio é descartado", () => {

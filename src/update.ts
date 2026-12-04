@@ -7,7 +7,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, win32 } from "node:path";
+import { dirname, isAbsolute, join, posix, win32 } from "node:path";
 import { cliEntry, packageRoot } from "./paths.js";
 
 export const UPDATE_REPO = "vitorvnascimento/ClaudeGPT-Duo-Orchestrator";
@@ -207,6 +207,31 @@ export function npmCommand(platform: NodeJS.Platform = process.platform, execPat
   if (platform !== "win32") return { cmd: "npm", prefix: [] };
   const cli = win32.join(win32.dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
   return exists(cli) ? { cmd: execPath, prefix: [cli] } : null;
+}
+
+/**
+ * Prefixo global do npm onde este pacote está instalado: `<prefixo>\\node_modules\\duo-orchestrator` no Windows,
+ * `<prefixo>/lib/node_modules/duo-orchestrator` no POSIX. Fora desse layout (clone, `npm link`), null: o duo não
+ * adivinha onde instalar e mostra o comando.
+ */
+export function globalPrefix(root = packageRoot(), platform: NodeJS.Platform = process.platform): string | null {
+  const p = platform === "win32" ? win32 : posix;
+  const is = (path: string, name: string) => (platform === "win32" ? p.basename(path).toLowerCase() === name : p.basename(path) === name);
+  const pkg = p.resolve(root), modules = p.dirname(pkg);
+  if (!is(pkg, "duo-orchestrator") || !is(modules, "node_modules")) return null;
+  if (platform === "win32") return p.dirname(modules);
+  const lib = p.dirname(modules);
+  return is(lib, "lib") ? p.dirname(lib) : null;
+}
+
+/**
+ * O que o `duo update` faz: instala só com --apply, npm executável sem shell e prefixo da instalação ativa confirmado
+ * (o `--prefix` evita que um NPM_CONFIG_PREFIX descartado mande a versão nova para outro lugar). Senão, só o comando.
+ */
+export function updatePlan(apply: boolean, npm: { cmd: string; prefix: string[] } | null, prefix: string | null, tarballUrl: string): { run: { cmd: string; args: string[] } | null; manual: string } {
+  const install = ["install", "-g", "--ignore-scripts", ...(prefix ? ["--prefix", prefix] : []), tarballUrl];
+  const manual = `npm ${install.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")}`;
+  return { run: apply && npm && prefix ? { cmd: npm.cmd, args: [...npm.prefix, ...install] } : null, manual };
 }
 
 export function updateCheckDisabled(env: NodeJS.ProcessEnv = process.env): boolean {

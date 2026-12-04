@@ -289,8 +289,14 @@ function snapshot(task: Task, checkouts: string[], configRoots: string[], env: N
   // owner.json desta cadeia mesmo sem a raiz do estado: a limpeza depende dele (trocado = HOME órfão). Raízes: a deste
   // duo e as que a busca achou (a de um duo empacotado, no LocalCache de um pacote MSIX, é outra pasta física).
   const chains = chainConfigFiles([...(stateRoot ? [stateRoot] : []), ...found.states], task.geminiStateDir);
-  // Pelo caminho gravado no task.json (o mesmo nos dois retratos), nunca o resolvido: o retrato confere junções nele.
-  const owner = task.geminiStateDir ? [join(task.geminiStateDir, "owner.json")] : [];
+  // Já listado (pasta real achada na raiz física): uma chave só. Senão, pelo caminho gravado no task.json, nunca o
+  // resolvido: o retrato confere junções nele (cadeia trocada por junção nem é listada, e a listagem acusa).
+  let owner: string[] = [];
+  if (task.geminiStateDir) {
+    let listed = false;
+    try { listed = chains.files.includes(join(realpathSync.native(task.geminiStateDir), "owner.json")); } catch { /* ausente */ }
+    if (!listed) owner = [join(task.geminiStateDir, "owner.json")];
+  }
   const roots = [...new Set([...configRoots, ...found.roots, ...above, ...chains.files, ...owner])].sort();
   const snap = takeDriftSnapshot({ checkouts, configRoots: roots, recheck });
   snap.errors.push(...extraErrors);

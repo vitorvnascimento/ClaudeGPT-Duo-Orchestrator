@@ -1038,16 +1038,19 @@ it("F5: cache grande em Roaming preserva as raízes diretas de Local e LocalLow"
   assert.ok(found.errors.some(e => e.includes("limite de entradas")));
 });
 
-it("F5: pasta que não lista deixa a busca incompleta; árvore funda é percorrida inteira", () => {
+it("F5: pasta que não lista deixa a busca incompleta; nomes de agente contam até 4 níveis, mais fundo não é erro", () => {
   const profile = tmp("duo-depth-");
   const env = { USERPROFILE: profile, APPDATA: join(profile, "Roaming"), LOCALAPPDATA: join(profile, "Local") };
-  // árvore de jogo funda (Windows real): sem erro, e a raiz de agente lá embaixo continua achada
+  // árvore de jogo funda (Windows real): sem erro; o limite de níveis não acusa nada
   const deep = join(env.APPDATA, ...Array<string>(30).fill("dir"), "Gemini");
-  mkdirSync(deep, { recursive: true });
+  const store = join(env.APPDATA, "Code", "User", "globalStorage", "codeium.windsurf"); // nível 4: conta
+  const fifth = join(env.APPDATA, "a", "b", "c", "d", "Gemini"); // nível 5: fora
+  for (const d of [deep, store, fifth]) mkdirSync(d, { recursive: true });
   writeFileSync(env.LOCALAPPDATA, "");
   const { errors, roots } = geminiConfigRoots(env);
-  assert.ok(!errors.some(e => e.includes("profundidade")), JSON.stringify(errors));
-  assert.ok(roots.includes(deep), JSON.stringify(roots));
+  assert.ok(!errors.some(e => e.includes(env.APPDATA)), JSON.stringify(errors));
+  assert.ok(roots.includes(store), JSON.stringify(roots));
+  assert.ok(!roots.includes(deep) && !roots.includes(fifth), JSON.stringify(roots));
   assert.ok(errors.some(e => e.includes(env.LOCALAPPDATA) && /ENOTDIR|UNKNOWN/.test(e)));
 });
 
@@ -1171,4 +1174,24 @@ it("F5: link que o usuário não consegue seguir (alias APPEXECLINK de WindowsAp
     symlinkSync(join(locked, "dentro"), join(other, "pasta"));
     assert.ok(geminiConfigRoots(env).errors.some(e => e.includes(join(other, "pasta"))));
   } finally { chmodSync(locked, 0o700); }
+});
+
+it("F5: pacote MSIX só conta pelo AppData virtualizado; LocalCache trocado por junção é seguido e o destino fica gravado", () => {
+  const profile = realpathSync(tmp("duo-msix-")), app = join(profile, "AppData");
+  const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+  const pkgs = join(env.LOCALAPPDATA, "Packages"), kind = process.platform === "win32" ? "junction" : "dir";
+  const claude = join(pkgs, "Claude_x", "LocalCache", "Roaming", "Antigravity", "settings");
+  const geminiPkg = join(pkgs, "Google.Gemini_x"), inGeminiPkg = join(geminiPkg, "LocalCache", "Local", "Gemini");
+  const gameTarget = join(tmp("duo-jogo-"), "cache"), gameRoot = join(gameTarget, "Roaming", "Windsurf");
+  for (const d of [claude, inGeminiPkg, join(geminiPkg, "LocalState", "Gemini"), gameRoot, env.APPDATA, join(pkgs, "Jogo_x")]) mkdirSync(d, { recursive: true });
+  // jogo da Store: as pastas do pacote são junções para fora das bases
+  for (const n of ["AC", "LocalState", "TempState"]) symlinkSync(tmp("duo-fora-"), join(pkgs, "Jogo_x", n), kind);
+  symlinkSync(gameTarget, join(pkgs, "Jogo_x", "LocalCache"), kind);
+  const found = geminiConfigRoots(env);
+  assert.deepEqual(found.errors, []);
+  assert.ok(found.roots.includes(dirname(claude)), JSON.stringify(found.roots));
+  assert.ok(found.roots.includes(inGeminiPkg) && !found.roots.includes(geminiPkg), JSON.stringify(found.roots));
+  assert.ok(!found.roots.some(r => r.includes("LocalState")), JSON.stringify(found.roots));
+  assert.ok(found.roots.includes(join(pkgs, "Jogo_x", "LocalCache", "Roaming", "Windsurf")), JSON.stringify(found.roots));
+  assert.equal(found.links[join(pkgs, "Jogo_x", "LocalCache")], realpathSync(gameTarget));
 });

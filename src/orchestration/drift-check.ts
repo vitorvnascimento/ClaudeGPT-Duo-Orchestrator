@@ -36,9 +36,12 @@ const emptyDrift = (attemptId: string, status: TaskDrift["status"], incomplete: 
 // leaderExited (Windows): o principal saiu e os descendentes não têm como ser vistos; o fim da árvore fica desconhecido.
 export const executorMaybeAlive = (child: number | null, exited = false, leaderExited = false) => !exited && (child === null || leaderExited || isPidTreeAlive(child));
 
-/** Entradas lidas na busca de raízes de config (antes e depois de cada tentativa). Esgotar = busca incompleta.
- * Sem limite de profundidade: links e junções nunca são seguidos, então não há ciclo, e o orçamento limita o custo. */
+/** Entradas lidas na busca de raízes de config (antes e depois de cada tentativa). Esgotar = busca incompleta. */
 export const CONFIG_SCAN_BUDGET = 1_000_000;
+/** Níveis abaixo de cada base de AppData (e do AppData virtualizado de cada pacote MSIX) em que um nome de agente vira
+ * raiz: cobre <App>, <Fornecedor>\<App> e <App>\User\globalStorage\<extensão>. Mais fundo não é olhado e não é erro
+ * (decisão de escopo de 04/12/2026: a busca em qualquer nível levava 89 s e achava centenas de pastas alheias). */
+export const CONFIG_SCAN_LEVELS = 4;
 
 /**
  * Raízes de config reais do agy (F5), do ambiente original (antes do perfil privado): %USERPROFILE%\.gemini, as
@@ -90,11 +93,26 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
       return true;
     } catch { return false; }
   };
-  type Pending = { path: string; protectedPath: boolean };
+  type Pending = { path: string; protectedPath: boolean; base: string; followed?: boolean };
+  // Onde a entrada fica em relação à base: se o nome conta (match), se a busca desce nela e se é o LocalCache de um
+  // pacote MSIX trocado por junção (seguido, com o destino gravado em `links`).
+  const place = (base: string, path: string): { match: boolean; descend: boolean; follow?: boolean } => {
+    const parts = relative(base, path).split(/[\\/]/);
+    let level = parts.length;
+    if (base === env.LOCALAPPDATA && /^Packages$/i.test(parts[0]!)) {
+      // Pacote MSIX: só LocalCache\<Local|Roaming|LocalLow>, onde o Windows põe o AppData virtualizado dos processos do
+      // pacote (e do agy lançado por eles); ali o nível recomeça. O resto do pacote (AC, LocalState...) fica de fora.
+      if (parts.length <= 2) return { match: false, descend: true };
+      if (parts.length === 3) return /^LocalCache$/i.test(parts[2]!) ? { match: false, descend: true, follow: true } : { match: false, descend: false };
+      if (parts.length === 4) return { match: false, descend: /^(Local|Roaming|LocalLow)$/i.test(parts[3]!) };
+      level = parts.length - 4;
+    }
+    return { match: true, descend: level < CONFIG_SCAN_LEVELS };
+  };
   const direct: Generator<void>[] = [], nested: Pending[] = [];
   // Lista uma pasta e devolve as subpastas em `out`; o handle fecha antes de descer (sem recursão nem um handle aberto
   // por nível, numa árvore funda e estreita). Só a base (depth 0) pausa entre entradas.
-  function* walk(dir: string, depth: number, protectedParent = false, profile = false, out: Pending[] = nested): Generator<void> {
+  function* walk(dir: string, depth: number, protectedParent = false, profile = false, out: Pending[] = nested, base = dir): Generator<void> {
     if (depth === 0) {
       // base ou pasta acima dela (ex.: LocalLow, AppData) trocada por junção levaria a busca a outra pasta: não conferida
       try { if (redirectedAncestor(dir)) { errors.push(`${dir}: base de config redirecionada`); return; } }
@@ -107,7 +125,9 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
           if (--remaining === 0) { errors.push(`${dir}: limite de entradas na busca de config`); break; }
           if (depth === 0) yield; // intercala as bases, mesmo com milhares de entradas diretas em uma delas
           const path = join(dir, entry.name);
-          const protectedPath = protectedParent || (profile ? F5_DOT : F5_APP).test(entry.name);
+          const at = protectedParent || profile ? { match: true, descend: true } : place(base, path);
+          if (!at.match && !at.descend) continue;
+          const protectedPath = protectedParent || (at.match && (profile ? F5_DOT : F5_APP).test(entry.name));
           if (profile && !protectedPath) continue;
           if (isTemp(path, env.LOCALAPPDATA)) continue;
           let containsOwn = false;
@@ -120,10 +140,16 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
           }
           if (entry.isSymbolicLink()) {
             if (protectedPath) { roots.delete(path); errors.push(`${path}: raiz de config redirecionada`); continue; }
+            if (at.follow) {
+              try { const r = realpathSync.native(path); links[join(realpathSync.native(dirname(path)), basename(path))] = r; out.push({ path, protectedPath, base, followed: true }); }
+              catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); }
+              continue;
+            }
+            if (!at.descend) continue; // nada abaixo dele seria olhado
             try { if (statSync(path).isDirectory() && !insideBase(path)) errors.push(`${path}: pasta redirecionada na busca de config`); }
             catch (e) { if (!missing(e) && !(denied(e) && isExecAlias(path))) errors.push(`${path}: ${errCode(e)}`); }
           } else if (protectedPath && !containsOwn) roots.add(path);
-          else if (entry.isDirectory()) out.push({ path, protectedPath });
+          else if (entry.isDirectory() && (at.descend || protectedPath)) out.push({ path, protectedPath, base });
         }
       } finally { entries.closeSync(); }
     } catch (e) { if (errCode(e) !== "ENOENT") errors.push(`${dir}: ${errCode(e)}`); }
@@ -148,13 +174,13 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
   // Pilha explícita, em profundidade, na ordem das entradas.
   const stack = nested.map(n => ({ ...n, first: true })).reverse();
   while (stack.length && remaining) {
-    const { path, protectedPath, first } = stack.pop()!;
+    const { path, protectedPath, base, followed, first } = stack.pop()!;
     // Guardada na pilha depois de listada: ela (ou, na primeira passada, um ancestral) pode ter virado junção desde
     // então, e o opendir seguiria a junção sem conferir o destino.
-    try { if (first ? redirectedAncestor(path) : lstatSync(path).isSymbolicLink()) { errors.push(`${path}: pasta redirecionada na busca de config`); continue; } }
+    try { if (first ? redirectedAncestor(path) : !followed && lstatSync(path).isSymbolicLink()) { errors.push(`${path}: pasta redirecionada na busca de config`); continue; } }
     catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); continue; }
     const subs: Pending[] = [];
-    walk(path, 1, protectedPath, false, subs).next(); // fora da base não há pausa: uma chamada lista a pasta inteira
+    walk(path, 1, protectedPath, false, subs, base).next(); // fora da base não há pausa: uma chamada lista a pasta inteira
     for (const sub of subs.reverse()) stack.push({ ...sub, first: false });
   }
   return { roots: [...roots].sort(), errors, links };

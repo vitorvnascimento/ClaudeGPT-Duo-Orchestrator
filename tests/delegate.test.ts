@@ -1007,7 +1007,7 @@ describe("worktree e base desatualizada", () => {
     assert.equal(s.read("src/app.ts"), "export const app = 1;\n");
   });
 
-  it("tarefa sem digest (de antes da 0.6.0) não aplica; apply.whitespace=fix não reescreve o patch verificado", async () => {
+  it("tarefa sem digest (de antes da 0.6.1) não aplica; apply.whitespace=fix não reescreve o patch verificado", async () => {
     const s = setup();
     s.git("config", "apply.whitespace", "fix");
     const content = "export const app = 1;\nexport const pad = 2;   \n";

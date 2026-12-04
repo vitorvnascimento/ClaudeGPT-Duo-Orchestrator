@@ -233,7 +233,7 @@
 ### Task 11: Verify, document, review
 
 **Files:**
-- Modify: `src/adapters/gemini.ts:19` (`GEMINI_VERIFIED`), `README.md`, `CHANGELOG.md`, `SECURITY.md`, `docs/release-notes-0.6.0.md` (new), `tests/gemini-delegate.test.ts:95`
+- Modify: `src/adapters/gemini.ts:19` (`GEMINI_VERIFIED`), `README.md`, `CHANGELOG.md`, `SECURITY.md`, `docs/release-notes-0.6.1.md` (new), `tests/gemini-delegate.test.ts:95`
 - [ ] **Step 1:** Only if Task 10's Windows run passes every scenario (or the owner waived each inconclusive one by name): add `{ version: <the version recorded by that battery run>, platform: "win32" }` to `GEMINI_VERIFIED` — the entry must equal the recorded version/platform pair exactly (expected `1.5.15`; if agy updated, the new version is the one that passed, and only it); update the `:95` assertion.
 - [ ] **Step 2:** Docs (EN then PT): Windows has one preventive lock (the gate hook) and a warning-only post-run check; macOS keeps two; `SECURITY.md` both sections; `codeium.yaml` refusal; `--ack-drift`; installer command for `agy` on Windows.
 - [ ] **Step 3:** `npm test` green; real quality gate 100/100 and E2E 17/17 on macOS; Codex adversarial review of the branch (focus: Windows path bypasses of the gate, hook deadline, env leakage, drift false-clean).

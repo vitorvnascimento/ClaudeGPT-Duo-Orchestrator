@@ -1155,10 +1155,16 @@ it("F5: link que o usuário não consegue seguir (alias APPEXECLINK de WindowsAp
   const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
   const locked = join(profile, "trancada"), apps = join(env.LOCALAPPDATA, "Microsoft", "WindowsApps");
   for (const d of [join(locked, "dentro"), apps, env.APPDATA]) mkdirSync(d, { recursive: true });
-  symlinkSync(join(locked, "dentro"), join(apps, "agy.exe"));
+  writeFileSync(join(locked, "dentro", "agy.exe"), "");
+  symlinkSync(join(locked, "dentro", "agy.exe"), join(apps, "agy.exe"));
   chmodSync(locked, 0o000);
   try {
     assert.deepEqual(geminiConfigRoots(env).errors, []);
+    // em WindowsApps, link para pasta (mesmo com nome .exe) não é alias de execução: busca incompleta
+    const fake = join(apps, "pasta.exe");
+    symlinkSync(join(locked, "dentro"), fake);
+    assert.ok(geminiConfigRoots(env).errors.some(e => e.includes(fake)));
+    rmSync(fake);
     // fora de WindowsApps o mesmo acesso negado é junção desconhecida: busca incompleta
     const other = join(env.LOCALAPPDATA, "Outro");
     mkdirSync(other);

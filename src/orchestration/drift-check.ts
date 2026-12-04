@@ -1,7 +1,7 @@
 // Conferência pós-tarefa do Gemini no Windows ligada à delegação, ao cancelamento e à recuperação.
 // Decisão do dono (2026-11-23, "Só avisa"): reporta, não falha a tarefa, não reverte nada; o apply pede --ack-drift.
 // Falha fechado: task.drift nasce "pending" antes do spawn e só vira "complete" com o fim do executor confirmado.
-import { existsSync, lstatSync, opendirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, opendirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { isPidAlive, isPidTreeAlive } from "../adapters/process.js";
 import { duoDir } from "../paths.js";
@@ -25,12 +25,12 @@ const missing = (error: unknown) => ["ENOENT", "ENOTDIR"].includes(errCode(error
 // Alias de execução (APPEXECLINK) em %LOCALAPPDATA%\Microsoft\WindowsApps: o stat dá EACCES/EPERM e não há pasta
 // atrás dele. Só ali; acesso negado em qualquer outro link deixa a busca incompleta.
 const denied = (error: unknown) => ["EACCES", "EPERM"].includes(errCode(error));
-const EXEC_ALIAS_REL = /^Microsoft[\\/]WindowsApps[\\/]/i;
+const EXEC_ALIAS_REL = /^Microsoft[\\/]WindowsApps[\\/].*\.exe$/i;
 // Temp do usuário e o Temp virtualizado de cada pacote MSIX, relativos ao LOCALAPPDATA: nenhum agente lê config dali, e
 // cada projeto ou sobra de execução com "gemini" no nome viraria raiz (centenas, e minutos por varredura).
 const TEMP_REL = /^(?:Packages[\\/][^\\/]+[\\/]LocalCache[\\/]Local[\\/])?Temp(?:[\\/]|$)/i;
-const emptyDrift = (attemptId: string, status: TaskDrift["status"], incomplete: boolean): TaskDrift =>
-  ({ attemptId, status, changed: [], appliedNotes: [], hiddenUnchecked: [], unverified: [], incomplete });
+const emptyDrift = (attemptId: string, status: TaskDrift["status"], incomplete: boolean, why?: string): TaskDrift =>
+  ({ attemptId, status, changed: [], appliedNotes: [], hiddenUnchecked: [], unverified: [], incomplete, ...(why ? { errors: [why] } : {}) });
 
 /** PID do executor nunca registrado (a ponte caiu antes do onSpawn): pode estar vivo. */
 // leaderExited (Windows): o principal saiu e os descendentes não têm como ser vistos; o fim da árvore fica desconhecido.
@@ -75,7 +75,11 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
   let localReal: string | null = null;
   try { if (env.LOCALAPPDATA) localReal = realpathSync.native(env.LOCALAPPDATA); } catch { /* a busca da base acusa */ }
   const isTemp = (p: string, base: string | null | undefined) => !!base && TEMP_REL.test(relative(base, p));
-  const isExecAlias = (p: string) => !!env.LOCALAPPDATA && EXEC_ALIAS_REL.test(relative(env.LOCALAPPDATA, p));
+  // Identificação positiva: nome .exe em WindowsApps e destino lido do reparse point (o libuv lê o APPEXECLINK) também .exe.
+  const isExecAlias = (p: string) => {
+    if (!env.LOCALAPPDATA || !EXEC_ALIAS_REL.test(relative(env.LOCALAPPDATA, p))) return false;
+    try { return /\.exe$/i.test(readlinkSync(p)); } catch { return false; }
+  };
   const insideBase = (path: string) => {
     try {
       const r = realpathSync.native(path);
@@ -359,11 +363,11 @@ export function finishDrift(store: Store, task: Task, env: NodeJS.ProcessEnv, op
       const attemptId = task.drift?.attemptId ?? "unknown";
       if (missing(error)) {
         // retrato esperado (task.drift pendente) e sumido: incompleta, nunca limpa
-        if (task.drift?.status === "pending" && !opts.executorAlive) commit(emptyDrift(attemptId, "complete", true), false);
+        if (task.drift?.status === "pending" && !opts.executorAlive) commit(emptyDrift(attemptId, "complete", true, "retrato \"antes\" sumido: nada a comparar"), false);
         return;
       }
       // JSON corrompido sem executor vivo fecha incompleta; leitura transitória (arquivo preso no Windows) espera
-      if (error instanceof SyntaxError && !opts.executorAlive) { commit(emptyDrift(attemptId, "complete", true), true, true); return; }
+      if (error instanceof SyntaxError && !opts.executorAlive) { commit(emptyDrift(attemptId, "complete", true, "retrato \"antes\" ilegível (JSON corrompido): nada a comparar"), true, true); return; }
       commit(emptyDrift(attemptId, "pending", true), false);
       return;
     }

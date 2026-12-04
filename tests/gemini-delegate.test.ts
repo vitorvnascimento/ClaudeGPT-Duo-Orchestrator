@@ -1238,6 +1238,7 @@ describe("conferência pós-tarefa: falha fechado (revisão)", () => {
     rmSync(marker(s, t.taskId));
     finishDrift(store, t, s.env, { executorAlive: false, recovery: true });
     assert.deepEqual({ status: task(s, t.taskId).drift?.status, incomplete: task(s, t.taskId).drift?.incomplete }, { status: "complete", incomplete: true });
+    assert.match(String(task(s, t.taskId).drift?.errors?.[0]), /sumido/);
   });
 
   it("the bridge compares against its in-memory baseline, not a rewritten marker file", async () => {

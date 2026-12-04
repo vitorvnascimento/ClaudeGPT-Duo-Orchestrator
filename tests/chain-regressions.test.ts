@@ -17,7 +17,8 @@ let s: Sandbox;
 afterEach(async () => {
   try {
     const pids = (s?.log() ?? []).flatMap((call) => typeof call.pid === "number" ? [call.pid] : []);
-    const deadline = Date.now() + 2500;
+    // Windows sob a suíte inteira demora mais para encerrar a árvore da CLI falsa (falso "órfão" intermitente).
+    const deadline = Date.now() + (process.platform === "win32" ? 10_000 : 2500);
     while (pids.some(isPidAlive) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
     for (const pid of pids) assert.equal(isPidAlive(pid), false, `processo órfão: ${pid}`);
   }

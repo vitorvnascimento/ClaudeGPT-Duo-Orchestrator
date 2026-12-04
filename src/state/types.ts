@@ -231,6 +231,8 @@ export type TaskDrift = {
   hiddenUnchecked: string[];
   unverified: string[];
   incomplete: boolean;
+  /** motivos de uma conferência incompleta (os primeiros; o último item conta o resto) */
+  errors?: string[];
 };
 
 export type Run = {

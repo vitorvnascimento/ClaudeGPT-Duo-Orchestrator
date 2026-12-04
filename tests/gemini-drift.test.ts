@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { Dir, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { git, hashPathStrict } from "../src/git.js";
 import { geminiConfigRoots } from "../src/orchestration/drift-check.js";
@@ -1130,4 +1130,39 @@ it("F5: junção para dentro de uma base de AppData não deixa a busca incomplet
   const { errors } = geminiConfigRoots(env);
   assert.ok(errors.some(e => e.includes(join(env.APPDATA, "Fora")) && e.includes("redirecionada")), JSON.stringify(errors));
   assert.ok(errors.some(e => e.includes(join(env.LOCALAPPDATA, "Acima")) && e.includes("redirecionada")), JSON.stringify(errors));
+});
+
+it("F5: Temp do usuário e o Temp de pacote MSIX ficam fora da busca; junção para dentro deles não é coberta", () => {
+  const profile = realpathSync(tmp("duo-temp-")), app = join(profile, "AppData");
+  const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+  const inTemp = join(env.LOCALAPPDATA, "Temp", "duo-bateria", "GEMINI.md");
+  const inPkgTemp = join(env.LOCALAPPDATA, "Packages", "Claude_x", "LocalCache", "Local", "Temp", "run", "gemini-e2e");
+  const notTemp = join(env.LOCALAPPDATA, "Jogo", "Temp", "Gemini"); // só as posições fixas do Temp saem
+  for (const d of [dirname(inTemp), inPkgTemp, notTemp, env.APPDATA]) mkdirSync(d, { recursive: true });
+  writeFileSync(inTemp, "x");
+  let found = geminiConfigRoots(env);
+  assert.deepEqual(found.errors, []);
+  assert.ok(!found.roots.some(r => r.includes(`${sep}Temp${sep}duo-bateria`) || r.includes("LocalCache")), JSON.stringify(found.roots));
+  assert.ok(found.roots.includes(notTemp));
+  const link = join(env.LOCALAPPDATA, "Atalho");
+  symlinkSync(join(env.LOCALAPPDATA, "Temp", "duo-bateria"), link, process.platform === "win32" ? "junction" : "dir");
+  found = geminiConfigRoots(env);
+  assert.ok(found.errors.some(e => e.includes(link)), JSON.stringify(found.errors));
+});
+
+it("F5: link que o usuário não consegue seguir (alias APPEXECLINK de WindowsApps) não deixa a busca incompleta", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+  const profile = realpathSync(tmp("duo-execlink-")), app = join(profile, "AppData");
+  const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+  const locked = join(profile, "trancada"), apps = join(env.LOCALAPPDATA, "Microsoft", "WindowsApps");
+  for (const d of [join(locked, "dentro"), apps, env.APPDATA]) mkdirSync(d, { recursive: true });
+  symlinkSync(join(locked, "dentro"), join(apps, "agy.exe"));
+  chmodSync(locked, 0o000);
+  try {
+    assert.deepEqual(geminiConfigRoots(env).errors, []);
+    // fora de WindowsApps o mesmo acesso negado é junção desconhecida: busca incompleta
+    const other = join(env.LOCALAPPDATA, "Outro");
+    mkdirSync(other);
+    symlinkSync(join(locked, "dentro"), join(other, "pasta"));
+    assert.ok(geminiConfigRoots(env).errors.some(e => e.includes(join(other, "pasta"))));
+  } finally { chmodSync(locked, 0o700); }
 });

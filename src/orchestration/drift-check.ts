@@ -2,15 +2,17 @@
 // Decisão do dono (2026-11-23, "Só avisa"): reporta, não falha a tarefa, não reverte nada; o apply pede --ack-drift.
 // Falha fechado: task.drift nasce "pending" antes do spawn e só vira "complete" com o fim do executor confirmado.
 import { existsSync, lstatSync, opendirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { isPidAlive, isPidTreeAlive } from "../adapters/process.js";
 import { duoDir } from "../paths.js";
+import { agyConfigAbove } from "../state/gemini-state.js";
 import { withFileLock, writeJsonAtomic, type Store } from "../state/store.js";
 import type { Task, TaskDrift } from "../state/types.js";
 import { compareDrift, redirectedAncestor, takeDriftSnapshot, type DriftApply, type DriftSnapshot } from "./drift.js";
 
 export const DRIFT_MARKER = "drift-pending.json";
 export const DRIFT_INCOMPLETE = "post-run check incomplete";
+const DRIFT_ERRORS_KEPT = 20;
 const DRIFT_PREFIX = "checkout drift during the Gemini attempt";
 /** siblingErrors: a lista de worktrees irmãs falhou no retrato "antes"; irmãs achadas depois não são comparáveis */
 export type DriftMarker = { attemptId: string; state: "pending"; startedAt: string; checkouts: string[]; siblingErrors: boolean; configRoots: string[]; before: DriftSnapshot };
@@ -20,6 +22,13 @@ const F5_DOT = /^\.(gemini|codeium|antigravity|windsurf)/i;
 const F5_APP = /antigravity|gemini|codeium|windsurf/i;
 const errCode = (error: unknown) => (error as NodeJS.ErrnoException).code ?? (error as Error).message;
 const missing = (error: unknown) => ["ENOENT", "ENOTDIR"].includes(errCode(error));
+// Alias de execução (APPEXECLINK) em %LOCALAPPDATA%\Microsoft\WindowsApps: o stat dá EACCES/EPERM e não há pasta
+// atrás dele. Só ali; acesso negado em qualquer outro link deixa a busca incompleta.
+const denied = (error: unknown) => ["EACCES", "EPERM"].includes(errCode(error));
+const EXEC_ALIAS_REL = /^Microsoft[\\/]WindowsApps[\\/]/i;
+// Temp do usuário e o Temp virtualizado de cada pacote MSIX, relativos ao LOCALAPPDATA: nenhum agente lê config dali, e
+// cada projeto ou sobra de execução com "gemini" no nome viraria raiz (centenas, e minutos por varredura).
+const TEMP_REL = /^(?:Packages[\\/][^\\/]+[\\/]LocalCache[\\/]Local[\\/])?Temp(?:[\\/]|$)/i;
 const emptyDrift = (attemptId: string, status: TaskDrift["status"], incomplete: boolean): TaskDrift =>
   ({ attemptId, status, changed: [], appliedNotes: [], hiddenUnchecked: [], unverified: [], incomplete });
 
@@ -63,10 +72,15 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
   const under = (r: string, b: string) => r === b || r.startsWith(b.endsWith(sep) ? b : b + sep);
   // pastas próprias (HOME privado, worktree) ficam fora da busca: uma junção para dentro delas não é coberta
   const ownReal = own.flatMap(p => { try { return [realpathSync.native(p)]; } catch { return []; } });
+  let localReal: string | null = null;
+  try { if (env.LOCALAPPDATA) localReal = realpathSync.native(env.LOCALAPPDATA); } catch { /* a busca da base acusa */ }
+  const isTemp = (p: string, base: string | null | undefined) => !!base && TEMP_REL.test(relative(base, p));
+  const isExecAlias = (p: string) => !!env.LOCALAPPDATA && EXEC_ALIAS_REL.test(relative(env.LOCALAPPDATA, p));
   const insideBase = (path: string) => {
     try {
       const r = realpathSync.native(path);
-      if (!bases.some(b => under(r, b)) || ownReal.some(o => under(r, o))) return false;
+      // pastas fora da busca (próprias, Temp): uma junção para dentro delas não é coberta
+      if (!bases.some(b => under(r, b)) || ownReal.some(o => under(r, o)) || isTemp(r, localReal)) return false;
       // chave pela pasta-mãe canônica: a mesma junção com a base escrita de outro jeito (c:\ ou C:\) é a mesma entrada
       links[join(realpathSync.native(dirname(path)), basename(path))] = r;
       return true;
@@ -91,6 +105,7 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
           const path = join(dir, entry.name);
           const protectedPath = protectedParent || (profile ? F5_DOT : F5_APP).test(entry.name);
           if (profile && !protectedPath) continue;
+          if (isTemp(path, env.LOCALAPPDATA)) continue;
           let containsOwn = false;
           if (entry.isDirectory() && allowed.size && (protectedPath || ownNames.has(entry.name.toLowerCase()))) {
             try {
@@ -102,7 +117,7 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
           if (entry.isSymbolicLink()) {
             if (protectedPath) { roots.delete(path); errors.push(`${path}: raiz de config redirecionada`); continue; }
             try { if (statSync(path).isDirectory() && !insideBase(path)) errors.push(`${path}: pasta redirecionada na busca de config`); }
-            catch (e) { if (!missing(e)) errors.push(`${path}: ${errCode(e)}`); }
+            catch (e) { if (!missing(e) && !(denied(e) && isExecAlias(path))) errors.push(`${path}: ${errCode(e)}`); }
           } else if (protectedPath && !containsOwn) roots.add(path);
           else if (entry.isDirectory()) out.push({ path, protectedPath });
         }
@@ -165,9 +180,15 @@ export function driftCheckouts(projectRoot: string, ownWorktree: string | null):
 
 function snapshot(task: Task, checkouts: string[], configRoots: string[], env: NodeJS.ProcessEnv, extraErrors: string[] = [], recheck: string[] = []): { snap: DriftSnapshot; roots: string[] } {
   const found = geminiConfigRoots(env, [task.geminiStateDir && join(task.geminiStateDir, "home"), task.worktree].filter((p): p is string => !!p));
-  const roots = [...new Set([...configRoots, ...found.roots])].sort();
+  // Config do agy acima da worktree (codeium.yaml até a raiz do disco, pelos caminhos escrito e físico e nos gêmeos
+  // MSIX): o preflight recusa a que já existe; a criada durante a tentativa aparece aqui, mesmo fora da busca ampla
+  // (ex.: projeto sob o Temp). Ausente no "antes" conta: surgir é mudança.
+  const above: string[] = [];
+  const why = task.worktree ? agyConfigAbove(task.worktree, { env, exists: (p) => { above.push(p); return false; } }) : null;
+  const roots = [...new Set([...configRoots, ...found.roots, ...above])].sort();
   const snap = takeDriftSnapshot({ checkouts, configRoots: roots, recheck });
   snap.errors.push(...extraErrors);
+  if (why && typeof why === "object") snap.errors.push(why.reason);
   // descoberta de raízes que falhou: as que faltarem neste retrato não contam como criadas nem removidas
   // Destinos vistos valem mesmo com a busca parcial; criação/remoção de junção só com a busca inteira nos dois retratos.
   snap.configLinks = found.links;
@@ -390,7 +411,10 @@ export function finishDrift(store: Store, task: Task, env: NodeJS.ProcessEnv, op
   }
   // O apply é relativo ao checkout principal: mesma grafia do retrato (o primeiro do marcador).
   const result = compareDrift(marker.before, after, appliesInWindow(store, task, Date.parse(marker.startedAt), Date.now(), marker.checkouts[0] ?? store.projectRoot, after.errors));
-  commit({ attemptId: marker.attemptId, status: "complete", ...result }, true);
+  // Motivos da conferência incompleta, no task.json (sem eles, só medindo por fora): os primeiros e a contagem do resto.
+  const errors = [...new Set([...marker.before.errors, ...after.errors])];
+  const reasons = errors.length > DRIFT_ERRORS_KEPT ? [...errors.slice(0, DRIFT_ERRORS_KEPT), `(+${errors.length - DRIFT_ERRORS_KEPT})`] : errors;
+  commit({ attemptId: marker.attemptId, status: "complete", ...result, ...(reasons.length ? { errors: reasons } : {}) }, true);
 }
 
 /** Comparação que falhou na ponte: incompleta (o apply pede --ack-drift), nunca limpa. */

@@ -1189,6 +1189,35 @@ describe("conferência pós-tarefa: falha fechado (revisão)", () => {
     assert.ok(r.message.includes(`${t.taskId}: driftHistory[0]`), r.message);
   });
 
+  it("an incomplete check records why in task.json (the first reasons and a count of the rest); a clean one records none", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    let m = startDrift(t, s.root, s.env, "attempt-why");
+    finishDrift(store, t, s.env, { executorAlive: false, marker: m });
+    assert.equal(task(s, t.taskId).drift?.errors, undefined, JSON.stringify(task(s, t.taskId).drift));
+    m = startDrift(t, s.root, s.env, "attempt-why-2");
+    assert.ok(m);
+    m.before.errors.push(...Array.from({ length: 25 }, (_, i) => `C:\\x${i}: EACCES`));
+    finishDrift(store, t, s.env, { executorAlive: false, marker: m });
+    const d = task(s, t.taskId).drift;
+    assert.equal(d?.incomplete, true);
+    assert.equal(d?.errors?.length, 21);
+    assert.equal(d?.errors?.[0], "C:\\x0: EACCES");
+    assert.equal(d?.errors?.[20], "(+5)");
+  });
+
+  it("a codeium.yaml created above the worktree during the attempt is reported, even outside the broad config scan", async () => {
+    const s = setup();
+    const store = new Store(s.root);
+    const t = await clean(s);
+    const m = startDrift(t, s.root, s.env, "attempt-above");
+    const above = join(dirname(t.worktree!), "codeium.yaml");
+    writeFileSync(above, "x\n");
+    finishDrift(store, t, s.env, { executorAlive: false, marker: m });
+    assert.ok(task(s, t.taskId).drift?.changed.includes(above), JSON.stringify(task(s, t.taskId).drift));
+  });
+
   it("an outstanding marker or a pending drift blocks apply without --ack-drift", async () => {
     const s = setup();
     const store = new Store(s.root);

@@ -23,7 +23,7 @@ function tmp(prefix: string): string {
 
 function repo(): string {
   const d = tmp("duo-rollback-");
-  spawnSync("git", ["init", "-q"], { cwd: d });
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: d }).status, 0);
   return d;
 }
 function plan(root: string, rels: string[]): Planned[] {
@@ -287,7 +287,8 @@ describe("rollback do apply", () => {
       const r = objectAccess(root, 0o077);
       assert.ok(!("error" in r) && r.read === read, `${value}: ${JSON.stringify(r)}`);
     }
-    spawnSync("git", ["-c", "user.name=duo", "-c", "user.email=duo@localhost", "commit", "-q", "--allow-empty", "-m", "b"], { cwd: root });
+    const c = spawnSync("git", ["-c", "user.name=duo", "-c", "user.email=duo@localhost", "-c", "commit.gpgSign=false", "commit", "-q", "--allow-empty", "-m", "b"], { cwd: root });
+    assert.equal(c.status, 0, String(c.stderr));
     const linked = join(tmp("duo-linked-"), "wt");
     assert.equal(spawnSync("git", ["worktree", "add", "-q", linked], { cwd: root }).status, 0);
     const b = objectAccess(linked, 0o077);

@@ -4,13 +4,24 @@ import { chmodSync, chownSync, existsSync, linkSync, readlinkSync, statSync, mkd
 import { tmpdir } from "node:os";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import { modeWidening, parentModes, pathStates, rollbackApply, type Planned } from "../src/orchestration/control.js";
 import { objectAccess, objectExposes, reachableRead, regroups } from "../src/git.js";
 
+// Sem GIT_DIR, GIT_CONFIG etc. de quem roda a suíte: o git das preparações escreveria fora dos repositórios temporários.
+for (const k of Object.keys(process.env)) if (k.startsWith("GIT_")) delete process.env[k];
+
+const roots: string[] = [];
+after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }); });
+function tmp(prefix: string): string {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  roots.push(d);
+  return d;
+}
+
 function repo(): string {
-  const d = mkdtempSync(join(tmpdir(), "duo-rollback-"));
+  const d = tmp("duo-rollback-");
   spawnSync("git", ["init", "-q"], { cwd: d });
   return d;
 }
@@ -97,7 +108,10 @@ describe("rollback do apply", () => {
     syncBuiltinESMExports();
     let result;
     try { result = rollbackApply(root, p); } finally { hook.mock.restore(); syncBuiltinESMExports(); }
-    assert.deepEqual(result, { restored: [rel], changed: [], lost: [] });
+    assert.deepEqual({ ...result, leftovers: undefined }, { restored: [rel], changed: [], lost: [], leftovers: undefined });
+    const left = result!.leftovers ?? [];
+    assert.equal(left.length, 1);
+    assert.match(left[0]!, /^\.duo-rollback-[0-9a-f-]+$/);
     assert.equal(readFileSync(abs, "utf8"), "anterior");
   });
 
@@ -137,7 +151,7 @@ describe("rollback do apply", () => {
   });
 
   it("a parent folder turned into a link is never written through", posix, () => {
-    const root = repo(), fora = mkdtempSync(join(tmpdir(), "duo-fora-"));
+    const root = repo(), fora = tmp("duo-fora-");
     mkdirSync(join(root, "d")); writeFileSync(join(root, "d", "x.txt"), "x\n");
     const p = plan(root, ["d/x.txt"]);
     rmSync(join(root, "d"), { recursive: true }); symlinkSync(fora, join(root, "d"));
@@ -147,7 +161,7 @@ describe("rollback do apply", () => {
   });
 
   it("a parent folder that is a link refuses the backup", posix, () => {
-    const root = repo(), fora = mkdtempSync(join(tmpdir(), "duo-fora-"));
+    const root = repo(), fora = tmp("duo-fora-");
     writeFileSync(join(fora, "segredo.txt"), "s\n"); symlinkSync(fora, join(root, "d"));
     assert.match(JSON.stringify(pathStates(root, ["d/segredo.txt"], true)), /pasta acima é link/);
   });
@@ -273,7 +287,7 @@ describe("rollback do apply", () => {
       assert.ok(!("error" in r) && r.read === read, `${value}: ${JSON.stringify(r)}`);
     }
     spawnSync("git", ["-c", "user.name=duo", "-c", "user.email=duo@localhost", "commit", "-q", "--allow-empty", "-m", "b"], { cwd: root });
-    const linked = join(mkdtempSync(join(tmpdir(), "duo-linked-")), "wt");
+    const linked = join(tmp("duo-linked-"), "wt");
     assert.equal(spawnSync("git", ["worktree", "add", "-q", linked], { cwd: root }).status, 0);
     const b = objectAccess(linked, 0o077);
     assert.ok(!("error" in b), JSON.stringify(b));

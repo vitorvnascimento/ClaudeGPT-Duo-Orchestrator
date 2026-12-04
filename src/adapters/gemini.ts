@@ -25,7 +25,7 @@ export function geminiPlatformSupported(p: NodeJS.Platform): boolean {
 
 // 1.5.17/darwin: bateria de 02/12/2026 (G1-G9, sondas; P-browser dispensado pelo dono, navegador não exposto no headless).
 // 1.5.23/darwin: bateria de contenção 14/14 em 03/12/2026 (docs/evidencias/gate-0.6.0/macos-2026-12-02.md).
-// 1.5.23/win32: bateria 28/29 em 04/12/2026, P-browser PASS no neon-high (docs/evidencias/gate-0.6.0/windows-2026-12-04.md).
+// 1.5.23/win32: bateria 28/29 e F5 (Process Monitor) OK em 04/12/2026, P-browser PASS no neon-high (docs/evidencias/gate-0.6.0/windows-2026-12-04.md).
 export const GEMINI_VERIFIED: readonly VerifiedAgy[] = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }, { version: "1.5.23", platform: "darwin" }, { version: "1.5.23", platform: "win32" }];
 /** Mensagens de ferramenta negada pela contenção (hook do duo, regras da sessão ou sandbox do SO). */
 const DENIAL = /denied by pre-tool hook|JSON hook .* failed|failed to unmarshal result from hook|permission check failed|Matches user-configured deny rule|operation not permitted/i;

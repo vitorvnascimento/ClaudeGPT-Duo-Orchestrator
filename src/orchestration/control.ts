@@ -455,8 +455,8 @@ function publishBlob(tmp: string, abs: string): boolean {
  * sumiu: nada é apagado nem sobrescrito. O que ficou diferente do anterior (conteúdo novo do patch, mudança no meio,
  * modo, tipo, ilegível) é relatado com o id do conteúdo anterior.
  */
-export function rollbackApply(root: string, plan: Planned[]): { restored: string[]; changed: string[]; lost: string[] } {
-  const restored: string[] = [], changed: string[] = [], lost: string[] = [];
+export function rollbackApply(root: string, plan: Planned[]): { restored: string[]; changed: string[]; lost: string[]; leftovers?: string[] } {
+  const restored: string[] = [], changed: string[] = [], lost: string[] = [], leftovers: string[] = [];
   // pastas por último: os arquivos devolvidos antes podem recriá-las
   for (const p of [...plan.filter((x) => x.before !== "dir"), ...plan.filter((x) => x.before === "dir")]) {
     const now = pathStates(root, [p.rel], false);
@@ -487,13 +487,16 @@ export function rollbackApply(root: string, plan: Planned[]): { restored: string
             fchmodSync(fd, b.mode & 0o7777);
           } finally { closeSync(fd); }
           published = publishBlob(tmp, abs);
-        } finally { try { removeWithRetry(tmp); } catch { /* temporário órfão: não muda o que voltou */ } }
+        } finally {
+          // Não muda o que voltou, mas o temporário é outro nome do mesmo arquivo: relatado para o dono apagar.
+          try { removeWithRetry(tmp); } catch { leftovers.push(p.rel.slice(0, p.rel.lastIndexOf("/") + 1) + basename(tmp)); }
+        }
         if (!published) { changed.push(p.rel); continue; }
       }
       restored.push(p.rel);
     } catch { lost.push(p.rel); }
   }
-  return { restored, changed, lost };
+  return leftovers.length ? { restored, changed, lost, leftovers } : { restored, changed, lost };
 }
 
 function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): { ok: boolean; message: string } {
@@ -643,6 +646,7 @@ function applyAdmitted(projectRoot: string, taskId: string, ackDrift: boolean): 
       back.restored.length ? ` Voltaram ao estado anterior: ${redact(back.restored.join(", "))}.` : "",
       back.changed.length ? ` Ficaram diferentes do estado anterior (conteúdo novo do patch ou mudança no meio; nada foi sobrescrito): ${list(back.changed)}.` : "",
       back.lost.length ? ` Não voltaram: ${list(back.lost)}.` : "",
+      back.leftovers?.length ? ` Temporários do rollback que não puderam ser apagados (apague-os): ${list(back.leftovers)}.` : "",
     ].join("") || " Os arquivos do patch ficaram como estavam.";
   };
   // Outro checkout pode ter surgido enquanto o backup e o --check rodavam.

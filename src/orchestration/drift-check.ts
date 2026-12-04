@@ -227,19 +227,23 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
     walk(path, 1, protectedPath, false, subs, base).next(); // fora da base não há pausa: uma chamada lista a pasta inteira
     for (const sub of subs.reverse()) stack.push({ ...sub, first: false });
   }
-  // Junção aceita cujo destino físico cai num estado do duo (ex.: LocalCache de pacote trocado por junção, que o
-  // padrão de caminho não reconhece): a busca não desce ali e as cadeias só têm três arquivos conferidos.
-  for (const [at, r] of Object.entries(links)) if ([...states].some(st => under(r, st))) errors.push(`${at}: junção para dentro do estado do duo`);
   // LocalCache seguido trocado de destino durante a busca: as raízes achadas por ele não são as do destino gravado.
   for (const [l, p] of followedTo) { try { if (realpathSync.native(l) !== p) errors.push(`${l}: pasta redirecionada durante a busca de config`); } catch (e) { errors.push(`${l}: ${errCode(e)}`); } }
   const physical = (p: string) => { const f = followedTo.find(([l]) => p === l || p.startsWith(l + sep)); return f ? f[1] + p.slice(f[0].length) : p; };
   const found = [...new Set([...roots].map(physical))].sort();
-  const foundReal = found.map(p => { try { return realpathSync.native(p); } catch { return p; } });
-  // destino fundo dentro de uma raiz achada: o retrato lê a raiz inteira, então está coberto
-  for (const [path, key, r] of deferred) {
-    if (foundReal.some(f => under(r, f))) links[key] = r;
-    else errors.push(`${path}: pasta redirecionada na busca de config`);
+  if (deferred.length) {
+    // destino fundo dentro de uma raiz achada: o retrato lê a raiz inteira, então está coberto (subida pelos ancestrais)
+    const foundReal = new Set(found.map(p => { try { return realpathSync.native(p); } catch { return p; } }));
+    for (const [path, key, r] of deferred) {
+      let covered = false;
+      for (let d = r; !covered; d = dirname(d)) { covered = foundReal.has(d); if (dirname(d) === d) break; }
+      if (covered) links[key] = r; else errors.push(`${path}: pasta redirecionada na busca de config`);
+    }
   }
+  // Junção aceita cujo destino físico cai num estado do duo (ex.: LocalCache de pacote trocado por junção, que o
+  // padrão de caminho não reconhece): a busca não desce ali e as cadeias só têm três arquivos conferidos.
+  for (const [at, r] of Object.entries(links)) if ([...states].some(st => under(r, st))) errors.push(`${at}: junção para dentro do estado do duo`);
+
   return { roots: found, errors, links, states: [...states].sort() };
 }
 

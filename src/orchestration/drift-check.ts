@@ -192,7 +192,8 @@ function snapshot(task: Task, checkouts: string[], configRoots: string[], env: N
   const roots = [...new Set([...configRoots, ...found.roots, ...above])].sort();
   const snap = takeDriftSnapshot({ checkouts, configRoots: roots, recheck });
   snap.errors.push(...extraErrors);
-  if (why && typeof why === "object") snap.errors.push(why.reason);
+  // candidatos não listados: ausência deles neste retrato não prova criação nem remoção
+  if (why && typeof why === "object") { snap.errors.push(why.reason); snap.blind = true; }
   // descoberta de raízes que falhou: as que faltarem neste retrato não contam como criadas nem removidas
   // Destinos vistos valem mesmo com a busca parcial; criação/remoção de junção só com a busca inteira nos dois retratos.
   snap.configLinks = found.links;

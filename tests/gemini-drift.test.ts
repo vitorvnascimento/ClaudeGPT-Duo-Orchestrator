@@ -1261,3 +1261,12 @@ it("F6: conferência das cadeias tem teto somado entre as raízes", () => {
   const { errors } = chainConfigFiles([root]);
   assert.ok(errors.some(e => /limite de pastas/.test(e)), JSON.stringify(errors.slice(0, 3)));
 });
+
+it("F6: teto gasto exatamente antes de uma pasta pendente também deixa a conferência incompleta", () => {
+  // 2 projetos + (teto - 2) cadeias + 1 cadeia = teto + 1 entradas: em qualquer ordem, algo fica de fora e é acusado
+  const root = realpathSync(tmp("duo-teto-exato-"));
+  for (let i = 0; i < CHAIN_SCAN_LIMIT - 2; i++) mkdirSync(join(root, "a", `c${i}`), { recursive: true });
+  mkdirSync(join(root, "b", "c0"), { recursive: true });
+  const { errors } = chainConfigFiles([root]);
+  assert.equal(errors.filter(e => /limite de pastas/.test(e)).length, 1, JSON.stringify(errors.slice(0, 3)));
+});

@@ -228,7 +228,7 @@ export function globalPrefix(root = packageRoot(), platform: NodeJS.Platform = p
 export function launcherOwnedBy(prefix: string, pkg: string, platform: NodeJS.Platform): boolean {
   try {
     // O shim do npm aponta relativo à própria pasta (%dp0% = o prefixo); caminho absoluto para outra instalação não conta.
-    if (platform === "win32") return win32.resolve(pkg).toLowerCase() === win32.join(prefix, "node_modules", "duo-orchestrator").toLowerCase() && readFileSync(win32.join(prefix, "duo.cmd"), "utf8").toLowerCase().includes('"%dp0%\\node_modules\\duo-orchestrator\\dist\\src\\cli\\main.js"');
+    if (platform === "win32") return win32.resolve(pkg).toLowerCase() === win32.join(prefix, "node_modules", "duo-orchestrator").toLowerCase() && readFileSync(win32.join(prefix, "duo.cmd"), "utf8").toLowerCase().includes('"%dp0%\\node_modules\\duo-orchestrator\\dist\\src\\cli\\main.js"') && statSync(win32.join(pkg, "dist", "src", "cli", "main.js")).isFile();
     return realpathSync(posix.join(prefix, "bin", "duo")) === realpathSync(posix.join(pkg, "dist", "src", "cli", "main.js"));
   } catch {
     return false;

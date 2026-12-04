@@ -186,7 +186,7 @@ async function main(argv: string[]): Promise<number> {
       if (!plan.run) {
         // Sem prefixo, esta cópia não é a global do npm: o comando instalaria outra cópia, sem atualizar esta.
         const how = !prefix
-          ? `Não deu para confirmar que esta cópia é a instalação global ativa (clone, npm link, dependência de projeto ou comando duo ausente)${apply ? "; nada foi instalado" : ""}. Clone ou link: git pull e npm run build no clone. Dependência: atualize pelo package.json do projeto. Instalação global: rode${shell} ${plan.manual} (atenção: substitui o duo global ou o link que já estiver no prefixo do npm)`
+          ? `Não deu para confirmar que esta cópia é a instalação global ativa (clone, npm link, dependência de projeto ou comando duo ausente)${apply ? "; nada foi instalado" : ""}. Clone ou link: no clone, git pull, npm ci, npm run build e, para o comando global, npm link (como no README). Dependência: atualize pelo package.json do projeto. Instalação global: rode${shell} ${plan.manual} (atenção: substitui o duo global ou o link que já estiver no prefixo do npm)`
           : apply ? `Não achei o npm junto do Node para instalar sozinho. Rode${shell}: ${plan.manual}`
           : npm ? `Para instalar: duo update --apply\n  (equivale a,${shell || " no shell"}: ${plan.manual})` : `Para instalar, rode${shell}: ${plan.manual}`;
         print(`Nova versão ${latest.version} (instalada: ${current}). Novidades: ${latest.pageUrl}\n${how}`);

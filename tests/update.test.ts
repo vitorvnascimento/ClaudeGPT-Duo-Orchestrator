@@ -210,12 +210,15 @@ describe("aviso de nova versão", () => {
       writeFileSync(join(pkg, "dist", "src", "cli", "main.js"), "");
       if (process.platform === "win32") {
         const local = join(dir, "node_modules", "duo-orchestrator");
+        mkdirSync(join(local, "dist", "src", "cli"), { recursive: true });
         assert.equal(launcherOwnedBy(dir, local, "win32"), false);
         writeFileSync(join(dir, "duo.cmd"), '"%_prog%" "%dp0%\\node_modules\\other\\cli.js" %*');
         assert.equal(launcherOwnedBy(dir, local, "win32"), false);
         writeFileSync(join(dir, "duo.cmd"), '"%_prog%" "D:\\tools\\node_modules\\duo-orchestrator\\dist\\src\\cli\\main.js" %*');
         assert.equal(launcherOwnedBy(dir, local, "win32"), false);
         writeFileSync(join(dir, "duo.cmd"), '"%_prog%" "%dp0%\\node_modules\\duo-orchestrator\\dist\\src\\cli\\main.js" %*');
+        assert.equal(launcherOwnedBy(dir, local, "win32"), false, "shim sem o main.js de destino");
+        writeFileSync(join(local, "dist", "src", "cli", "main.js"), "");
         assert.equal(launcherOwnedBy(dir, local, "win32"), true);
         assert.equal(launcherOwnedBy(dir, pkg, "win32"), false);
       } else {

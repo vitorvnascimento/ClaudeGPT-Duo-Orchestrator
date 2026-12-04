@@ -227,17 +227,18 @@ export function globalPrefix(root = packageRoot(), platform: NodeJS.Platform = p
 /** O `duo` global do prefixo leva a este pacote: no Windows o `duo.cmd` do npm cita o caminho; no POSIX `bin/duo` é link para ele. */
 export function launcherOwnedBy(prefix: string, pkg: string, platform: NodeJS.Platform): boolean {
   try {
-    if (platform === "win32") return readFileSync(win32.join(prefix, "duo.cmd"), "utf8").toLowerCase().includes("\\node_modules\\duo-orchestrator\\dist\\src\\cli\\main.js");
+    // O shim do npm aponta relativo à própria pasta (%dp0% = o prefixo); caminho absoluto para outra instalação não conta.
+    if (platform === "win32") return win32.resolve(pkg).toLowerCase() === win32.join(prefix, "node_modules", "duo-orchestrator").toLowerCase() && readFileSync(win32.join(prefix, "duo.cmd"), "utf8").toLowerCase().includes('"%dp0%\\node_modules\\duo-orchestrator\\dist\\src\\cli\\main.js"');
     return realpathSync(posix.join(prefix, "bin", "duo")) === realpathSync(posix.join(pkg, "dist", "src", "cli", "main.js"));
   } catch {
     return false;
   }
 }
 
-/** Argumento para colar no shell da plataforma: aspas duplas no Windows (cmd/PowerShell), simples no POSIX. */
+/** Argumento literal para colar no shell da plataforma: PowerShell no Windows, sh no POSIX; ambos com aspas simples. */
 function shellArg(a: string, platform: NodeJS.Platform): string {
-  if (/^[\w.:\\/@+=,-]+$/.test(a)) return a;
-  return platform === "win32" ? `"${a}"` : `'${a.replace(/'/g, "'\\''")}'`;
+  if ((platform === "win32" ? /^[\w.:\\/@+=,-]+$/ : /^[\w.:/@+=,-]+$/).test(a)) return a;
+  return platform === "win32" ? `'${a.replace(/'/g, "''")}'` : `'${a.replace(/'/g, "'\\''")}'`;
 }
 
 /**

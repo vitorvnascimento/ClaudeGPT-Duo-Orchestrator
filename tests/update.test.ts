@@ -211,8 +211,11 @@ describe("aviso de nova versão", () => {
         assert.equal(launcherOwnedBy(dir, pkg, "win32"), false);
         writeFileSync(join(dir, "duo.cmd"), '"%_prog%" "%dp0%\\node_modules\\other\\cli.js" %*');
         assert.equal(launcherOwnedBy(dir, pkg, "win32"), false);
+        writeFileSync(join(dir, "duo.cmd"), '"%_prog%" "D:\\tools\\node_modules\\duo-orchestrator\\dist\\src\\cli\\main.js" %*');
+        assert.equal(launcherOwnedBy(dir, pkg, "win32"), false);
         writeFileSync(join(dir, "duo.cmd"), '"%_prog%" "%dp0%\\node_modules\\duo-orchestrator\\dist\\src\\cli\\main.js" %*');
-        assert.equal(launcherOwnedBy(dir, pkg, "win32"), true);
+        assert.equal(launcherOwnedBy(dir, join(dir, "node_modules", "duo-orchestrator"), "win32"), true);
+        assert.equal(launcherOwnedBy(dir, pkg, "win32"), false);
       } else {
         assert.equal(launcherOwnedBy(dir, pkg, process.platform), false);
         mkdirSync(join(dir, "bin"));
@@ -233,13 +236,15 @@ describe("aviso de nova versão", () => {
     const node = "C:\\nodejs\\node.exe", cli = "C:\\nodejs\\node_modules\\npm\\bin\\npm-cli.js", pre = "C:\\Users\\V A\\AppData\\Roaming\\npm";
     const win = updatePlan(true, { cmd: node, prefix: [cli] }, pre, url, "win32");
     assert.deepEqual(win.run, { cmd: node, args: [cli, "install", "-g", "--ignore-scripts", "--prefix", pre, url] });
-    assert.equal(win.manual, `npm install -g --ignore-scripts --prefix "${pre}" ${url}`);
+    assert.equal(win.manual, `npm install -g --ignore-scripts --prefix '${pre}' ${url}`);
     assert.equal(updatePlan(false, { cmd: node, prefix: [cli] }, pre, url).run, null);
     assert.equal(updatePlan(true, null, pre, url).run, null);
     const noPrefix = updatePlan(true, { cmd: "npm", prefix: [] }, null, url);
     assert.equal(noPrefix.run, null);
     assert.equal(noPrefix.manual, `npm install -g --ignore-scripts ${url}`);
-    assert.equal(updatePlan(true, null, "C:\\Tools\\R&D", url, "win32").manual, `npm install -g --ignore-scripts --prefix "C:\\Tools\\R&D" ${url}`);
+    assert.equal(updatePlan(true, null, "C:\\Tools\\R&D", url, "win32").manual, `npm install -g --ignore-scripts --prefix 'C:\\Tools\\R&D' ${url}`);
+    assert.equal(updatePlan(true, null, "C:\\a\\$team\\%TEMP%\\it's", url, "win32").manual, `npm install -g --ignore-scripts --prefix 'C:\\a\\$team\\%TEMP%\\it''s' ${url}`);
+    assert.equal(updatePlan(true, null, "/opt/team\\tools", url, "darwin").manual, `npm install -g --ignore-scripts --prefix '/opt/team\\tools' ${url}`);
     assert.equal(updatePlan(true, null, "/opt/it's $HOME", url, "darwin").manual, `npm install -g --ignore-scripts --prefix '/opt/it'\\''s $HOME' ${url}`);
   });
 
@@ -247,6 +252,11 @@ describe("aviso de nova versão", () => {
     const r = spawnSync(process.execPath, [CLI, "update", "--apply=true"], { env: { ...process.env, DUO_NO_UPDATE_CHECK: "1" }, encoding: "utf8" });
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /--apply não aceita valor/);
+    for (const extra of ["--json", "--quiet"]) {
+      const c = spawnSync(process.execPath, [CLI, "update", "--apply", extra], { env: { ...process.env, DUO_NO_UPDATE_CHECK: "1" }, encoding: "utf8" });
+      assert.notEqual(c.status, 0);
+      assert.match(c.stderr, /--apply não combina com --json nem --quiet/);
+    }
   });
 
   it("cache adulterado com URL de outro domínio é descartado", () => {

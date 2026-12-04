@@ -153,6 +153,7 @@ async function main(argv: string[]): Promise<number> {
   switch (cmd) {
     case "update": {
       if (args.flags.apply !== undefined && args.flags.apply !== true) throw new Error("--apply não aceita valor; use só --apply");
+      if (args.flags.apply === true && (args.flags.json || args.flags.quiet)) throw new Error("--apply não combina com --json nem --quiet: elas pulariam a instalação");
       const quiet = Boolean(args.flags.quiet);
       if (quiet && process.env.DUO_UPDATE_WORKER !== "1" && updateCheckDisabled()) return 0;
       // O trabalhador em segundo plano já recebe a reserva de quem o disparou; a consulta explícita espera por ela.
@@ -181,9 +182,10 @@ async function main(argv: string[]): Promise<number> {
       const npm = npmCommand(), prefix = globalPrefix();
       const plan = updatePlan(apply, npm, prefix, latest.tarballUrl);
       if (!plan.run) {
+        const shell = process.platform === "win32" ? " no PowerShell" : "";
         const how = apply
-          ? `Não deu para confirmar a instalação global ativa (clone, link, dependência de projeto ou npm fora do padrão). Rode: ${plan.manual}`
-          : npm && prefix ? `Para instalar: duo update --apply\n  (equivale a: ${plan.manual})` : `Para instalar, rode: ${plan.manual}`;
+          ? `Não deu para confirmar a instalação global ativa (clone, link, dependência de projeto ou npm fora do padrão). Rode${shell}: ${plan.manual}`
+          : npm && prefix ? `Para instalar: duo update --apply\n  (equivale a,${shell || " no shell"}: ${plan.manual})` : `Para instalar, rode${shell}: ${plan.manual}`;
         print(`Nova versão ${latest.version} (instalada: ${current}). Novidades: ${latest.pageUrl}\n${how}`);
         return apply ? 1 : 0; // --apply pedido e nada instalado: falha, para scripts não seguirem com a versão velha
       }

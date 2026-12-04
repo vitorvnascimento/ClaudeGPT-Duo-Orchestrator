@@ -5,7 +5,7 @@ import { existsSync, lstatSync, opendirSync, readdirSync, readFileSync, readlink
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { isPidAlive, isPidTreeAlive } from "../adapters/process.js";
 import { duoDir } from "../paths.js";
-import { agyConfigAbove } from "../state/gemini-state.js";
+import { agyConfigAbove, geminiStateRoot } from "../state/gemini-state.js";
 import { withFileLock, writeJsonAtomic, type Store } from "../state/store.js";
 import type { Task, TaskDrift } from "../state/types.js";
 import { compareDrift, redirectedAncestor, takeDriftSnapshot, type DriftApply, type DriftSnapshot } from "./drift.js";
@@ -209,7 +209,12 @@ export function driftCheckouts(projectRoot: string, ownWorktree: string | null):
 }
 
 function snapshot(task: Task, checkouts: string[], configRoots: string[], env: NodeJS.ProcessEnv, extraErrors: string[] = [], recheck: string[] = []): { snap: DriftSnapshot; roots: string[] } {
-  const found = geminiConfigRoots(env, [task.geminiStateDir && join(task.geminiStateDir, "home"), task.worktree].filter((p): p is string => !!p));
+  // O estado privado do Gemini inteiro (HOMEs de todas as tarefas, sondas) fica de fora, não só o desta tarefa: cada HOME
+  // passa de 2000 entradas, muda a cada execução e deixava toda conferência incompleta (Windows real, 04/12/2026).
+  // Custo: escrita do agy no HOME de outra cadeia não aparece aqui; o hook continua recusando escrita fora da worktree.
+  let stateRoot: string | null = null;
+  try { stateRoot = geminiStateRoot(env); } catch { /* sem LOCALAPPDATA válido: o HOME desta tarefa continua de fora */ }
+  const found = geminiConfigRoots(env, [stateRoot, task.geminiStateDir && join(task.geminiStateDir, "home"), task.worktree].filter((p): p is string => !!p));
   // Config do agy acima da worktree (codeium.yaml até a raiz do disco, pelos caminhos escrito e físico e nos gêmeos
   // MSIX): o preflight recusa a que já existe; a criada durante a tentativa aparece aqui, mesmo fora da busca ampla
   // (ex.: projeto sob o Temp). Ausente no "antes" conta: surgir é mudança.

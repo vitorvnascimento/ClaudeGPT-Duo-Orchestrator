@@ -252,6 +252,17 @@ export function updatePlan(apply: boolean, npm: { cmd: string; prefix: string[] 
   return { run: apply && npm && prefix ? { cmd: npm.cmd, args: [...npm.prefix, ...install] } : null, manual };
 }
 
+/**
+ * Depois do npm sair com 0: a versão pedida está no lugar e o lançador `duo` do mesmo prefixo ainda leva a este pacote
+ * (o npm pode não trocar nada, com dry-run, ou retirar o lançador sem recriar, com bin-links=false). null = tudo certo.
+ */
+export function installProblem(expected: string, prefix: string, readVersion: () => string = currentVersion, prefixNow: () => string | null = globalPrefix): string | null {
+  const installed = readVersion();
+  if (installed !== expected) return `a versão instalada continua ${installed} (esperada ${expected}); confira a config do npm (ex.: dry-run no .npmrc)`;
+  if (prefixNow() !== prefix) return `a versão ${expected} foi instalada, mas o comando duo do prefixo ${prefix} não aponta para ela (confira bin-links na config do npm)`;
+  return null;
+}
+
 export function updateCheckDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.DUO_NO_UPDATE_CHECK === "1" || Boolean(env.DUO_DEPTH) || Boolean(env.CI) || Boolean(env.CODEX_SANDBOX);
 }

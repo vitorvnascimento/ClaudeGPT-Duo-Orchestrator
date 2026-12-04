@@ -11,6 +11,7 @@ import {
   currentVersion,
   fetchLatestRelease,
   installerEnv,
+  installProblem,
   globalPrefix,
   launcherOwnedBy,
   npmCommand,
@@ -248,6 +249,12 @@ describe("aviso de nova versão", () => {
     assert.equal(updatePlan(true, null, "C:\\Users\\O\u2019Brien\\npm", url, "win32").manual, `npm install -g --ignore-scripts --prefix 'C:\\Users\\O\u2019\u2019Brien\\npm' ${url}`);
     assert.equal(updatePlan(true, null, "/opt/team\\tools", url, "darwin").manual, `npm install -g --ignore-scripts --prefix '/opt/team\\tools' ${url}`);
     assert.equal(updatePlan(true, null, "/opt/it's $HOME", url, "darwin").manual, `npm install -g --ignore-scripts --prefix '/opt/it'\\''s $HOME' ${url}`);
+  });
+
+  it("depois do npm: exige a versão pedida e o lançador do mesmo prefixo", () => {
+    assert.equal(installProblem("9.9.9", "/p", () => "9.9.9", () => "/p"), null);
+    assert.match(installProblem("9.9.9", "/p", () => "0.6.2", () => "/p") ?? "", /continua 0\.6\.2.*dry-run/);
+    assert.match(installProblem("9.9.9", "/p", () => "9.9.9", () => null) ?? "", /não aponta para ela.*bin-links/);
   });
 
   it("duo update recusa valor em --apply antes de consultar a rede", () => {

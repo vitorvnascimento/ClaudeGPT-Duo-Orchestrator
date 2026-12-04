@@ -25,7 +25,7 @@ import { tierOf, extraUsage } from "../adapters/tiers.js";
 import { doctor, formatDoctor } from "./doctor.js";
 import { applyInit, planInit, previewDiff } from "./init.js";
 import { spawnSync } from "node:child_process";
-import { acquireUpdateCheck, checkForUpdatesInBackground, compareVersions, currentVersion, globalPrefix, installerEnv, npmCommand, refreshUpdateCache, releaseUpdateCheck, updateCheckDisabled, updatePlan, UPDATE_REPO } from "../update.js";
+import { acquireUpdateCheck, checkForUpdatesInBackground, compareVersions, currentVersion, globalPrefix, installerEnv, installProblem, npmCommand, refreshUpdateCache, releaseUpdateCheck, updateCheckDisabled, updatePlan, UPDATE_REPO } from "../update.js";
 
 const HELP = `duo — ClaudeGPT - Duo Orchestrator by Fusic: ponte local entre Codex e Claude Code (CLIs oficiais, assinatura individual)
 
@@ -186,7 +186,7 @@ async function main(argv: string[]): Promise<number> {
       if (!plan.run) {
         // Sem prefixo, esta cópia não é a global do npm: o comando instalaria outra cópia, sem atualizar esta.
         const how = !prefix
-          ? `Esta cópia do duo não é uma instalação global do npm (clone, npm link ou dependência de projeto)${apply ? " e não foi atualizada" : ""}. Clone ou link: git pull e npm run build no clone. Dependência: atualize pelo package.json do projeto. Para instalar uma cópia global separada${shell}: ${plan.manual}`
+          ? `Não deu para confirmar que esta cópia é a instalação global ativa (clone, npm link, dependência de projeto ou comando duo ausente)${apply ? "; nada foi instalado" : ""}. Clone ou link: git pull e npm run build no clone. Dependência: atualize pelo package.json do projeto. Instalação global: rode${shell} ${plan.manual} (atenção: substitui o duo global ou o link que já estiver no prefixo do npm)`
           : apply ? `Não achei o npm junto do Node para instalar sozinho. Rode${shell}: ${plan.manual}`
           : npm ? `Para instalar: duo update --apply\n  (equivale a,${shell || " no shell"}: ${plan.manual})` : `Para instalar, rode${shell}: ${plan.manual}`;
         print(`Nova versão ${latest.version} (instalada: ${current}). Novidades: ${latest.pageUrl}\n${how}`);
@@ -196,8 +196,8 @@ async function main(argv: string[]): Promise<number> {
       const r = spawnSync(plan.run.cmd, plan.run.args, { stdio: "inherit", shell: false, env: installerEnv() });
       if (r.status !== 0) throw new Error(`npm install falhou (código ${r.status ?? r.error?.message}); tente${shell}: ${plan.manual}`);
       // O npm pode sair com 0 sem trocar nada (ex.: dry-run no .npmrc): só declara sucesso com a versão nova no lugar.
-      const installed = currentVersion();
-      if (installed !== latest.version) throw new Error(`o npm terminou sem erro, mas a versão instalada continua ${installed} (esperada ${latest.version}); confira a config do npm (ex.: dry-run no .npmrc) e rode${shell}: ${plan.manual}`);
+      const problem = installProblem(latest.version, prefix as string);
+      if (problem) throw new Error(`o npm terminou sem erro, mas ${problem}; depois rode${shell}: ${plan.manual}`);
       print(`duo atualizado para ${latest.version}.${process.platform === "win32" ? " Abra um terminal novo antes de usar o duo de novo." : ""}`);
       return 0;
     }

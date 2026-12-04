@@ -6,15 +6,15 @@
 
 ### English
 
-- `duo update --apply` reports success only when the new version is actually in place: npm can exit 0 without changing anything (for example `dry-run=true` in `.npmrc`), and the duo now checks the installed version afterwards.
+- `duo update --apply` reports success only when the new version is actually in place: npm can exit 0 without changing anything (for example `dry-run=true` in `.npmrc`), and the duo now checks afterwards that the installed version is the new one and that the global `duo` launcher of the same prefix still points to it (`bin-links=false` can drop it).
 - `duo update` refuses positional arguments, so `duo update --apply false` no longer installs.
-- When the running copy is not a global npm install (clone, `npm link` or project dependency), the message says so and explains how to update that copy; the printed `npm install -g` command is labelled as installing a separate global copy.
+- When the running copy is not a global npm install (clone, `npm link` or project dependency), or its global launcher cannot be confirmed, the message says so and explains how to update that copy; it warns that the printed `npm install -g` command replaces any global duo or link already in the npm prefix.
 
 ### Português
 
-- O `duo update --apply` só declara sucesso quando a versão nova está de fato instalada: o npm pode sair com 0 sem mudar nada (por exemplo `dry-run=true` no `.npmrc`), e o duo agora confere a versão instalada depois.
+- O `duo update --apply` só declara sucesso quando a versão nova está de fato instalada: o npm pode sair com 0 sem mudar nada (por exemplo `dry-run=true` no `.npmrc`), e o duo agora confere depois que a versão instalada é a nova e que o lançador `duo` global do mesmo prefixo ainda aponta para ela (`bin-links=false` pode removê-lo).
 - O `duo update` recusa argumentos posicionais, então `duo update --apply false` não instala mais.
-- Quando a cópia em uso não é uma instalação global do npm (clone, `npm link` ou dependência de projeto), a mensagem diz isso e explica como atualizar essa cópia; o comando `npm install -g` mostrado é rotulado como instalação de uma cópia global separada.
+- Quando a cópia em uso não é uma instalação global do npm (clone, `npm link` ou dependência de projeto), ou o lançador global dela não pode ser confirmado, a mensagem diz isso e explica como atualizar essa cópia; avisa que o `npm install -g` mostrado substitui o duo global ou o link que já estiver no prefixo do npm.
 
 ## 0.6.2 — 2026-12-04
 

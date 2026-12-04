@@ -2,6 +2,16 @@
 
 **English** · [Português](#português)
 
+## 0.6.2 — 2026-12-04
+
+### English
+
+- `duo update --apply` now installs on Windows. It used to only print the same instructions again, because Windows `npm` is a `npm.cmd` that Node does not run without a shell; the duo now runs the `npm-cli.js` that ships with its own Node, still without a shell, `--ignore-scripts` and a minimal environment. When that file is missing (non-standard Node install), the message gives the `npm install -g` command to run instead of pointing back to `duo update --apply`. On Windows, 0.6.1 and older cannot update themselves: run `npm install -g --ignore-scripts <release .tgz URL>` once (the URL is in the `duo update` output).
+
+### Português
+
+- O `duo update --apply` agora instala no Windows. Antes ele só repetia as instruções, porque o `npm` do Windows é um `npm.cmd`, que o Node não executa sem shell; o duo agora roda o `npm-cli.js` que acompanha o próprio Node, ainda sem shell, com `--ignore-scripts` e ambiente mínimo. Quando esse arquivo não existe (Node instalado fora do padrão), a mensagem dá o comando `npm install -g` a rodar, em vez de mandar de volta para o `duo update --apply`. No Windows, a 0.6.1 e as anteriores não se atualizam sozinhas: rode uma vez `npm install -g --ignore-scripts <URL do .tgz da release>` (a URL aparece na saída do `duo update`).
+
 ## 0.6.1 — 2026-12-04
 
 ### English

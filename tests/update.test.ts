@@ -11,6 +11,7 @@ import {
   currentVersion,
   fetchLatestRelease,
   installerEnv,
+  npmCommand,
   parseLatestRelease,
   releaseUpdateCheck,
   reserveUpdateCheck,
@@ -174,6 +175,18 @@ describe("aviso de nova versão", () => {
     const main = readFileSync(join(CLI, "..", "main.js"), "utf8");
     assert.match(main, /"--ignore-scripts"/);
     assert.match(main, /env: installerEnv\(\)/);
+  });
+
+  it("npm sem shell: direto fora do Windows; no Windows pelo npm-cli.js do próprio Node, ou nenhum", () => {
+    assert.deepEqual(npmCommand("darwin", "/usr/bin/node", () => false), { cmd: "npm", prefix: [] });
+    const node = "C:\\Program Files\\nodejs\\node.exe", cli = "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js";
+    const seen: string[] = [];
+    assert.deepEqual(npmCommand("win32", node, (p) => { seen.push(p); return true; }), { cmd: node, prefix: [cli] });
+    assert.deepEqual(seen, [cli]);
+    assert.equal(npmCommand("win32", node, () => false), null);
+    const main = readFileSync(join(CLI, "..", "main.js"), "utf8");
+    assert.doesNotMatch(main, /process\.platform === "win32"\) \{\s*print\(`Nova versão/);
+    assert.match(main, /spawnSync\(npm\.cmd, \[\.\.\.npm\.prefix, \.\.\.install\]/);
   });
 
   it("cache adulterado com URL de outro domínio é descartado", () => {

@@ -5,9 +5,9 @@
 // em segundo plano, e nunca atrasa um comando; nunca roda dentro de um executor (DUO_DEPTH) nem com
 // DUO_NO_UPDATE_CHECK=1 ou CI. A instalação só acontece com `duo update --apply`, pedida pelo usuário.
 import { spawn } from "node:child_process";
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, win32 } from "node:path";
 import { cliEntry, packageRoot } from "./paths.js";
 
 export const UPDATE_REPO = "vitorvnascimento/ClaudeGPT-Duo-Orchestrator";
@@ -197,6 +197,16 @@ export async function refreshUpdateCache(env: NodeJS.ProcessEnv = process.env, f
 export function installerEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const keep = ["PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "TMPDIR", "TEMP", "TMP", "NVM_DIR", "NVM_BIN"];
   return Object.fromEntries(keep.filter((k) => typeof env[k] === "string").map((k) => [k, env[k] as string]));
+}
+
+/**
+ * Como rodar o npm sem shell. No Windows o npm é um `npm.cmd`, que o Node não executa sem shell: o duo chama o
+ * `npm-cli.js` que acompanha o próprio Node. Sem ele (instalação de Node fora do padrão), null: o comando é mostrado.
+ */
+export function npmCommand(platform: NodeJS.Platform = process.platform, execPath = process.execPath, exists: (p: string) => boolean = existsSync): { cmd: string; prefix: string[] } | null {
+  if (platform !== "win32") return { cmd: "npm", prefix: [] };
+  const cli = win32.join(win32.dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
+  return exists(cli) ? { cmd: execPath, prefix: [cli] } : null;
 }
 
 export function updateCheckDisabled(env: NodeJS.ProcessEnv = process.env): boolean {

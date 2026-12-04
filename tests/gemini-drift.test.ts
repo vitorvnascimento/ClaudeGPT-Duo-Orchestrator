@@ -1195,8 +1195,26 @@ it("F5: pacote MSIX só conta pelo AppData virtualizado; LocalCache trocado por 
   assert.ok(found.roots.includes(dirname(claude)), JSON.stringify(found.roots));
   assert.ok(found.roots.includes(inGeminiPkg) && !found.roots.includes(geminiPkg), JSON.stringify(found.roots));
   assert.ok(!found.roots.some(r => r.includes("LocalState")), JSON.stringify(found.roots));
-  assert.ok(found.roots.includes(join(pkgs, "Jogo_x", "LocalCache", "Roaming", "Windsurf")), JSON.stringify(found.roots));
+  // a raiz achada pelo LocalCache seguido entra pelo caminho físico (o retrato não atravessa a junção)
+  assert.ok(found.roots.includes(realpathSync(gameRoot)), JSON.stringify(found.roots));
   assert.equal(found.links[join(pkgs, "Jogo_x", "LocalCache")], realpathSync(gameTarget));
+});
+
+it("F5: junção aceita só se o destino está ao alcance da busca pelo caminho físico (limite de níveis)", () => {
+  const profile = realpathSync(tmp("duo-nivel-")), app = join(profile, "AppData");
+  const env = { USERPROFILE: profile, APPDATA: join(app, "Roaming"), LOCALAPPDATA: join(app, "Local") };
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  const fundo = join(env.LOCALAPPDATA, "a", "b", "c"), raso = join(env.LOCALAPPDATA, "x");
+  for (const d of [fundo, raso, env.APPDATA, join(env.LOCALAPPDATA, "Editor")]) mkdirSync(d, { recursive: true });
+  // nível lógico 2 -> nível físico 3: o que a junção expõe no nível 3 está no 4 físico, fora da busca
+  const longe = join(env.LOCALAPPDATA, "Editor", "Atalho");
+  symlinkSync(fundo, longe, kind);
+  // nível lógico 2 -> nível físico 1: tudo que a junção expõe a busca já vê mais raso
+  const perto = join(env.LOCALAPPDATA, "Editor", "Perto");
+  symlinkSync(raso, perto, kind);
+  const found = geminiConfigRoots(env);
+  assert.ok(found.errors.some(e => e.includes(longe)), JSON.stringify(found.errors));
+  assert.ok(!found.errors.some(e => e.includes(perto)), JSON.stringify(found.errors));
 });
 
 it("F5: duo\\gemini-state fica fora da busca no Local real e no Local de qualquer pacote MSIX (pasta física distinta)", () => {

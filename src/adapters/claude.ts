@@ -1,5 +1,5 @@
 // Adaptador do Claude Code via `claude -p` (CLI oficial, login de assinatura; nunca --bare).
-import { isAbsolute } from "node:path";
+import { isAbsolute, win32 } from "node:path";
 import { loadSchema, validate } from "../schema.js";
 import { isWriteKind, type ExecutorReport } from "../state/types.js";
 import { executorSchemaForCli } from "./report-schema.js";
@@ -26,11 +26,15 @@ export const EXECUTOR_SYSTEM_APPEND =
   "Never delegate, never invoke other AI CLIs, skills or the duo bridge. Only modify the authorized paths. " +
   "Your final answer must be the JSON object required by the provided schema.";
 
+/** Caminho absoluto na forma que o Claude Code compara: no Windows `C:\x` vira `/c/x` (docs de permissões). */
+function rulePath(abs: string): string {
+  const p = abs.replace(/\\/g, "/").replace(/^([A-Za-z]):(?=\/|$)/, (_m, d: string) => `/${d.toLowerCase()}`);
+  return p.startsWith("/") ? p : `/${p}`;
+}
+
 /** Regra de permissão com caminho absoluto (prefixo // na sintaxe do Claude Code). */
 export function absRule(tool: string, abs: string, isDir: boolean): string {
-  const posixAbs = abs.replace(/\\/g, "/");
-  const withSlash = posixAbs.startsWith("/") ? posixAbs : `/${posixAbs}`;
-  return `${tool}(/${withSlash}${isDir ? "/**" : ""})`;
+  return `${tool}(/${rulePath(abs)}${isDir ? "/**" : ""})`;
 }
 
 export class ClaudeAdapter implements ExecutorAdapter {
@@ -63,11 +67,10 @@ export class ClaudeAdapter implements ExecutorAdapter {
     }
     if (allow.length) args.push("--allowedTools", ...allow);
 
-    const root = input.cwd.replace(/\\/g, "/");
     const deny = [...RECURSION_DENY, ...GIT_MUTATION_DENY];
     for (const g of input.denyGlobs) {
-      const p = isAbsolute(g) ? g : `${root}/${g}`;
-      for (const tool of ["Read", "Edit", "Write"]) deny.push(`${tool}(/${p.startsWith("/") ? p : `/${p}`})`);
+      const p = isAbsolute(g) || win32.isAbsolute(g) ? g : `${input.cwd}/${g}`;
+      for (const tool of ["Read", "Edit", "Write"]) deny.push(absRule(tool, p, false));
     }
     args.push("--disallowedTools", ...deny);
     enforced.push("disallowedTools: recursão (claude/codex/duo), git destrutivo, caminhos protegidos");

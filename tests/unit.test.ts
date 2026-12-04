@@ -223,6 +223,13 @@ describe("adaptadores (argumentos, sem executar)", () => {
     assert.ok(impl.args.includes("Bash(npm test)") && impl.args.includes("Bash(npm test *)"));
     assert.ok(impl.args.includes("Read(//proj/.env)"));
   });
+  it("Claude no Windows: regras de caminho na forma POSIX do Claude Code (C:\\x vira //c/x)", () => {
+    const win = new ClaudeAdapter().plan({ ...input("implement"), cwd: "C:\\Users\\a\\proj", writableAbs: [{ abs: "C:\\Users\\a\\proj\\mult.js", isDir: false }, { abs: "D:\\w\\src", isDir: true }] });
+    assert.ok(win.args.includes("Write(//c/Users/a/proj/mult.js)"), win.args.join(" "));
+    assert.ok(win.args.includes("Edit(//d/w/src/**)"));
+    assert.ok(win.args.includes("Read(//c/Users/a/proj/.env)"));
+    assert.ok(!win.args.some((a) => a.includes(":/")));
+  });
   it("Codex: sandbox read-only em revisão, workspace-write sem rede em implementação, prompt por stdin", () => {
     const review = new CodexAdapter().plan(input("review"));
     assert.equal(review.args[review.args.indexOf("--sandbox") + 1], "read-only");

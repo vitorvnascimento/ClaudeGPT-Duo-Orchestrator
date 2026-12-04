@@ -2,6 +2,16 @@
 
 **English** · [Português](#português)
 
+## 0.6.4 — 2026-12-04
+
+### English
+
+- On Windows, the Claude executor could not write anything: the duo passed path rules as `Write(//C:/Users/...)`, but Claude Code matches Windows paths in POSIX form (`/c/Users/...`), so the allow rules never matched and `dontAsk` mode denied every write. The deny rules for protected paths (`.env`, `.git`, `.duo`) had the same format, so they did not match on Windows either. Both now use `//c/...` (drive letter in lowercase, no colon); macOS and Linux rules are unchanged.
+
+### Português
+
+- No Windows, o executor Claude não conseguia gravar nada: o duo passava as regras de caminho como `Write(//C:/Users/...)`, mas o Claude Code compara caminhos do Windows na forma POSIX (`/c/Users/...`), então as regras de permissão nunca batiam e o modo `dontAsk` negava toda gravação. As regras de bloqueio dos caminhos protegidos (`.env`, `.git`, `.duo`) tinham o mesmo formato, então também não valiam no Windows. As duas agora usam `//c/...` (letra do drive minúscula, sem dois-pontos); as regras no macOS e no Linux não mudam.
+
 ## 0.6.3 — 2026-12-04
 
 ### English

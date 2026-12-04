@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { git, hashPathStrict } from "../src/git.js";
-import { chainConfigFiles, geminiConfigRoots } from "../src/orchestration/drift-check.js";
+import { CHAIN_SCAN_LIMIT, chainConfigFiles, geminiConfigRoots } from "../src/orchestration/drift-check.js";
 import { batchByLength, compareDrift, takeDriftSnapshot } from "../src/orchestration/drift.js";
 
 let dirs: string[] = [];
@@ -1212,6 +1212,24 @@ it("F5: duo\\gemini-state fica fora da busca no Local real e no Local de qualque
   assert.ok(found.roots.includes(other), JSON.stringify(found.roots)); // só sob Local: Roaming\duo\gemini-state não é do duo
   // as duas pastas de estado (a real e a do pacote) voltam para a conferência estreita das cadeias
   assert.deepEqual(found.states, [join(env.LOCALAPPDATA, "duo", "gemini-state"), join(env.LOCALAPPDATA, "Packages", "Claude_x", "LocalCache", "Local", "duo", "gemini-state")].sort());
+  // junção (nome comum, não protegido) para dentro do estado empacotado: não conta como coberta
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  const link = join(env.LOCALAPPDATA, "Atalho");
+  symlinkSync(twin, link, kind);
+  const again = geminiConfigRoots(env);
+  assert.ok(again.errors.some(e => e.includes(link)), JSON.stringify(again.errors));
+  rmSync(link);
+  // LocalCache de pacote trocado por junção para uma pasta funda do Local: o padrão de caminho não reconhece o
+  // estado físico, a comparação com as pastas de estado achadas sim
+  const fisico = join(env.LOCALAPPDATA, "fisico", "cache");
+  mkdirSync(join(fisico, "Local", "duo", "gemini-state", "ghi"), { recursive: true });
+  mkdirSync(join(env.LOCALAPPDATA, "Packages", "Claude_y"), { recursive: true });
+  symlinkSync(fisico, join(env.LOCALAPPDATA, "Packages", "Claude_y", "LocalCache"), kind);
+  const deep = join(env.LOCALAPPDATA, "Atalho2");
+  symlinkSync(join(fisico, "Local", "duo", "gemini-state", "ghi"), deep, kind);
+  const third = geminiConfigRoots(env);
+  assert.ok(third.states.includes(join(fisico, "Local", "duo", "gemini-state")), JSON.stringify(third.states));
+  assert.ok(third.errors.some(e => e.includes(deep)), JSON.stringify(third.errors));
 });
 
 it("F6: config e owner.json de cada cadeia ficam vigiados; o HOME desta tarefa só pelo owner.json", () => {
@@ -1229,5 +1247,17 @@ it("F6: config e owner.json de cada cadeia ficam vigiados; o HOME desta tarefa s
   symlinkSync(root, link, process.platform === "win32" ? "junction" : "dir");
   const redirected = chainConfigFiles([link]);
   assert.deepEqual(redirected.files, []);
-  assert.match(redirected.errors[0] ?? "", /redirecionada/);
+  assert.match(redirected.errors[0] ?? "", /redirecionada/);  // cadeia trocada por junção: não seguida, mas acusada
+  const alvo = realpathSync(tmp("duo-cadeia-alvo-"));
+  symlinkSync(alvo, join(root, "abc", "task-3"), process.platform === "win32" ? "junction" : "dir");
+  const comLink = chainConfigFiles([root], own);
+  assert.ok(!comLink.files.some(f => f.includes("task-3")));
+  assert.ok(comLink.errors.some(e => e.includes("task-3") && /redirecionada/.test(e)), JSON.stringify(comLink.errors));
+});
+
+it("F6: conferência das cadeias tem teto somado entre as raízes", () => {
+  const root = realpathSync(tmp("duo-teto-"));
+  for (let i = 0; i < CHAIN_SCAN_LIMIT + 1; i++) mkdirSync(join(root, `p${i}`));
+  const { errors } = chainConfigFiles([root]);
+  assert.ok(errors.some(e => /limite de pastas/.test(e)), JSON.stringify(errors.slice(0, 3)));
 });

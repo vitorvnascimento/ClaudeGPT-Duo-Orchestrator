@@ -28,6 +28,10 @@ const denied = (error: unknown) => ["EACCES", "EPERM"].includes(errCode(error));
 const EXEC_ALIAS_REL = /^Microsoft[\\/]WindowsApps[\\/].*\.exe$/i;
 // Temp do usuário e o Temp virtualizado de cada pacote MSIX, relativos ao LOCALAPPDATA: nenhum agente lê config dali, e
 // cada projeto ou sobra de execução com "gemini" no nome viraria raiz (centenas, e minutos por varredura).
+// Estado do duo (o real ou o de um pacote MSIX): fora da busca ampla, coberto só pela conferência estreita das cadeias.
+const STATE_REL = /^(?:Packages[\\/][^\\/]+[\\/]LocalCache[\\/]Local[\\/])?duo[\\/]gemini-state(?:[\\/]|$)/i;
+/** Teto de pastas (projetos + cadeias) listadas na conferência estreita, somando todas as raízes de estado. */
+export const CHAIN_SCAN_LIMIT = 2000;
 const TEMP_REL = /^(?:Packages[\\/][^\\/]+[\\/]LocalCache[\\/]Local[\\/])?Temp(?:[\\/]|$)/i;
 const emptyDrift = (attemptId: string, status: TaskDrift["status"], incomplete: boolean, why?: string): TaskDrift =>
   ({ attemptId, status, changed: [], appliedNotes: [], hiddenUnchecked: [], unverified: [], incomplete, ...(why ? { errors: [why] } : {}) });
@@ -87,7 +91,8 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
     try {
       const r = realpathSync.native(path);
       // pastas fora da busca (próprias, Temp): uma junção para dentro delas não é coberta
-      if (!bases.some(b => under(r, b)) || ownReal.some(o => under(r, o)) || isTemp(r, localReal)) return false;
+      // junção para dentro de um estado do duo: a busca não desce ali, e as cadeias só têm três arquivos conferidos
+      if (!bases.some(b => under(r, b)) || ownReal.some(o => under(r, o)) || isTemp(r, localReal) || (!!localReal && STATE_REL.test(relative(localReal, r)))) return false;
       // chave pela pasta-mãe canônica: a mesma junção com a base escrita de outro jeito (c:\ ou C:\) é a mesma entrada
       links[join(realpathSync.native(dirname(path)), basename(path))] = r;
       return true;
@@ -193,6 +198,9 @@ export function geminiConfigRoots(env: NodeJS.ProcessEnv, own: string[] = [], bu
     walk(path, 1, protectedPath, false, subs, base).next(); // fora da base não há pausa: uma chamada lista a pasta inteira
     for (const sub of subs.reverse()) stack.push({ ...sub, first: false });
   }
+  // Junção aceita cujo destino físico cai num estado do duo (ex.: LocalCache de pacote trocado por junção, que o
+  // padrão de caminho não reconhece): a busca não desce ali e as cadeias só têm três arquivos conferidos.
+  for (const [at, r] of Object.entries(links)) if ([...states].some(st => under(r, st))) errors.push(`${at}: junção para dentro do estado do duo`);
   return { roots: [...roots].sort(), errors, links, states: [...states].sort() };
 }
 
@@ -223,15 +231,28 @@ export function driftCheckouts(projectRoot: string, ownWorktree: string | null):
  * seguidos; o HOME desta tarefa entra só com o owner.json (o agy dela escreve ali durante a tentativa). */
 export function chainConfigFiles(stateRoots: string[], ownChainDir?: string): { files: string[]; errors: string[] } {
   const files: string[] = [], errors: string[] = [];
-  const same = (a: string, b?: string) => { if (!b) return false; if (resolve(a) === resolve(b)) return true; try { return realpathSync(a) === realpathSync(b); } catch { return false; } };
+  // identidade no disco (caixa canônica): a mesma cadeia escrita com outra caixa no LOCALAPPDATA continua sendo a desta tarefa
+  const same = (a: string, b?: string) => { if (!b) return false; if (resolve(a) === resolve(b)) return true; try { return realpathSync.native(a) === realpathSync.native(b); } catch { return false; } };
   // Subpastas reais; uma que some entre a listagem e o lstat (apply/prune concorrente) sai sozinha, sem levar as irmãs.
+  // Link (junção) não é seguido, mas acusado: o que está atrás dele não foi conferido. Teto somado entre as raízes.
+  let left = CHAIN_SCAN_LIMIT;
   const dirs = (d: string): string[] => {
-    let names: string[];
-    try { names = readdirSync(d); } catch (error) { if (!missing(error)) errors.push(`${d}: ${errCode(error)}`); return []; }
-    return names.flatMap((n) => {
-      try { return lstatSync(join(d, n)).isDirectory() ? [join(d, n)] : []; }
-      catch (error) { if (!missing(error)) errors.push(`${join(d, n)}: ${errCode(error)}`); return []; }
-    });
+    const out: string[] = [];
+    let it;
+    try { it = opendirSync(d); } catch (error) { if (!missing(error)) errors.push(`${d}: ${errCode(error)}`); return out; }
+    try {
+      for (let e; (e = it.readSync());) {
+        if (left-- <= 0) { errors.push(`${d}: limite de pastas na conferência das cadeias`); break; }
+        const p = join(d, e.name);
+        try {
+          const st = lstatSync(p);
+          if (st.isSymbolicLink()) errors.push(`${p}: pasta redirecionada no estado do duo`);
+          else if (st.isDirectory()) out.push(p);
+        } catch (error) { if (!missing(error)) errors.push(`${p}: ${errCode(error)}`); }
+      }
+    } catch (error) { errors.push(`${d}: ${errCode(error)}`); } // leitura interrompida: o já listado fica, a conferência acusa
+    finally { it.closeSync(); }
+    return out;
   };
   const seen = new Set<string>();
   for (const root of stateRoots) {
@@ -242,7 +263,8 @@ export function chainConfigFiles(stateRoots: string[], ownChainDir?: string): { 
     if (seen.has(key)) continue;
     seen.add(key);
     // probes: perfis descartáveis das sondas (login, metadados), criados e apagados a cada uso
-    for (const project of dirs(root).filter((p) => basename(p).toLowerCase() !== "probes")) for (const chain of dirs(project)) {
+    // listada pelo caminho físico: a mesma raiz escrita com outra caixa (recuperação) gera as mesmas chaves
+    for (const project of dirs(key).filter((p) => basename(p).toLowerCase() !== "probes")) for (const chain of dirs(project)) {
       files.push(join(chain, "owner.json"));
       if (!same(chain, ownChainDir)) files.push(...["config.json", "mcp_config.json"].map((n) => join(chain, "home", ".gemini", "config", n)));
     }
@@ -265,7 +287,9 @@ function snapshot(task: Task, checkouts: string[], configRoots: string[], env: N
   // owner.json desta cadeia mesmo sem a raiz do estado: a limpeza depende dele (trocado = HOME órfão). Raízes: a deste
   // duo e as que a busca achou (a de um duo empacotado, no LocalCache de um pacote MSIX, é outra pasta física).
   const chains = chainConfigFiles([...(stateRoot ? [stateRoot] : []), ...found.states], task.geminiStateDir);
-  const owner = task.geminiStateDir ? [join(task.geminiStateDir, "owner.json")] : [];
+  let ownDir = task.geminiStateDir;
+  try { if (ownDir) ownDir = realpathSync.native(ownDir); } catch { /* ausente: o caminho gravado */ }
+  const owner = ownDir ? [join(ownDir, "owner.json")] : [];
   const roots = [...new Set([...configRoots, ...found.roots, ...above, ...chains.files, ...owner])].sort();
   const snap = takeDriftSnapshot({ checkouts, configRoots: roots, recheck });
   snap.errors.push(...extraErrors);

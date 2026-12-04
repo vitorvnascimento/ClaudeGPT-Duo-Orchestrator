@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -12,6 +12,7 @@ import {
   fetchLatestRelease,
   installerEnv,
   globalPrefix,
+  launcherOwnedBy,
   npmCommand,
   parseLatestRelease,
   releaseUpdateCheck,
@@ -187,20 +188,50 @@ describe("aviso de nova versão", () => {
     assert.equal(npmCommand("win32", node, () => false), null);
   });
 
-  it("prefixo global vem do caminho da instalação ativa; clone, link ou layout estranho dão null", () => {
-    assert.equal(globalPrefix("C:\\Users\\V A\\AppData\\Roaming\\npm\\node_modules\\duo-orchestrator\\", "win32"), "C:\\Users\\V A\\AppData\\Roaming\\npm");
-    assert.equal(globalPrefix("C:\\npm\\Node_Modules\\Duo-Orchestrator", "win32"), "C:\\npm");
-    assert.equal(globalPrefix("/opt/homebrew/lib/node_modules/duo-orchestrator/", "darwin"), "/opt/homebrew");
-    assert.equal(globalPrefix("/home/v/.nvm/versions/node/v24.1.0/lib/node_modules/duo-orchestrator", "linux"), "/home/v/.nvm/versions/node/v24.1.0");
-    assert.equal(globalPrefix("/Users/v/src/duo-orchestrator/", "darwin"), null);
-    assert.equal(globalPrefix("/x/node_modules/duo-orchestrator", "darwin"), null);
-    assert.equal(globalPrefix("C:\\src\\duo-orchestrator", "win32"), null);
+  it("prefixo global vem do caminho da instalação ativa e do lançador dela; clone, link, layout estranho ou dependência de projeto dão null", () => {
+    const yes = () => true, no = () => false;
+    assert.equal(globalPrefix("C:\\Users\\V A\\AppData\\Roaming\\npm\\node_modules\\duo-orchestrator\\", "win32", yes), "C:\\Users\\V A\\AppData\\Roaming\\npm");
+    assert.equal(globalPrefix("C:\\npm\\Node_Modules\\Duo-Orchestrator", "win32", yes), "C:\\npm");
+    assert.equal(globalPrefix("C:\\work\\app\\node_modules\\duo-orchestrator", "win32", no), null);
+    assert.equal(globalPrefix("/opt/homebrew/lib/node_modules/duo-orchestrator/", "darwin", yes), "/opt/homebrew");
+    assert.equal(globalPrefix("/home/v/.nvm/versions/node/v24.1.0/lib/node_modules/duo-orchestrator", "linux", yes), "/home/v/.nvm/versions/node/v24.1.0");
+    assert.equal(globalPrefix("/opt/homebrew/lib/node_modules/duo-orchestrator", "darwin", no), null);
+    assert.equal(globalPrefix("/Users/v/src/duo-orchestrator/", "darwin", yes), null);
+    assert.equal(globalPrefix("/x/node_modules/duo-orchestrator", "darwin", yes), null);
+    assert.equal(globalPrefix("C:\\src\\duo-orchestrator", "win32", yes), null);
+  });
+
+  it("lançador global: só conta o duo do prefixo que leva a este pacote", () => {
+    const dir = mkdtempSync(join(tmpdir(), "duo-prefix-"));
+    try {
+      const pkg = join(dir, "lib", "node_modules", "duo-orchestrator");
+      mkdirSync(join(pkg, "dist", "src", "cli"), { recursive: true });
+      writeFileSync(join(pkg, "dist", "src", "cli", "main.js"), "");
+      if (process.platform === "win32") {
+        assert.equal(launcherOwnedBy(dir, pkg, "win32"), false);
+        writeFileSync(join(dir, "duo.cmd"), '"%_prog%" "%dp0%\\node_modules\\other\\cli.js" %*');
+        assert.equal(launcherOwnedBy(dir, pkg, "win32"), false);
+        writeFileSync(join(dir, "duo.cmd"), '"%_prog%" "%dp0%\\node_modules\\duo-orchestrator\\dist\\src\\cli\\main.js" %*');
+        assert.equal(launcherOwnedBy(dir, pkg, "win32"), true);
+      } else {
+        assert.equal(launcherOwnedBy(dir, pkg, process.platform), false);
+        mkdirSync(join(dir, "bin"));
+        writeFileSync(join(dir, "other.js"), "");
+        symlinkSync(join(dir, "other.js"), join(dir, "bin", "duo"));
+        assert.equal(launcherOwnedBy(dir, pkg, process.platform), false);
+        rmSync(join(dir, "bin", "duo"));
+        symlinkSync("../lib/node_modules/duo-orchestrator/dist/src/cli/main.js", join(dir, "bin", "duo"));
+        assert.equal(launcherOwnedBy(dir, pkg, process.platform), true);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("plano do update: só instala com --apply, npm sem shell e prefixo confirmado", () => {
     const url = `${REPO}/releases/download/v9.9.9/duo-orchestrator-9.9.9.tgz`;
     const node = "C:\\nodejs\\node.exe", cli = "C:\\nodejs\\node_modules\\npm\\bin\\npm-cli.js", pre = "C:\\Users\\V A\\AppData\\Roaming\\npm";
-    const win = updatePlan(true, { cmd: node, prefix: [cli] }, pre, url);
+    const win = updatePlan(true, { cmd: node, prefix: [cli] }, pre, url, "win32");
     assert.deepEqual(win.run, { cmd: node, args: [cli, "install", "-g", "--ignore-scripts", "--prefix", pre, url] });
     assert.equal(win.manual, `npm install -g --ignore-scripts --prefix "${pre}" ${url}`);
     assert.equal(updatePlan(false, { cmd: node, prefix: [cli] }, pre, url).run, null);
@@ -208,6 +239,14 @@ describe("aviso de nova versão", () => {
     const noPrefix = updatePlan(true, { cmd: "npm", prefix: [] }, null, url);
     assert.equal(noPrefix.run, null);
     assert.equal(noPrefix.manual, `npm install -g --ignore-scripts ${url}`);
+    assert.equal(updatePlan(true, null, "C:\\Tools\\R&D", url, "win32").manual, `npm install -g --ignore-scripts --prefix "C:\\Tools\\R&D" ${url}`);
+    assert.equal(updatePlan(true, null, "/opt/it's $HOME", url, "darwin").manual, `npm install -g --ignore-scripts --prefix '/opt/it'\\''s $HOME' ${url}`);
+  });
+
+  it("duo update recusa valor em --apply antes de consultar a rede", () => {
+    const r = spawnSync(process.execPath, [CLI, "update", "--apply=true"], { env: { ...process.env, DUO_NO_UPDATE_CHECK: "1" }, encoding: "utf8" });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /--apply não aceita valor/);
   });
 
   it("cache adulterado com URL de outro domínio é descartado", () => {

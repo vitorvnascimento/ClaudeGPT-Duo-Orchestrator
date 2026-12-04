@@ -152,6 +152,7 @@ async function main(argv: string[]): Promise<number> {
 
   switch (cmd) {
     case "update": {
+      if (args.flags.apply !== undefined && args.flags.apply !== true) throw new Error("--apply não aceita valor; use só --apply");
       const quiet = Boolean(args.flags.quiet);
       if (quiet && process.env.DUO_UPDATE_WORKER !== "1" && updateCheckDisabled()) return 0;
       // O trabalhador em segundo plano já recebe a reserva de quem o disparou; a consulta explícita espera por ela.
@@ -176,14 +177,15 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       // --ignore-scripts: o pacote não tem scripts de instalação; nada de terceiros roda na instalação.
+      const apply = args.flags.apply === true;
       const npm = npmCommand(), prefix = globalPrefix();
-      const plan = updatePlan(args.flags.apply === true, npm, prefix, latest.tarballUrl);
+      const plan = updatePlan(apply, npm, prefix, latest.tarballUrl);
       if (!plan.run) {
-        const how = args.flags.apply
-          ? `Não deu para confirmar a instalação global ativa (clone, link ou npm fora do padrão). Rode: ${plan.manual}`
+        const how = apply
+          ? `Não deu para confirmar a instalação global ativa (clone, link, dependência de projeto ou npm fora do padrão). Rode: ${plan.manual}`
           : npm && prefix ? `Para instalar: duo update --apply\n  (equivale a: ${plan.manual})` : `Para instalar, rode: ${plan.manual}`;
         print(`Nova versão ${latest.version} (instalada: ${current}). Novidades: ${latest.pageUrl}\n${how}`);
-        return 0;
+        return apply ? 1 : 0; // --apply pedido e nada instalado: falha, para scripts não seguirem com a versão velha
       }
       print(`Instalando duo ${latest.version} a partir de ${latest.tarballUrl} ...`);
       const r = spawnSync(plan.run.cmd, plan.run.args, { stdio: "inherit", shell: false, env: installerEnv() });

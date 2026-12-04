@@ -5,7 +5,7 @@
 // em segundo plano, e nunca atrasa um comando; nunca roda dentro de um executor (DUO_DEPTH) nem com
 // DUO_NO_UPDATE_CHECK=1 ou CI. A instalação só acontece com `duo update --apply`, pedida pelo usuário.
 import { spawn } from "node:child_process";
-import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, posix, win32 } from "node:path";
 import { cliEntry, packageRoot } from "./paths.js";
@@ -211,26 +211,42 @@ export function npmCommand(platform: NodeJS.Platform = process.platform, execPat
 
 /**
  * Prefixo global do npm onde este pacote está instalado: `<prefixo>\\node_modules\\duo-orchestrator` no Windows,
- * `<prefixo>/lib/node_modules/duo-orchestrator` no POSIX. Fora desse layout (clone, `npm link`), null: o duo não
- * adivinha onde instalar e mostra o comando.
+ * `<prefixo>/lib/node_modules/duo-orchestrator` no POSIX, e o lançador global `duo` desse prefixo aponta para este
+ * pacote (uma dependência local de projeto tem o mesmo layout no Windows, mas não o lançador). Fora disso (clone,
+ * `npm link`, dependência de projeto), null: o duo não adivinha onde instalar e mostra o comando.
  */
-export function globalPrefix(root = packageRoot(), platform: NodeJS.Platform = process.platform): string | null {
+export function globalPrefix(root = packageRoot(), platform: NodeJS.Platform = process.platform, ownsLauncher = launcherOwnedBy): string | null {
   const p = platform === "win32" ? win32 : posix;
   const is = (path: string, name: string) => (platform === "win32" ? p.basename(path).toLowerCase() === name : p.basename(path) === name);
   const pkg = p.resolve(root), modules = p.dirname(pkg);
   if (!is(pkg, "duo-orchestrator") || !is(modules, "node_modules")) return null;
-  if (platform === "win32") return p.dirname(modules);
-  const lib = p.dirname(modules);
-  return is(lib, "lib") ? p.dirname(lib) : null;
+  const prefix = platform === "win32" ? p.dirname(modules) : is(p.dirname(modules), "lib") ? p.dirname(p.dirname(modules)) : null;
+  return prefix !== null && ownsLauncher(prefix, pkg, platform) ? prefix : null;
+}
+
+/** O `duo` global do prefixo leva a este pacote: no Windows o `duo.cmd` do npm cita o caminho; no POSIX `bin/duo` é link para ele. */
+export function launcherOwnedBy(prefix: string, pkg: string, platform: NodeJS.Platform): boolean {
+  try {
+    if (platform === "win32") return readFileSync(win32.join(prefix, "duo.cmd"), "utf8").toLowerCase().includes("\\node_modules\\duo-orchestrator\\dist\\src\\cli\\main.js");
+    return realpathSync(posix.join(prefix, "bin", "duo")) === realpathSync(posix.join(pkg, "dist", "src", "cli", "main.js"));
+  } catch {
+    return false;
+  }
+}
+
+/** Argumento para colar no shell da plataforma: aspas duplas no Windows (cmd/PowerShell), simples no POSIX. */
+function shellArg(a: string, platform: NodeJS.Platform): string {
+  if (/^[\w.:\\/@+=,-]+$/.test(a)) return a;
+  return platform === "win32" ? `"${a}"` : `'${a.replace(/'/g, "'\\''")}'`;
 }
 
 /**
  * O que o `duo update` faz: instala só com --apply, npm executável sem shell e prefixo da instalação ativa confirmado
  * (o `--prefix` evita que um NPM_CONFIG_PREFIX descartado mande a versão nova para outro lugar). Senão, só o comando.
  */
-export function updatePlan(apply: boolean, npm: { cmd: string; prefix: string[] } | null, prefix: string | null, tarballUrl: string): { run: { cmd: string; args: string[] } | null; manual: string } {
+export function updatePlan(apply: boolean, npm: { cmd: string; prefix: string[] } | null, prefix: string | null, tarballUrl: string, platform: NodeJS.Platform = process.platform): { run: { cmd: string; args: string[] } | null; manual: string } {
   const install = ["install", "-g", "--ignore-scripts", ...(prefix ? ["--prefix", prefix] : []), tarballUrl];
-  const manual = `npm ${install.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")}`;
+  const manual = `npm ${install.map((a) => shellArg(a, platform)).join(" ")}`;
   return { run: apply && npm && prefix ? { cmd: npm.cmd, args: [...npm.prefix, ...install] } : null, manual };
 }
 

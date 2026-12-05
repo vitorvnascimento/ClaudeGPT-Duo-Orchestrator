@@ -1,5 +1,5 @@
 // Adaptador do Claude Code via `claude -p` (CLI oficial, login de assinatura; nunca --bare).
-import { isAbsolute, win32 } from "node:path";
+import { posix, win32 } from "node:path";
 import { loadSchema, validate } from "../schema.js";
 import { isWriteKind, type ExecutorReport } from "../state/types.js";
 import { executorSchemaForCli } from "./report-schema.js";
@@ -25,6 +25,8 @@ export const EXECUTOR_SYSTEM_APPEND =
   "You are running as a bounded EXECUTOR for duo-orchestrator (delegation depth 1). " +
   "Never delegate, never invoke other AI CLIs, skills or the duo bridge. Only modify the authorized paths. " +
   "Your final answer must be the JSON object required by the provided schema.";
+
+const WIN_ABS = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 
 /** Caminho absoluto na forma que o Claude Code compara: no Windows `C:\x` vira `/c/x` (docs de permissões). */
 function rulePath(abs: string): string {
@@ -69,7 +71,8 @@ export class ClaudeAdapter implements ExecutorAdapter {
 
     const deny = [...RECURSION_DENY, ...GIT_MUTATION_DENY];
     for (const g of input.denyGlobs) {
-      const p = isAbsolute(g) || win32.isAbsolute(g) ? g : `${input.cwd}/${g}`;
+      // Semântica de caminho do workspace: em POSIX, `C:` é nome de pasta válido.
+      const p = (WIN_ABS.test(input.cwd) ? win32 : posix).isAbsolute(g) ? g : `${input.cwd}/${g}`;
       for (const tool of ["Read", "Edit", "Write"]) deny.push(absRule(tool, p, false));
     }
     args.push("--disallowedTools", ...deny);

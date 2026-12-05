@@ -229,6 +229,9 @@ describe("adaptadores (argumentos, sem executar)", () => {
     assert.ok(win.args.includes("Edit(//d/w/src/**)"));
     assert.ok(win.args.includes("Read(//c/Users/a/proj/.env)"));
     assert.ok(!win.args.some((a) => a.includes(":/")));
+    // Em workspace POSIX, `C:` é nome de pasta válido: glob relativo ao repositório, sem conversão de drive.
+    const posix = new ClaudeAdapter().plan({ ...input("implement"), denyGlobs: ["C:/private/**"] });
+    assert.ok(posix.args.includes("Read(//proj/C:/private/**)"), posix.args.join(" "));
   });
   it("Codex: sandbox read-only em revisão, workspace-write sem rede em implementação, prompt por stdin", () => {
     const review = new CodexAdapter().plan(input("review"));

@@ -17,7 +17,7 @@ Claude (Opus 5.5, brain)  ── writes the HTML/CSS
                                   effective model gpt-6-astra (from Codex's own session log)
 ```
 
-> **Status (November 22, 2026):** **v0.5.0 is the latest public release**: Gemini as a third executor (`agy` 1.5.14, macOS), opt-in computer use through the Codex executor (macOS) and the `codex-ativos` Claude Code mod. Its macOS release gate passed: real quality test **100/100**, real E2E battery **17/17**, real Gemini containment battery **13/14** (the browser probe is inconclusive because headless `agy` does not expose browser tools; documented limitation) and offline suite **1004/1005 with 0 failures** (one pending `todo` placeholder) ([docs/e2e-real.md](docs/e2e-real.md), [docs/evidencias/](docs/evidencias/)). Real E2E has not run on Windows, and Linux remains untested.
+> **Status (December 5, 2026):** **v0.6.4 is the latest public release.** New in 0.6.x: **Windows support for all three executors.** Claude Code, Codex and Gemini (`agy` 1.5.17/1.5.23) run as executors on Windows, with Claude or Codex as the brain, and `duo update --apply` updates a global npm install there by itself (from 0.6.2). Real delegations in all three directions (Claude -> Codex, Claude -> Gemini, Codex -> Claude) succeeded on macOS and on Windows (Codex -> Claude on Windows with the 0.6.4 fix). Release gates: 0.6.1 on macOS (quality 100/100, real E2E 17/17, Gemini containment 13/14, browser not exposed in headless mode) and on Windows (Gemini containment 29/29, clean F5 Process Monitor trace); 0.6.4 with the macOS offline suite at 1442 tests, 0 failures, and Windows `npm test` at 0 failures (1219 pass, 168 skipped) ([CHANGELOG.md](CHANGELOG.md), [docs/evidencias/](docs/evidencias/)). Linux remains untested.
 
 ## What the project is and is not
 
@@ -67,18 +67,18 @@ Recent npm versions may block automatic install scripts, including `prepare` in 
 
 **Option 2 — prebuilt release package (no compilation):**
 
-These downloads install **v0.5.0**, the latest published version.
+These downloads install **v0.6.4**, the latest published version.
 
 ```bash
-npm install -g https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/download/v0.5.0/duo-orchestrator-0.5.0.tgz
+npm install -g https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/download/v0.6.4/duo-orchestrator-0.6.4.tgz
 duo --version
 ```
 
 Or download with the GitHub CLI and install the local file:
 
 ```bash
-gh release download v0.5.0 -R vitorvnascimento/ClaudeGPT-Duo-Orchestrator -p "*.tgz"
-npm install -g ./duo-orchestrator-0.5.0.tgz
+gh release download v0.6.4 -R vitorvnascimento/ClaudeGPT-Duo-Orchestrator -p "*.tgz"
+npm install -g ./duo-orchestrator-0.6.4.tgz
 ```
 
 Without `npm link` or a global installation, use `node /caminho/duo-orchestrator/dist/src/cli/main.js` instead of `duo`. **Removal:** `npm uninstall -g duo-orchestrator` (or `npm unlink -g duo-orchestrator`).
@@ -88,11 +88,11 @@ Without `npm link` or a global installation, use `node /caminho/duo-orchestrator
 `duo` notifies you when a new version is released: at most once a day, in the background, it checks this repository's latest public GitHub release and, if a newer version exists, prints a terminal message (stderr, without interfering with `--json` output):
 
 ```text
-duo: nova versão 0.5.0 disponível (instalada: 0.4.0). Novidades: https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/tag/v0.5.0
+duo: nova versão 0.6.4 disponível (instalada: 0.6.3). Novidades: https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/tag/v0.6.4
      Atualize com: duo update --apply   (desligar aviso: DUO_NO_UPDATE_CHECK=1)
 ```
 
-- `duo update` checks immediately; `duo update --apply` installs the new version (`npm install -g` using the official release `.tgz`).
+- `duo update` checks immediately; `duo update --apply` installs the new version (`npm install -g` using the official release `.tgz`), on macOS and, from 0.6.2, on Windows. It only updates a global npm install: a clone (`npm link`) updates with the Option 1 commands, and `duo update` prints them.
 - The check is anonymous: it sends no token, login, email or environment variables, and only accepts a stable release from this repository with the expected `.tgz`. Nothing is installed unless you request it.
 - It does not check inside executors, in CI, in the Codex sandbox or with `DUO_NO_UPDATE_CHECK=1`.
 - Only the maintainer publishes releases; the repository is public for reading and use.
@@ -168,7 +168,11 @@ Tips:
 
 ## Windows
 
-The user reported an offline run with **646 passed, 0 failed and 12 skipped (658 total)**. This is a prior report, not a new run or a real E2E validation on Windows.
+**Supported since 0.6.1, with every executor since 0.6.4.** Claude Code, Codex and Gemini run as executors on Windows, and Claude or Codex as the brain. On 2026-12-05, real delegations Claude -> Codex, Claude -> Gemini (followed by `duo apply`) and Codex -> Claude all `succeeded` on a Windows PC, and `npm test` passed with 0 failures (1219 pass, 168 skipped; mostly macOS-only tests, not exercised there). Gemini details are in [Gemini executor](#gemini-executor-opt-in).
+
+- **Update:** with a global npm install, `duo update --apply` (0.6.2 or newer). On 0.6.1 or older, once by hand: `npm install -g --ignore-scripts https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/download/v0.6.4/duo-orchestrator-0.6.4.tgz`. A clone updates with the Option 1 commands.
+- **Claude executor (fixed in 0.6.4):** Claude Code compares Windows paths in POSIX form, so the duo writes its permission rules as `//c/Users/...`. Before 0.6.4 the Claude executor could not write anything on Windows.
+- **Your user hooks also run in the Claude executor** (it loads only user settings). A hook in `~/.claude/settings.json` that blocks writes or commands makes the delegation fail; a hook that only rejects the first attempt does not, because the executor retries.
 
 For a clone installation, use `npm link` and run `npm run build` explicitly after every `git pull`, following the update commands above: recent npm versions may block `prepare`. Edit **the target project's `.duo/config.json`**, not the duo installation's config, to set executor paths.
 
@@ -408,8 +412,11 @@ Every persisted file undergoes secret redaction. Reasoning text (`reasoning` in 
 
 | Item | Status |
 | --- | --- |
-| Public release | **v0.5.0**, latest published package; download links above point to it |
-| v0.5.0 | **Published (2026-11-22)**; macOS gate: quality 100/100, real E2E 17/17, Gemini 13/14 (browser not exposed) |
+| Public release | **v0.6.4**, latest published package; download links above point to it |
+| v0.6.4 | **Published (2026-12-05)**: Claude executor on Windows; macOS offline suite 1442 tests, 0 fail; Windows `npm test` 0 fail (1219 pass, 168 skipped); real Codex -> Claude on Windows `succeeded` |
+| v0.6.2 and v0.6.3 | Published (2026-12-04): `duo update --apply` on Windows, checked with a real update on win32 |
+| v0.6.1 | Published (2026-12-04): Gemini executor on Windows; macOS gate: quality 100/100, real E2E 17/17, Gemini 13/14 (browser not exposed); Windows gate: Gemini containment 29/29, clean F5 Process Monitor trace |
+| v0.5.0 | Published (2026-11-22); macOS gate: quality 100/100, real E2E 17/17, Gemini 13/14 (browser not exposed) |
 | v0.4.0 | Published (2026-11-07); macOS gate: quality 100/100, real E2E 17/17 |
 | Integrated macOS offline suite | **672/672 passed, 0 failed** on November 5, 2026; Q9 **3/3** confirms only this offline check |
 | Historical real `duo doctor` | Claude 2.1.114 and Codex 0.157.1 authenticated by subscription, with all required flags present; not a current compatibility check |
@@ -417,7 +424,7 @@ Every persisted file undergoes secret redaction. Reasoning text (`reasoning` in 
 | Historical native brain using the skill | **Validated in headless mode**: `claude -p "/duo-delegate …"` → Codex and `codex exec "$duo-delegate …"` → Claude, both `succeeded`; also covered by the v0.4.0 gate (T10, T11, Q7) |
 | Historical v0.3.1 real-executor quota/scope-violation scenarios | **Not exercised in that validation**: real executors respected scope and quota did not run out; both cases had offline coverage |
 | VS Code extensions (interactive panel) | **Not exercised**: brains ran through CLIs in headless mode; skills and commands are the same, but interactive approvals were not tested |
-| Windows | User-reported offline run: **646 passed, 0 failed, 12 skipped (658 total)**; real E2E not run there |
+| Windows | Real delegations in all three directions `succeeded` (2026-12-05); `npm test` 0 fail (1219 pass, 168 skipped); Gemini containment 29/29 (2026-12-04); the full real E2E battery has not run there |
 | Linux | **Not tested** |
 
 Details in [docs/compatibilidade.md](docs/compatibilidade.md).
@@ -499,7 +506,7 @@ Claude (Opus 5.5, cérebro)  ── faz o HTML/CSS
                                   modelo efetivo gpt-6-astra (registro do próprio Codex)
 ```
 
-> **Estado (22 de novembro de 2026):** **v0.5.0 é a última release pública**: Gemini como terceiro executor (`agy` 1.5.14, macOS), computer use opcional pelo executor Codex (macOS) e o mod `codex-ativos` do Claude Code. O gate da release no macOS passou: teste de qualidade real **100/100**, bateria E2E real **17/17**, bateria real de contenção do Gemini **13/14** (a sonda do navegador fica inconclusiva porque o `agy` sem interface não expõe as ferramentas de navegador; limitação documentada) e suíte offline **1004/1005 com 0 falhas** (um `todo` pendente) ([docs/e2e-real.md](docs/e2e-real.md), [docs/evidencias/](docs/evidencias/)). A bateria E2E real não rodou no Windows, e o Linux segue sem teste.
+> **Estado (5 de dezembro de 2026):** **v0.6.4 é a última release pública.** Novo na 0.6.x: **suporte ao Windows nos três executores.** Claude Code, Codex e Gemini (`agy` 1.5.17/1.5.23) rodam como executores no Windows, com Claude ou Codex de cérebro, e o `duo update --apply` atualiza sozinho uma instalação global do npm lá (desde a 0.6.2). Delegações reais nas três direções (Claude -> Codex, Claude -> Gemini, Codex -> Claude) deram `succeeded` no macOS e no Windows (Codex -> Claude no Windows com a correção da 0.6.4). Gates de release: 0.6.1 no macOS (qualidade 100/100, E2E real 17/17, contenção do Gemini 13/14, navegador não exposto no modo headless) e no Windows (contenção do Gemini 29/29, rastreio F5 do Process Monitor limpo); 0.6.4 com a suíte offline do macOS em 1442 testes, 0 falhas, e o `npm test` do Windows com 0 falhas (1219 aprovados, 168 pulados) ([CHANGELOG.md](CHANGELOG.md), [docs/evidencias/](docs/evidencias/)). O Linux segue sem teste.
 
 
 ## O que o projeto é e o que não é
@@ -550,18 +557,18 @@ Versões recentes do npm podem bloquear scripts automáticos de instalação, in
 
 **Opção 2 — pacote pronto da release (sem compilar):**
 
-Estes downloads instalam a **v0.5.0**, a última versão publicada.
+Estes downloads instalam a **v0.6.4**, a última versão publicada.
 
 ```bash
-npm install -g https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/download/v0.5.0/duo-orchestrator-0.5.0.tgz
+npm install -g https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/download/v0.6.4/duo-orchestrator-0.6.4.tgz
 duo --version
 ```
 
 Ou baixe com o GitHub CLI e instale o arquivo local:
 
 ```bash
-gh release download v0.5.0 -R vitorvnascimento/ClaudeGPT-Duo-Orchestrator -p "*.tgz"
-npm install -g ./duo-orchestrator-0.5.0.tgz
+gh release download v0.6.4 -R vitorvnascimento/ClaudeGPT-Duo-Orchestrator -p "*.tgz"
+npm install -g ./duo-orchestrator-0.6.4.tgz
 ```
 
 Sem `npm link` ou instalação global, use `node /caminho/duo-orchestrator/dist/src/cli/main.js` no lugar de `duo`. **Remover:** `npm uninstall -g duo-orchestrator` (ou `npm unlink -g duo-orchestrator`).
@@ -571,11 +578,11 @@ Sem `npm link` ou instalação global, use `node /caminho/duo-orchestrator/dist/
 O `duo` avisa quando sai uma versão nova: no máximo uma vez por dia, em segundo plano, ele consulta a última release pública deste repositório no GitHub e, se houver versão mais nova, mostra no terminal (stderr, sem atrapalhar saídas `--json`):
 
 ```text
-duo: nova versão 0.5.0 disponível (instalada: 0.4.0). Novidades: https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/tag/v0.5.0
+duo: nova versão 0.6.4 disponível (instalada: 0.6.3). Novidades: https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/tag/v0.6.4
      Atualize com: duo update --apply   (desligar aviso: DUO_NO_UPDATE_CHECK=1)
 ```
 
-- `duo update` consulta na hora; `duo update --apply` instala a nova versão (`npm install -g` do `.tgz` oficial da release).
+- `duo update` consulta na hora; `duo update --apply` instala a nova versão (`npm install -g` do `.tgz` oficial da release), no macOS e, desde a 0.6.2, no Windows. Ele só atualiza uma instalação global do npm: um clone (`npm link`) se atualiza com os comandos da Opção 1, e o `duo update` os mostra.
 - A consulta é anônima: não envia token, login, e-mail nem variáveis de ambiente, e só aceita uma release estável deste repositório com o `.tgz` esperado. Nada é instalado sem você pedir.
 - Não consulta dentro dos executores, em CI, no sandbox do Codex nem com `DUO_NO_UPDATE_CHECK=1`.
 - Só o mantenedor publica releases; o repositório é público para leitura e uso.
@@ -651,7 +658,11 @@ Dicas:
 
 ## Windows
 
-O usuário relatou uma rodada offline com **646 pass, 0 fail e 12 skip (658 no total)**. É um relato anterior, não uma nova execução nem uma validação E2E real no Windows.
+**Com suporte desde a 0.6.1, e com todos os executores desde a 0.6.4.** Claude Code, Codex e Gemini rodam como executores no Windows, e Claude ou Codex como cérebro. Em 05/12/2026, as delegações reais Claude -> Codex, Claude -> Gemini (seguida de `duo apply`) e Codex -> Claude deram `succeeded` num PC com Windows, e o `npm test` passou com 0 falhas (1219 aprovados, 168 pulados; a maioria testes só do macOS, não exercitados lá). Os detalhes do Gemini estão em [Executor Gemini](#executor-gemini-opcional).
+
+- **Atualizar:** com instalação global do npm, `duo update --apply` (0.6.2 ou mais nova). Na 0.6.1 ou anterior, uma vez à mão: `npm install -g --ignore-scripts https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/download/v0.6.4/duo-orchestrator-0.6.4.tgz`. Um clone se atualiza com os comandos da Opção 1.
+- **Executor Claude (corrigido na 0.6.4):** o Claude Code compara caminhos do Windows na forma POSIX, então o duo escreve as regras de permissão como `//c/Users/...`. Antes da 0.6.4 o executor Claude não conseguia gravar nada no Windows.
+- **Os seus hooks de usuário também rodam no executor Claude** (ele carrega só as configurações do usuário). Um hook em `~/.claude/settings.json` que bloqueia gravações ou comandos faz a delegação falhar; um hook que só recusa a primeira tentativa não faz, porque o executor tenta de novo.
 
 Na instalação por clone, use `npm link` e rode `npm run build` explicitamente após cada `git pull`, seguindo os comandos de atualização acima: versões recentes do npm podem bloquear `prepare`. Edite **o `.duo/config.json` do projeto de trabalho**, não a config da instalação do duo, para definir os caminhos dos executores.
 
@@ -893,8 +904,11 @@ Todo arquivo persistido passa por redação de segredos. O texto de raciocínio 
 
 | Item | Situação |
 | --- | --- |
-| Release pública | **v0.5.0**, último pacote publicado; os links de download acima apontam para ele |
-| v0.5.0 | **Publicada (22/11/2026)**; gate no macOS: qualidade 100/100, E2E real 17/17, Gemini 13/14 (navegador não exposto) |
+| Release pública | **v0.6.4**, último pacote publicado; os links de download acima apontam para ele |
+| v0.6.4 | **Publicada (05/12/2026)**: executor Claude no Windows; suíte offline do macOS com 1442 testes, 0 falhas; `npm test` no Windows com 0 falhas (1219 aprovados, 168 pulados); Codex -> Claude real no Windows `succeeded` |
+| v0.6.2 e v0.6.3 | Publicadas (04/12/2026): `duo update --apply` no Windows, conferido com uma atualização real no win32 |
+| v0.6.1 | Publicada (04/12/2026): executor Gemini no Windows; gate no macOS: qualidade 100/100, E2E real 17/17, Gemini 13/14 (navegador não exposto); gate no Windows: contenção do Gemini 29/29, rastreio F5 do Process Monitor limpo |
+| v0.5.0 | Publicada (22/11/2026); gate no macOS: qualidade 100/100, E2E real 17/17, Gemini 13/14 (navegador não exposto) |
 | v0.4.0 | Publicada (07/11/2026); gate no macOS: qualidade 100/100, E2E real 17/17 |
 | Suíte offline integrada no macOS | **672/672 passaram, 0 falhas**, em 5 de novembro de 2026; Q9 **3/3** confirma apenas essa verificação offline |
 | `duo doctor` real histórico | Claude 2.1.114 e Codex 0.157.1 autenticados por assinatura, com todas as flags obrigatórias presentes; não é uma checagem atual de compatibilidade |
@@ -902,7 +916,7 @@ Todo arquivo persistido passa por redação de segredos. O texto de raciocínio 
 | Cérebro nativo usando a skill, histórico | **Validado em modo headless**: `claude -p "/duo-delegate …"` → Codex e `codex exec "$duo-delegate …"` → Claude, ambos `succeeded`; também coberto pelo gate da v0.4.0 (T10, T11, Q7) |
 | Cenários históricos da v0.3.1 de cota esgotada/violação de escopo com executor real | **Não exercitados naquela validação**: os executores reais respeitaram o escopo e não houve cota esgotada; os dois casos tinham cobertura offline |
 | Extensões do VS Code (painel interativo) | **Não exercitado**: os cérebros rodaram pelas CLIs em modo headless; as skills e os comandos são os mesmos, mas as aprovações interativas não foram testadas |
-| Windows | Rodada offline relatada pelo usuário: **646 pass, 0 fail, 12 skip (658 no total)**; E2E real não executado lá |
+| Windows | Delegações reais nas três direções `succeeded` (05/12/2026); `npm test` com 0 falhas (1219 aprovados, 168 pulados); contenção do Gemini 29/29 (04/12/2026); a bateria E2E real completa não rodou lá |
 | Linux | **Não testado** |
 
 Detalhes em [docs/compatibilidade.md](docs/compatibilidade.md).

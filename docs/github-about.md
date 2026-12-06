@@ -1,16 +1,16 @@
 # GitHub About — metadata / metadados
 
-Applied with the v0.5.0 release (2026-11-22): the English description and the topics below.
+Updated with the v0.6.4 release (2026-12-05): the English description and the topics below.
 
-Aplicado com a release v0.5.0 (22/11/2026): a descrição em inglês e os tópicos abaixo.
+Atualizado com a release v0.6.4 (05/12/2026): a descrição em inglês e os tópicos abaixo.
 
 ## Description (EN)
 
-Local bridge for Claude Code, Codex and Gemini using official CLIs and your subscriptions. One brain, parallel worktree executors, verified scope and tests, contained Gemini, opt-in computer use.
+Local bridge for Claude Code, Codex and Gemini on macOS and Windows, using official CLIs and your subscriptions. One brain, parallel worktree executors, verified scope and tests, contained Gemini, opt-in computer use.
 
 ## Descrição (PT)
 
-Ponte local entre Claude Code, Codex e Gemini pelas CLIs oficiais e suas assinaturas. Um cérebro, executores paralelos em worktrees, escopo e testes verificados, Gemini contido e computer use opcional.
+Ponte local entre Claude Code, Codex e Gemini no macOS e no Windows, pelas CLIs oficiais e suas assinaturas. Um cérebro, executores paralelos em worktrees, escopo e testes verificados, Gemini contido e computer use opcional.
 
 ## Topics / Tópicos
 
@@ -27,10 +27,13 @@ git-worktree
 parallel-execution
 typescript
 vscode
+gemini
+macos
+windows
 ```
 
-All topics use lowercase letters and hyphens, with at most 50 characters each; 12 topics. / Todos usam letras minúsculas e hífens, com até 50 caracteres cada; 12 tópicos.
+All topics use lowercase letters and hyphens, with at most 50 characters each; 15 topics. / Todos usam letras minúsculas e hífens, com até 50 caracteres cada; 15 tópicos.
 
-**v0.5.0 is the latest public release**, with the macOS release gate at 100/100 (quality), 17/17 (real E2E) and 13/14 (Gemini containment, browser not exposed).
+**v0.6.4 is the latest public release**: Claude, Codex and Gemini run as executors on macOS and Windows, with real delegations in all three directions `succeeded` on both systems.
 
-**v0.5.0 é a última release pública**, com o gate da release no macOS em 100/100 (qualidade), 17/17 (E2E real) e 13/14 (contenção do Gemini, navegador não exposto).
+**v0.6.4 é a última release pública**: Claude, Codex e Gemini rodam como executores no macOS e no Windows, com delegações reais nas três direções `succeeded` nos dois sistemas.

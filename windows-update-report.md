@@ -159,3 +159,13 @@ aviso: CLI claude desatualizada (2.1.337 < 2.1.341): modelos mais novos podem n�
 ```
 
 A tabela do resumo no topo deste arquivo descreve o estado anterior a esta seção.
+
+## Atualização do Claude Code (pedido do Vitor nesta sessão: "faça todas as atualizações, testes e etc")
+
+- Antes: `2.1.337 (Claude Code)`
+- Comando: `npm install -g @anthropic-ai/claude-code@latest`, saída 0, "changed 2 packages in 8s". O npm avisou que o script de pós-instalação do pacote (`postinstall: node install.cjs`) não foi executado, por não estar em `allowScripts`; nada foi mudado nessa configuração.
+- Depois: `2.1.341 (Claude Code)`
+
+Versões finais: agy 1.5.28, Codex 0.175.0, Claude Code 2.1.341, duo 0.6.4 (`duo update` responde "duo 0.6.4 está atualizado.").
+
+Teste de delegação (Claude -> Codex e Codex -> Claude) ainda não rodado: o projeto de teste novo precisa dos reconhecimentos de cobrança em `.duo/config.json`, que só o Vitor marca.

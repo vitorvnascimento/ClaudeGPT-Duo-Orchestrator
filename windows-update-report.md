@@ -34,18 +34,13 @@ codex-cli 0.166.0
 
 ```text
 C:\Users\<user>\AppData\Roaming\npm
-`-- @openai/<email>
+`-- @openai/codex@0.175.0
 ```
 
 `codex login status`:
 
 ```text
-node.exe : Logged in using ChatGPT
-No C:\Users\<user>\AppData\Roaming\npm\codex.ps1:24 caractere:5
-+     & "node$exe"  "$basedir/node_modules/@openai/codex/bin/codex.js"  ...
-+     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: (Logged in using ChatGPT:String) [], RemoteException
-    + FullyQualifiedErrorId : NativeCommandError
+Logged in using ChatGPT
 ```
 
 `duo --version`:
@@ -130,18 +125,13 @@ changed 2 packages in 9s
 
 ```text
 C:\Users\<user>\AppData\Roaming\npm
-`-- @openai/<email>
+`-- @openai/codex@0.175.0
 ```
 
 `codex login status`:
 
 ```text
-node.exe : Logged in using ChatGPT
-No C:\Users\<user>\AppData\Roaming\npm\codex.ps1:24 caractere:5
-+     & "node$exe"  "$basedir/node_modules/@openai/codex/bin/codex.js"  ...
-+     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: (Logged in using ChatGPT:String) [], RemoteException
-    + FullyQualifiedErrorId : NativeCommandError
+Logged in using ChatGPT
 ```
 
 `duo doctor` depois da atualização (saída 0), a partir de `[codex]`:

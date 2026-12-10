@@ -191,6 +191,8 @@ export type Task = {
     images?: { path: string; sha256: string; generatedByExecutorTool: boolean }[];
     /** Imagem do subagente image-generator do agy, colocada pela ponte no alvo da tarefa (o agy não informa o modelo). */
     geminiImage?: { source: "agy generate_image"; sha256: string; bytes: number; candidates: number; replacedSha256: string | null; imageModel: null };
+    /** Imagem gerada que a ponte não conseguiu colocar: a retomada reusa (mesmos bytes) em vez de gastar cota de novo. */
+    geminiImagePending?: { path: string; sha256: string };
   };
   effort?: { requested: string | null };
   native: { sessionId: string | null };

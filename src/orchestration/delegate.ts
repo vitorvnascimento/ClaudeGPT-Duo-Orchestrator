@@ -41,7 +41,7 @@ import { extraUsage, selectEffort, tierOf, type Effort, type Tier } from "../ada
 import { assessComplexity, TIERS, tierRank } from "./complexity.js";
 import { automaticModelAllowed, confirmFloor, selectModel, type ModelSelection } from "./select.js";
 import { observeTaskQuota, quotaBlock, quotaStates } from "./quota.js";
-import { findGeneratedImage, geminiImageQuotaOut, geminiWeeklyExhausted, imageInfo, placeImage, saveGeminiImageQuota } from "./gemini-image.js";
+import { geminiImageQuotaOut, geminiWeeklyExhausted, imageInfo, placeGeminiImage, saveGeminiImageQuota } from "./gemini-image.js";
 export { imageInfo };
 import { capacityBlock, recordCapacity } from "./capacity.js";
 import { chainPolicy, chainStatus, effortRank, maxEffort, maxTier } from "./chain.js";
@@ -1411,26 +1411,19 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   settleDrift(); // a remoção da marca pela ponte não é deriva da tentativa
   releaseClaim?.();
   // Imagem do Gemini: o agy grava o PNG no HOME privado; a ponte coloca o mais novo no único alvo da tarefa.
+  // Falha ao colocar segue o caminho normal (a checagem de imagem reprova) e guarda a imagem como pendente.
   const placedImage: string[] = [];
-  if (gemPrep && task.needs.includes("image_generation")) {
-    task.limitations.push("agy não informa o modelo de imagem");
-    if (!outcome.errorKind && outcome.report?.status === "completed") {
-      const found = findGeneratedImage(gemPrep.home, attemptSince);
-      const target = ctx.entries[0] as ScopeEntry; // gates: exatamente um alvo .png
-      if (!found) task.limitations.push("o agy não gerou imagem (nenhum PNG novo no HOME privado)");
-      else {
-        if (found.count > 1) task.limitations.push(`o agy gerou ${found.count} imagens; usada a mais recente`);
-        const abs = join(execCwd, ...target.rel.split("/"));
-        try {
-          const parent = relative(execCwd, realpathSync(dirname(abs)));
-          if (parent.startsWith("..") || isAbsolute(parent)) throw new Error("a pasta do alvo saiu da worktree");
-          const r = placeImage(found.path, abs);
-          task.evidence = { ...(task.evidence ?? {}), geminiImage: { source: "agy generate_image", sha256: r.sha256, bytes: r.bytes, candidates: found.count, replacedSha256: r.replacedSha256, imageModel: null } };
-          placedImage.push(target.rel);
-        } catch (e) { return block(`não foi possível colocar a imagem: ${(e as Error).message}`); }
-      }
-    }
+  if (gemPrep && task.needs.includes("image_generation") && !outcome.errorKind && outcome.report?.status === "completed") {
+    const target = ctx.entries[0] as ScopeEntry; // gates: exatamente um alvo .png
+    const prev = task.evidence;
+    const r = placeGeminiImage({ privateHome: gemPrep.home, sinceMs: attemptSince, worktree: execCwd, targetRel: target.rel,
+      prior: { ...(prev?.geminiImagePending ? { pending: prev.geminiImagePending } : {}), ...(prev?.geminiImage ? { placedSha256: prev.geminiImage.sha256 } : {}) } });
+    for (const l of r.limitations) if (!task.limitations.includes(l)) task.limitations.push(l);
+    const { geminiImagePending: _old, ...rest } = task.evidence ?? {};
+    task.evidence = { ...rest, ...(r.image ? { geminiImage: { source: "agy generate_image" as const, ...r.image, imageModel: null } } : {}), ...(r.pending ? { geminiImagePending: r.pending } : {}) };
+    if (r.placed) placedImage.push(target.rel);
   }
+  if (gemPrep && task.needs.includes("image_generation") && !task.limitations.includes("agy não informa o modelo de imagem")) task.limitations.push("agy não informa o modelo de imagem");
   const reportedApps = outcome.report?.appsUsed;
   if (computerUse) {
     outcome.reportErrors = [];

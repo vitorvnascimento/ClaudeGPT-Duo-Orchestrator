@@ -5,7 +5,7 @@ import { existsSync, linkSync, readdirSync, mkdirSync, mkdtempSync, readFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { findGeneratedImage, geminiImageQuotaOut, geminiWeeklyExhausted, parseAgyUsage, placeImage, saveGeminiImageQuota } from "../src/orchestration/gemini-image.js";
+import { findGeneratedImage, geminiImageQuotaOut, placeGeminiImage, geminiWeeklyExhausted, parseAgyUsage, placeImage, saveGeminiImageQuota } from "../src/orchestration/gemini-image.js";
 import { Store } from "../src/state/store.js";
 import { requiresSymlink } from "./helpers.js";
 
@@ -148,4 +148,57 @@ describe("memória da cota de imagem", () => {
     assert.equal(geminiImageQuotaOut(store, Date.now() + 6 * 3_600_000 + 1000), null);
   });
   it("no file means not out", () => assert.equal(geminiImageQuotaOut(new Store(tmp("duo-img-store-"))), null));
+});
+
+describe("placeGeminiImage (colocação e retomada)", () => {
+  function wt() {
+    const h = tmp("duo-img-home-"), w = tmp("duo-img-wt-");
+    const brain = join(h, ".gemini", "antigravity-cli", "brain", "c1");
+    mkdirSync(brain, { recursive: true });
+    mkdirSync(join(w, "assets"));
+    return { h, w, brain };
+  }
+  const since = Date.now() - 60_000;
+  it("places the new image and clears pending", () => {
+    const { h, w, brain } = wt();
+    writeFileSync(join(brain, "a.png"), png("a"));
+    const r = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: w, targetRel: "assets/logo.png" });
+    assert.equal(r.placed, true);
+    assert.equal(r.image?.sha256, sha(png("a")));
+    assert.equal(r.pending, undefined);
+    assert.deepEqual(readFileSync(join(w, "assets", "logo.png")), png("a"));
+  });
+  it("placement failure keeps the generated image as pending, with a limitation", () => {
+    const { h, w, brain } = wt();
+    writeFileSync(join(brain, "a.png"), png("a"));
+    mkdirSync(join(w, "assets", "logo.png"));
+    const r = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: w, targetRel: "assets/logo.png" });
+    assert.equal(r.placed, false);
+    assert.deepEqual(r.pending, { path: join(brain, "a.png"), sha256: sha(png("a")) });
+    assert.ok(r.limitations.some((l) => l.startsWith("não foi possível colocar a imagem")), JSON.stringify(r.limitations));
+  });
+  it("resume reuses the pending image from the earlier attempt when no new image exists", () => {
+    const { h, w, brain } = wt();
+    writeFileSync(join(brain, "a.png"), png("a"));
+    utimesSync(join(brain, "a.png"), new Date(since - 120_000), new Date(since - 120_000));
+    const r = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: w, targetRel: "assets/logo.png", prior: { pending: { path: join(brain, "a.png"), sha256: sha(png("a")) } } });
+    assert.equal(r.placed, true);
+    assert.deepEqual(readFileSync(join(w, "assets", "logo.png")), png("a"));
+  });
+  it("resume never reuses a pending image whose bytes changed", () => {
+    const { h, w, brain } = wt();
+    writeFileSync(join(brain, "a.png"), png("swapped"));
+    utimesSync(join(brain, "a.png"), new Date(since - 120_000), new Date(since - 120_000));
+    const r = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: w, targetRel: "assets/logo.png", prior: { pending: { path: join(brain, "a.png"), sha256: sha(png("a")) } } });
+    assert.equal(r.placed, false);
+    assert.ok(r.limitations.some((l) => l.includes("o agy não gerou imagem")));
+  });
+  it("resume with the image already placed counts it as placed", () => {
+    const { h, w } = wt();
+    writeFileSync(join(w, "assets", "logo.png"), png("a"));
+    const r = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: w, targetRel: "assets/logo.png", prior: { placedSha256: sha(png("a")) } });
+    assert.equal(r.placed, true);
+    assert.equal(r.image, undefined);
+    assert.ok(!r.limitations.some((l) => l.includes("o agy não gerou imagem")));
+  });
 });

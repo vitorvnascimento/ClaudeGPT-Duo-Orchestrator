@@ -1,9 +1,9 @@
 // Imagem do executor Gemini (spec 2026-12-10): o agy salva o PNG do subagente image-generator no HOME privado da
 // cadeia, nunca na worktree; a ponte acha o arquivo novo, coloca-o no alvo autorizado e lembra a cota de imagem.
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { readJson, writeJsonAtomic, type Store } from "../state/store.js";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative } from "node:path";
+import { readJson, renameWithRetry, writeJsonAtomic, type Store } from "../state/store.js";
 
 const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
 const NO_RESET_TTL_MS = 6 * 60 * 60 * 1000;
@@ -79,13 +79,14 @@ export function placeImage(src: string, targetAbs: string): { sha256: string; by
     if (st.isSymbolicLink()) throw new Error("o alvo é um link");
     if (!st.isFile()) throw new Error("o alvo existe e não é arquivo comum");
     if (st.nlink !== 1) throw new Error("o alvo tem hard link");
+    if (st.size > MAX_IMAGE_BYTES) throw new Error("o alvo existente passa de 64 MiB");
     replacedSha256 = sha256(readFileSync(targetAbs));
   }
   const bytes = readSource(src);
   const tmp = join(dirname(targetAbs), `.duo-img-${randomBytes(6).toString("hex")}.tmp`);
   try {
     writeFileSync(tmp, bytes, { flag: "wx" });
-    renameSync(tmp, targetAbs);
+    renameWithRetry(tmp, targetAbs); // Windows: antivírus ou visualizador segurando o arquivo por um instante
   } catch (e) {
     rmSync(tmp, { force: true });
     throw e;
@@ -106,6 +107,49 @@ function readSource(src: string): Buffer {
     return b;
   } finally {
     closeSync(fd);
+  }
+}
+
+/** SHA-256 de um arquivo comum de até 64 MiB (sem seguir link); null em qualquer outro caso. */
+function regularSha(p: string): string | null {
+  try {
+    const st = lstatSync(p);
+    return st.isFile() && st.size <= MAX_IMAGE_BYTES ? sha256(readFileSync(p)) : null;
+  } catch { return null; }
+}
+
+export type PlacedImage = { sha256: string; bytes: number; candidates: number; replacedSha256: string | null };
+
+/**
+ * Coloca a imagem do Gemini no alvo da worktree. Retomada: sem PNG novo, reusa a imagem pendente da tentativa anterior
+ * (só se os bytes forem os mesmos) ou aceita o alvo que já tem a imagem colocada antes. Falha ao colocar não perde a
+ * geração (que gastou cota): ela volta como pendente para a próxima tentativa.
+ */
+export function placeGeminiImage(o: { privateHome: string; sinceMs: number; worktree: string; targetRel: string; prior?: { pending?: { path: string; sha256: string }; placedSha256?: string } }):
+  { placed: boolean; image?: PlacedImage; pending?: { path: string; sha256: string }; limitations: string[] } {
+  const limitations: string[] = [];
+  const abs = join(o.worktree, ...o.targetRel.split("/"));
+  const found = findGeneratedImage(o.privateHome, o.sinceMs);
+  let source = found?.path ?? null;
+  const candidates = found?.count ?? 1;
+  if (found && found.count > 1) limitations.push(`o agy gerou ${found.count} imagens; usada a mais recente`);
+  if (!source && o.prior?.pending && regularSha(o.prior.pending.path) === o.prior.pending.sha256) {
+    source = o.prior.pending.path;
+    limitations.push("usada a imagem gerada na tentativa anterior (não colocada naquela vez)");
+  }
+  if (!source) {
+    if (o.prior?.placedSha256 && regularSha(abs) === o.prior.placedSha256) return { placed: true, limitations: ["imagem já colocada na tentativa anterior"] };
+    return { placed: false, limitations: [...limitations, "o agy não gerou imagem (nenhum PNG novo no HOME privado)"] };
+  }
+  const shaNow = regularSha(source);
+  const pending = shaNow ? { path: source, sha256: shaNow } : undefined;
+  try {
+    const parent = relative(realpathSync(o.worktree), realpathSync(dirname(abs)));
+    if (parent.startsWith("..") || isAbsolute(parent)) throw new Error("a pasta do alvo saiu da worktree");
+    const r = placeImage(source, abs);
+    return { placed: true, image: { ...r, candidates }, limitations };
+  } catch (e) {
+    return { placed: false, ...(pending ? { pending } : {}), limitations: [...limitations, `não foi possível colocar a imagem: ${(e as Error).message}`] };
   }
 }
 

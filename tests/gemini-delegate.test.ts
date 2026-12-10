@@ -2238,6 +2238,16 @@ describe("delegação ao gemini: imagens (Nano Banana)", () => {
     assert.ok(t.limitations.some((l) => l.includes("o agy não gerou imagem")), JSON.stringify(t.limitations));
   });
 
+  it("placement failure fails through the normal path and keeps the image pending", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "png", FAKE_AGY_WRITES: JSON.stringify({ "assets/logo.png/x": "y" }) }, IMG);
+    assert.equal(out.summary.state, "failed", JSON.stringify(out.summary));
+    const t = task(s, out.summary.taskId);
+    assert.equal(t.evidence?.geminiImagePending?.sha256, sha(png("img-1")));
+    assert.ok(t.limitations.some((l) => l.startsWith("não foi possível colocar a imagem")), JSON.stringify(t.limitations));
+    assert.ok(t.native.sessionId, "a sessão do agy fica registrada para a retomada");
+  });
+
   it("two images: newest placed, limitation names count", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "two" }, IMG);

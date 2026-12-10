@@ -33,8 +33,15 @@ const FILE_ONLY = new Set(["grep_search"]);
 const PATH_KEY = /path|file|dir|directory/i;
 /** Único subagente liberado, e só em tarefas de imagem: no agy headless a imagem sai só dele (sonda de 10/12/2026). */
 export const IMAGE_SUBAGENT_TYPE = "image-generator";
-/** Argumentos aceitos (só texto), como observados na sonda: qualquer outra chave pode carregar um caminho com outro nome. */
-const IMAGE_TOOLS = new Map([["invoke_subagent", new Set(["Prompt", "Role", "TypeName"])], ["generate_image", new Set(["Prompt", "ImageName", "AspectRatio"])]]);
+/**
+ * Argumentos aceitos, como observados na sonda (só texto; Prompt obrigatório): qualquer outra chave pode carregar um
+ * caminho com outro nome. ImageName vira nome de arquivo do agy (sem sandbox no Windows): só caracteres de nome seguro.
+ */
+const ANY_TEXT = /^[\s\S]*$/;
+const IMAGE_TOOLS = new Map<string, Record<string, RegExp>>([
+  ["invoke_subagent", { Prompt: ANY_TEXT, Role: ANY_TEXT, TypeName: ANY_TEXT }],
+  ["generate_image", { Prompt: ANY_TEXT, ImageName: /^[A-Za-z0-9_-]{1,64}$/, AspectRatio: /^\d{1,2}:\d{1,2}$/ }],
+]);
 
 /**
  * Caminho real, resolvido componente a componente como o sistema operacional resolve: cada link (inclusive quebrado)
@@ -190,10 +197,13 @@ export function decideToolCall(input: unknown, allow: GateAllowlist, canon: (p: 
     if (IMAGE_TOOLS.has(name)) {
       if (allow.images !== true) return deny(`${name} só em tarefa de imagem`);
       // Nenhum caminho (imagem de referência, destino): a ponte coloca o arquivo; o subagente nunca lê fora da worktree.
-      const known = IMAGE_TOOLS.get(name) as Set<string>;
-      const args = call?.args && typeof call.args === "object" && !Array.isArray(call.args) ? Object.entries(call.args as Record<string, unknown>) : [];
-      const bad = args.find(([k, v]) => !known.has(k) || typeof v !== "string");
-      if (bad || rawPathArgs(call?.args).length) return deny(`${name} com argumento não permitido: ${bad?.[0] ?? "caminho"}`);
+      const known = IMAGE_TOOLS.get(name) as Record<string, RegExp>;
+      const raw = call?.args;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.getPrototypeOf(raw) !== Object.prototype) return deny(`${name} sem argumentos válidos`);
+      const args = raw as Record<string, unknown>;
+      if (typeof args.Prompt !== "string" || !args.Prompt) return deny(`${name} sem Prompt`);
+      const bad = Object.entries(args).find(([k, v]) => !Object.hasOwn(known, k) || typeof v !== "string" || !(known[k] as RegExp).test(v));
+      if (bad || rawPathArgs(args).length) return deny(`${name} com argumento não permitido: ${bad?.[0] ?? "caminho"}`);
       if (name === "invoke_subagent" && (call?.args as { TypeName?: unknown } | undefined)?.TypeName !== IMAGE_SUBAGENT_TYPE) {
         return deny(`subagente não permitido (só ${IMAGE_SUBAGENT_TYPE})`);
       }

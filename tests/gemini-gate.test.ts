@@ -505,6 +505,17 @@ describe("gate: tarefas de imagem", () => {
       assert.equal(decide("invoke_subagent", args, allow).decision, "deny", JSON.stringify(args));
     }
   });
+  it("image call values are bounded: file-name-safe ImageName, N:N AspectRatio, Prompt required", () => {
+    const allow = { ...base, images: true };
+    for (const args of [{ Prompt: "x", ImageName: "../../evil" }, { Prompt: "x", ImageName: "a\\b" }, { Prompt: "x", ImageName: "C:x" }, { Prompt: "x", ImageName: "" },
+      { Prompt: "x", AspectRatio: "1:1/.." }, { Prompt: "x", AspectRatio: "wide" }, { ImageName: "apple" }]) {
+      assert.equal(decide("generate_image", args, allow).decision, "deny", JSON.stringify(args));
+    }
+    assert.equal(decide("invoke_subagent", { TypeName: "image-generator" }, allow).decision, "deny");
+    assert.equal(decideToolCall({ toolCall: { name: "generate_image", args: "x" } }, allow, id).decision, "deny");
+    assert.equal(decideToolCall({ toolCall: { name: "generate_image" } }, allow, id).decision, "deny");
+    assert.equal(decide("generate_image", { Prompt: "x", ImageName: "red_apple-2", AspectRatio: "16:9" }, allow).decision, "allow");
+  });
   it("non-image task denies image-generator subagent", () => {
     const allow = { ...base, images: false };
     assert.equal(decide("invoke_subagent", { TypeName: "image-generator" }, allow).decision, "deny");
@@ -532,8 +543,8 @@ describe("gate: tarefas de imagem", () => {
       ? spawnSync(command, { input: stdin, encoding: "utf8", cwd: join(wt, ".agents"), shell: true })
       : spawnSync("sh", ["-c", command], { input: stdin, encoding: "utf8", cwd: join(wt, ".agents") });
     run(JSON.stringify({ ...call("generate_image", { Prompt: "x" }), conversationId: "a", rootConversationId: "b" }));
-    run(JSON.stringify({ ...call("invoke_subagent", { TypeName: "image-generator" }), conversationId: "b", rootConversationId: "b" }));
-    run(JSON.stringify(call("invoke_subagent", { TypeName: "image-generator" })));
+    run(JSON.stringify({ ...call("invoke_subagent", { Prompt: "x", TypeName: "image-generator" }), conversationId: "b", rootConversationId: "b" }));
+    run(JSON.stringify(call("invoke_subagent", { Prompt: "x", TypeName: "image-generator" })));
     const log = readFileSync(files.logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { sub: boolean; decision: string });
     assert.deepEqual(log.map((l) => l.sub), [true, false, false]);
     assert.deepEqual(log.map((l) => l.decision), ["allow", "allow", "allow"]);

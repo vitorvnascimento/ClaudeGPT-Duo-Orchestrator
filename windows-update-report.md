@@ -92,3 +92,22 @@ aviso: variáveis de API/gateway presentes no ambiente (removidas dos executores
 aviso: CLI claude desatualizada (2.1.337 < 2.1.341): modelos mais novos podem não aparecer. Atualize com: npm i -g @anthropic-ai/claude-code@latest
 aviso: CLI codex desatualizada (0.166.0 < 0.175.0): modelos mais novos podem não aparecer. Atualize com: npm i -g @openai/codex@latest
 ```
+
+## `duo doctor` com o Gemini ligado no projeto de teste
+
+Só `executors.gemini.enabled` foi mudado para true em `%TEMP%\duo-smoke\.duo\config.json`. Saída 0. Trecho a partir de `[gemini]`:
+
+```text
+[gemini]
+  C:\Users\<user>\AppData\Local\agy\bin\agy.exe versão 1.5.28 | verificada: não | sandbox-exec: não se aplica (Windows: uma trava, decisão do dono)
+  login: subscription — authMethod=consumer effective=keyring
+  bloqueio: versão 1.5.28 do agy não verificada nesta plataforma; a saída de agy --version precisa ser exatamente uma versão verificada
+  bloqueio: billing.acknowledgeUnverifiableExtraUsage.gemini=false
+
+catálogo de modelos: sem cache: rode duo models
+claude→codex (Claude cérebro, Codex executor): bloqueado (ver providers.codex.blockers)
+codex→claude (Codex cérebro, Claude executor): bloqueado (ver providers.claude.blockers)
+aviso: variáveis de API/gateway presentes no ambiente (removidas dos executores): ANTHROPIC_BASE_URL
+aviso: CLI claude desatualizada (2.1.337 < 2.1.341): modelos mais novos podem não aparecer. Atualize com: npm i -g @anthropic-ai/claude-code@latest
+aviso: CLI codex desatualizada (0.166.0 < 0.175.0): modelos mais novos podem não aparecer. Atualize com: npm i -g @openai/codex@latest
+```

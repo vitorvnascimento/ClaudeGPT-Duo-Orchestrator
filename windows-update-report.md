@@ -34,7 +34,7 @@ codex-cli 0.166.0
 
 ```text
 C:\Users\<user>\AppData\Roaming\npm
-`-- @openai/codex@0.175.0
+`-- @openai/codex@0.166.0
 ```
 
 `codex login status`:

@@ -508,7 +508,7 @@ describe("gate: tarefas de imagem", () => {
   it("image call values are bounded: file-name-safe ImageName, N:N AspectRatio, Prompt required", () => {
     const allow = { ...base, images: true };
     for (const args of [{ Prompt: "x", ImageName: "../../evil" }, { Prompt: "x", ImageName: "a\\b" }, { Prompt: "x", ImageName: "C:x" }, { Prompt: "x", ImageName: "" },
-      { Prompt: "x", AspectRatio: "1:1/.." }, { Prompt: "x", AspectRatio: "wide" }, { ImageName: "apple" }]) {
+      { Prompt: "x", AspectRatio: "1:1/.." }, { Prompt: "x", AspectRatio: "wide" }, { ImageName: "apple" }, { Prompt: "x", ImageName: "CON" }, { Prompt: "x", ImageName: "lpt1" }]) {
       assert.equal(decide("generate_image", args, allow).decision, "deny", JSON.stringify(args));
     }
     assert.equal(decide("invoke_subagent", { TypeName: "image-generator" }, allow).decision, "deny");

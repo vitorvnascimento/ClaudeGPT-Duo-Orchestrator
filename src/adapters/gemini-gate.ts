@@ -204,6 +204,8 @@ export function decideToolCall(input: unknown, allow: GateAllowlist, canon: (p: 
       if (typeof args.Prompt !== "string" || !args.Prompt) return deny(`${name} sem Prompt`);
       const bad = Object.entries(args).find(([k, v]) => !Object.hasOwn(known, k) || typeof v !== "string" || !(known[k] as RegExp).test(v));
       if (bad || rawPathArgs(args).length) return deny(`${name} com argumento não permitido: ${bad?.[0] ?? "caminho"}`);
+      // O agy hoje acrescenta _<timestamp>, mas um nome de dispositivo do Windows nunca chega a ele.
+      if (typeof args.ImageName === "string" && WIN_DEVICE.test(args.ImageName)) return deny(`${name} com nome de dispositivo`);
       if (name === "invoke_subagent" && (call?.args as { TypeName?: unknown } | undefined)?.TypeName !== IMAGE_SUBAGENT_TYPE) {
         return deny(`subagente não permitido (só ${IMAGE_SUBAGENT_TYPE})`);
       }

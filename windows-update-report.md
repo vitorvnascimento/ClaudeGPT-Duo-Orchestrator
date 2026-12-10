@@ -111,3 +111,61 @@ aviso: variáveis de API/gateway presentes no ambiente (removidas dos executores
 aviso: CLI claude desatualizada (2.1.337 < 2.1.341): modelos mais novos podem não aparecer. Atualize com: npm i -g @anthropic-ai/claude-code@latest
 aviso: CLI codex desatualizada (0.166.0 < 0.175.0): modelos mais novos podem não aparecer. Atualize com: npm i -g @openai/codex@latest
 ```
+
+## Atualização do Codex (confirmada pelo Vitor nesta sessão: "Sim, atualize")
+
+Processos `codex` abertos antes da instalação: 2.
+
+- Antes: `codex-cli 0.166.0`
+- Comando: `npm install -g @openai/codex@latest`, saída 0
+- Depois: `codex-cli 0.175.0`
+
+Saída da instalação:
+
+```text
+changed 2 packages in 9s
+```
+
+`npm ls -g @openai/codex`:
+
+```text
+C:\Users\<user>\AppData\Roaming\npm
+`-- @openai/<email>
+```
+
+`codex login status`:
+
+```text
+node.exe : Logged in using ChatGPT
+No C:\Users\<user>\AppData\Roaming\npm\codex.ps1:24 caractere:5
++     & "node$exe"  "$basedir/node_modules/@openai/codex/bin/codex.js"  ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Logged in using ChatGPT:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+```
+
+`duo doctor` depois da atualização (saída 0), a partir de `[codex]`:
+
+```text
+[codex]
+  --config: disponível
+  C:\Program Files\nodejs\node.exe (path) versão instalada 0.175.0 | publicada 0.175.0
+  auth: subscription — Logged in using ChatGPT
+  uso extra/créditos: não verificável (ciência pendente)
+  contrato do catálogo (app-server model/list, superfície estável): ok
+  BLOQUEADO: não há interface oficial para verificar se créditos/uso extra estão ativos na conta codex. Confirme a ciência em .duo/config.json (billing.acknowledgeUnverifiableExtraUsage.codex=true) antes de delegar.
+
+[gemini]
+  C:\Users\<user>\AppData\Local\agy\bin\agy.exe versão 1.5.28 | verificada: não | sandbox-exec: não se aplica (Windows: uma trava, decisão do dono)
+  login: subscription — authMethod=consumer effective=keyring
+  bloqueio: versão 1.5.28 do agy não verificada nesta plataforma; a saída de agy --version precisa ser exatamente uma versão verificada
+  bloqueio: billing.acknowledgeUnverifiableExtraUsage.gemini=false
+
+catálogo de modelos: sem cache: rode duo models
+claude→codex (Claude cérebro, Codex executor): bloqueado (ver providers.codex.blockers)
+codex→claude (Codex cérebro, Claude executor): bloqueado (ver providers.claude.blockers)
+aviso: variáveis de API/gateway presentes no ambiente (removidas dos executores): ANTHROPIC_BASE_URL
+aviso: CLI claude desatualizada (2.1.337 < 2.1.341): modelos mais novos podem não aparecer. Atualize com: npm i -g @anthropic-ai/claude-code@latest
+```
+
+A tabela do resumo no topo deste arquivo descreve o estado anterior a esta seção.

@@ -60,9 +60,14 @@ export function buildExecutorPrompt(task: Task, extras: PromptExtras): string {
   if (task.needs.includes("image_generation")) {
     lines.push("");
     lines.push("## Image generation");
-    lines.push("Use your image generation tool to create the requested image. Save the final image file(s) (PNG, JPEG or WebP) INSIDE the authorized paths above, with the exact file name requested; copy the file there if the tool saved it elsewhere.");
-    lines.push("Copy the generated file unchanged: do not resize, convert or re-encode it (no sips, ImageMagick or similar). If the result needs a different size or style, generate it again with the tool instead.");
-    lines.push("List the saved file paths in filesChanged. The bridge verifies that a valid image file exists in scope and that it matches the image your tool generated.");
+    if (task.executor === "gemini") {
+      lines.push(`Call the \`image-generator\` subagent exactly once, with the requested description. Do not write, save, copy or edit any file: write tools are denied, and the bridge places the generated image at ${task.scope[0] ?? "the authorized path"}.`);
+      lines.push("Leave filesChanged empty. Report status completed when the subagent says the image was generated; otherwise report blocked with the reason.");
+    } else {
+      lines.push("Use your image generation tool to create the requested image. Save the final image file(s) (PNG, JPEG or WebP) INSIDE the authorized paths above, with the exact file name requested; copy the file there if the tool saved it elsewhere.");
+      lines.push("Copy the generated file unchanged: do not resize, convert or re-encode it (no sips, ImageMagick or similar). If the result needs a different size or style, generate it again with the tool instead.");
+      lines.push("List the saved file paths in filesChanged. The bridge verifies that a valid image file exists in scope and that it matches the image your tool generated.");
+    }
   }
   if (task.needs.includes("computer_use")) {
     lines.push("");

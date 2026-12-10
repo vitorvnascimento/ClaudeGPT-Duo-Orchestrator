@@ -496,6 +496,15 @@ describe("gate: tarefas de imagem", () => {
       assert.equal(decide("generate_image", args, allow).decision, "deny", JSON.stringify(args));
     }
   });
+  it("image calls accept only their known string arguments", () => {
+    const allow = { ...base, images: true };
+    for (const args of [{ Prompt: "x", Reference: "/etc/passwd" }, { Prompt: "x", ImageName: { p: "a" } }, { Prompt: ["x"] }, { Prompt: "x", AspectRatio: 1 }]) {
+      assert.equal(decide("generate_image", args, allow).decision, "deny", JSON.stringify(args));
+    }
+    for (const args of [{ TypeName: "image-generator", Prompt: "x", Workspace: "/tmp" }, { TypeName: "image-generator", Role: ["a"] }]) {
+      assert.equal(decide("invoke_subagent", args, allow).decision, "deny", JSON.stringify(args));
+    }
+  });
   it("non-image task denies image-generator subagent", () => {
     const allow = { ...base, images: false };
     assert.equal(decide("invoke_subagent", { TypeName: "image-generator" }, allow).decision, "deny");

@@ -33,7 +33,8 @@ const FILE_ONLY = new Set(["grep_search"]);
 const PATH_KEY = /path|file|dir|directory/i;
 /** Único subagente liberado, e só em tarefas de imagem: no agy headless a imagem sai só dele (sonda de 10/12/2026). */
 export const IMAGE_SUBAGENT_TYPE = "image-generator";
-const IMAGE_TOOLS = new Set(["invoke_subagent", "generate_image"]);
+/** Argumentos aceitos (só texto), como observados na sonda: qualquer outra chave pode carregar um caminho com outro nome. */
+const IMAGE_TOOLS = new Map([["invoke_subagent", new Set(["Prompt", "Role", "TypeName"])], ["generate_image", new Set(["Prompt", "ImageName", "AspectRatio"])]]);
 
 /**
  * Caminho real, resolvido componente a componente como o sistema operacional resolve: cada link (inclusive quebrado)
@@ -189,7 +190,10 @@ export function decideToolCall(input: unknown, allow: GateAllowlist, canon: (p: 
     if (IMAGE_TOOLS.has(name)) {
       if (allow.images !== true) return deny(`${name} só em tarefa de imagem`);
       // Nenhum caminho (imagem de referência, destino): a ponte coloca o arquivo; o subagente nunca lê fora da worktree.
-      if (rawPathArgs(call?.args).length) return deny(`${name} com argumento de caminho`);
+      const known = IMAGE_TOOLS.get(name) as Set<string>;
+      const args = call?.args && typeof call.args === "object" && !Array.isArray(call.args) ? Object.entries(call.args as Record<string, unknown>) : [];
+      const bad = args.find(([k, v]) => !known.has(k) || typeof v !== "string");
+      if (bad || rawPathArgs(call?.args).length) return deny(`${name} com argumento não permitido: ${bad?.[0] ?? "caminho"}`);
       if (name === "invoke_subagent" && (call?.args as { TypeName?: unknown } | undefined)?.TypeName !== IMAGE_SUBAGENT_TYPE) {
         return deny(`subagente não permitido (só ${IMAGE_SUBAGENT_TYPE})`);
       }

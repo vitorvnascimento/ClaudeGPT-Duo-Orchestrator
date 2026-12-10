@@ -474,3 +474,59 @@ describe("hook: NODE_OPTIONS herdado não roda código antes do gate", () => {
     void files;
   });
 });
+
+describe("gate: tarefas de imagem", () => {
+  const base: GateAllowlist & { images?: boolean } = { worktreeRoot: "/WT", write: [{ rel: "assets/logo.png", isDir: false }], deny: DENY, readOnly: false };
+  const id = (p: string) => p;
+  const decide = (name: string, args: Record<string, unknown>, allow: GateAllowlist) => decideToolCall(call(name, args), allow, id);
+  it("image task allows image-generator subagent and generate_image without paths", () => {
+    const allow = { ...base, images: true };
+    assert.equal(decide("invoke_subagent", { Prompt: "x", Role: "Image Generator", TypeName: "image-generator" }, allow).decision, "allow");
+    assert.equal(decide("generate_image", { Prompt: "x", ImageName: "apple", AspectRatio: "1:1" }, allow).decision, "allow");
+  });
+  it("image task denies other subagent types and missing TypeName", () => {
+    const allow = { ...base, images: true };
+    for (const args of [{ TypeName: "swarm" }, { TypeName: "Image-Generator" }, { Prompt: "x" }]) {
+      assert.equal(decide("invoke_subagent", args, allow).decision, "deny", JSON.stringify(args));
+    }
+  });
+  it("generate_image with any path argument is denied", () => {
+    const allow = { ...base, images: true };
+    for (const args of [{ Prompt: "x", ImagePath: "a.png" }, { Prompt: "x", ReferenceFiles: ["/etc/passwd"] }]) {
+      assert.equal(decide("generate_image", args, allow).decision, "deny", JSON.stringify(args));
+    }
+  });
+  it("non-image task denies image-generator subagent", () => {
+    const allow = { ...base, images: false };
+    assert.equal(decide("invoke_subagent", { TypeName: "image-generator" }, allow).decision, "deny");
+    assert.equal(decide("generate_image", { Prompt: "x" }, allow).decision, "deny");
+  });
+  it("allowlist without images field denies both image calls", () => {
+    assert.equal(decide("invoke_subagent", { TypeName: "image-generator" }, base).decision, "deny");
+    assert.equal(decide("generate_image", { Prompt: "x" }, base).decision, "deny");
+  });
+  it("image task denies every write tool, even on the target", () => {
+    const d = decide("write_file", { TargetFile: "/WT/assets/logo.png" }, { ...base, images: true });
+    assert.equal(d.decision, "deny");
+    assert.match(d.reason, /só a ponte grava/);
+  });
+  it("image task still denies send_message", () => {
+    assert.equal(decide("send_message", {}, { ...base, images: true }).decision, "deny");
+  });
+  it("the hook logs sub=true only for calls whose conversation differs from the root", () => {
+    const wt = tmp("duo-gate-wt-");
+    const home = tmp("duo-gate-home-");
+    const files = writeGateFiles(wt, home, { worktreeRoot: wt, write: [], deny: DENY, readOnly: false, images: true } as GateAllowlist, { nodePath: process.execPath });
+    const hooks = JSON.parse(readFileSync(join(wt, ".agents", "hooks.json"), "utf8")) as Record<string, { PreToolUse: { hooks: { command: string }[] }[] }>;
+    const command = hooks["duo-gate"]?.PreToolUse[0]?.hooks[0]?.command as string;
+    const run = (stdin: string) => process.platform === "win32"
+      ? spawnSync(command, { input: stdin, encoding: "utf8", cwd: join(wt, ".agents"), shell: true })
+      : spawnSync("sh", ["-c", command], { input: stdin, encoding: "utf8", cwd: join(wt, ".agents") });
+    run(JSON.stringify({ ...call("generate_image", { Prompt: "x" }), conversationId: "a", rootConversationId: "b" }));
+    run(JSON.stringify({ ...call("invoke_subagent", { TypeName: "image-generator" }), conversationId: "b", rootConversationId: "b" }));
+    run(JSON.stringify(call("invoke_subagent", { TypeName: "image-generator" })));
+    const log = readFileSync(files.logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { sub: boolean; decision: string });
+    assert.deepEqual(log.map((l) => l.sub), [true, false, false]);
+    assert.deepEqual(log.map((l) => l.decision), ["allow", "allow", "allow"]);
+  });
+});

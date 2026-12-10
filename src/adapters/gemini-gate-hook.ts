@@ -56,11 +56,13 @@ if (isMainThread) {
       out = decideToolCall(input, allow);
     } catch (e) { out = deny(`erro: ${(e as Error).message}`); }
     try {
-      const i = input as { toolCall?: { name?: unknown; args?: unknown }; modelName?: unknown } | null;
+      const i = input as { toolCall?: { name?: unknown; args?: unknown }; modelName?: unknown; conversationId?: unknown; rootConversationId?: unknown } | null;
+      // Chamada de subagente: conversa diferente da raiz (o modelo dele não é o do executor).
+      const sub = typeof i?.conversationId === "string" && typeof i?.rootConversationId === "string" && i.conversationId !== i.rootConversationId;
       const tool = typeof i?.toolCall?.name === "string" ? i.toolCall.name : null;
       const modelName = typeof i?.modelName === "string" ? i.modelName : null;
       const digests = allow?.nonce ? rawPathArgs(i?.toolCall?.args).map((raw) => pathDigest(allow?.nonce as string, raw)) : [];
-      if (logPath) appendFileSync(logPath, `${JSON.stringify({ tool, decision: out.decision, modelName, pathDigest: digests })}\n`);
+      if (logPath) appendFileSync(logPath, `${JSON.stringify({ tool, decision: out.decision, modelName, pathDigest: digests, sub })}\n`);
     } catch { /* log é evidência auxiliar; a decisão não depende dele */ }
     parentPort?.postMessage(out);
   });

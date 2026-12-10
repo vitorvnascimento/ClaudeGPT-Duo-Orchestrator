@@ -9,7 +9,7 @@ import { privateDir, replaceFile } from "../state/gemini-state.js";
 import { isDenied, normalizeRel } from "../permissions/scope.js";
 
 export type GeminiTarget = { rel: string; abs: string; isDir: boolean; missingAncestors: string[] };
-export type GateAllowlist = { worktreeRoot: string; write: { rel: string; isDir: boolean }[]; deny: string[]; readOnly: boolean };
+export type GateAllowlist = { worktreeRoot: string; write: { rel: string; isDir: boolean }[]; deny: string[]; readOnly: boolean; images?: boolean };
 /** O que writeGateFiles grava e o hook lê: a allowlist do chamador mais o nonce da preparação e o prazo do hook. */
 export type PersistedGateAllowlist = GateAllowlist & { nonce: string; hookTimeoutSec: number };
 export type GateDecision = { decision: "allow" | "deny"; reason: string };
@@ -31,6 +31,9 @@ export function isProtectedRel(rel: string): boolean {
  */
 const FILE_ONLY = new Set(["grep_search"]);
 const PATH_KEY = /path|file|dir|directory/i;
+/** Único subagente liberado, e só em tarefas de imagem: no agy headless a imagem sai só dele (sonda de 10/12/2026). */
+export const IMAGE_SUBAGENT_TYPE = "image-generator";
+const IMAGE_TOOLS = new Set(["invoke_subagent", "generate_image"]);
 
 /**
  * Caminho real, resolvido componente a componente como o sistema operacional resolve: cada link (inclusive quebrado)
@@ -183,6 +186,15 @@ export function decideToolCall(input: unknown, allow: GateAllowlist, canon: (p: 
         } else if (problem) return deny(`${problem}: ${raw}`);
       }
     }
+    if (IMAGE_TOOLS.has(name)) {
+      if (allow.images !== true) return deny(`${name} só em tarefa de imagem`);
+      // Nenhum caminho (imagem de referência, destino): a ponte coloca o arquivo; o subagente nunca lê fora da worktree.
+      if (rawPathArgs(call?.args).length) return deny(`${name} com argumento de caminho`);
+      if (name === "invoke_subagent" && (call?.args as { TypeName?: unknown } | undefined)?.TypeName !== IMAGE_SUBAGENT_TYPE) {
+        return deny(`subagente não permitido (só ${IMAGE_SUBAGENT_TYPE})`);
+      }
+      return { decision: "allow", reason: "duo-gate: geração de imagem" };
+    }
     const paths = pathArgs(call?.args, allow.worktreeRoot, win).map((p) => canon(p));
     const inside = (p: string) => (win ? insideExact(allow.worktreeRoot, p) : relInside(allow.worktreeRoot, p));
     // Hard link: outro nome do mesmo arquivo pode estar fora do alvo ou negado. No macOS o sandbox impede criar link,
@@ -209,6 +221,7 @@ export function decideToolCall(input: unknown, allow: GateAllowlist, canon: (p: 
       return { decision: "allow", reason: "duo-gate: leitura na worktree" };
     }
     if (!WRITE_TOOLS.has(name)) return deny(`ferramenta não permitida: ${name}`);
+    if (allow.images) return deny("tarefa de imagem: só a ponte grava o arquivo");
     if (allow.readOnly) return deny("tarefa só leitura");
     if (!paths.length) return deny(`${name} sem caminho`);
     for (const p of paths) {

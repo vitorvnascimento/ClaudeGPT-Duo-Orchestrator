@@ -1,0 +1,138 @@
+// Imagem do executor Gemini: leitura do agy usage, busca do PNG gerado, colocação no alvo e memória da cota de imagem.
+import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
+import { existsSync, linkSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, it } from "node:test";
+import { findGeneratedImage, geminiImageQuotaOut, geminiWeeklyExhausted, parseAgyUsage, placeImage, saveGeminiImageQuota } from "../src/orchestration/gemini-image.js";
+import { Store } from "../src/state/store.js";
+import { requiresSymlink } from "./helpers.js";
+
+let dirs: string[] = [];
+afterEach(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); dirs = []; });
+const tmp = (p: string) => { const d = realpathSync(mkdtempSync(join(tmpdir(), p))); dirs.push(d); return d; };
+const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+function png(tag = "a"): Buffer {
+  const ihdr = Buffer.alloc(25);
+  ihdr.writeUInt32BE(13, 0); ihdr.write("IHDR", 4, "latin1"); ihdr.writeUInt32BE(16, 8); ihdr.writeUInt32BE(16, 12);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ihdr, Buffer.from(tag)]);
+}
+const USAGE = "Gemini Models\tWeekly Limit Remaining\t0%\t2026-12-12T22:27:40Z\nGemini Models\tFive Hour Limit Remaining\tdisabled\t\nClaude and GPT models\tWeekly Limit Remaining\t44%\t2026-12-15T22:18:03Z\n";
+
+describe("agy usage", () => {
+  it("weekly 0% is exhausted with reset", () => assert.deepEqual(geminiWeeklyExhausted(USAGE), { reset: "2026-12-12T22:27:40Z" }));
+  it("5-hour disabled alone is not exhausted", () => assert.equal(geminiWeeklyExhausted(USAGE.replace("\t0%\t", "\t37%\t")), null));
+  it("garbage or missing line is not exhausted", () => {
+    assert.equal(geminiWeeklyExhausted("Error: sign in"), null);
+    assert.equal(parseAgyUsage(""), null);
+    assert.deepEqual(parseAgyUsage(USAGE), { weeklyRemaining: "0%", weeklyReset: "2026-12-12T22:27:40Z" });
+  });
+});
+
+describe("findGeneratedImage", () => {
+  function home() {
+    const h = tmp("duo-img-home-");
+    const brain = join(h, ".gemini", "antigravity-cli", "brain", "conv-1");
+    mkdirSync(brain, { recursive: true });
+    return { h, brain };
+  }
+  const since = Date.now() - 60_000;
+  const old = (p: string) => utimesSync(p, new Date(since - 120_000), new Date(since - 120_000));
+  it("finds the newest new PNG and counts candidates", () => {
+    const { h, brain } = home();
+    writeFileSync(join(brain, "a.png"), png("a"));
+    writeFileSync(join(brain, "b.png"), png("b"));
+    utimesSync(join(brain, "a.png"), new Date(since + 1000), new Date(since + 1000));
+    writeFileSync(join(brain, "old.png"), png("o")); old(join(brain, "old.png"));
+    const r = findGeneratedImage(h, since);
+    assert.equal(r?.path, join(brain, "b.png"));
+    assert.equal(r?.count, 2);
+  });
+  it("ignores images older than the attempt", () => {
+    const { h, brain } = home();
+    writeFileSync(join(brain, "old.png"), png()); old(join(brain, "old.png"));
+    assert.equal(findGeneratedImage(h, since), null);
+  });
+  it("skips links, hard links, non-PNG and files over 64 MiB", () => {
+    const { h, brain } = home();
+    const outside = join(tmp("duo-img-out-"), "x.png");
+    writeFileSync(outside, png());
+    if (process.platform !== "win32") symlinkSync(outside, join(brain, "link.png"));
+    linkSync(outside, join(brain, "hard.png"));
+    writeFileSync(join(brain, "fake.png"), "not a png at all, just text");
+    writeFileSync(join(brain, "big.png"), png()); truncateSync(join(brain, "big.png"), 64 * 1024 * 1024 + 1);
+    assert.equal(findGeneratedImage(h, since), null);
+  });
+  it("brain folder that is a link yields null", requiresSymlink, () => {
+    const h = tmp("duo-img-home-");
+    const real = tmp("duo-img-real-");
+    mkdirSync(join(real, "conv"), { recursive: true });
+    writeFileSync(join(real, "conv", "a.png"), png());
+    mkdirSync(join(h, ".gemini", "antigravity-cli"), { recursive: true });
+    symlinkSync(real, join(h, ".gemini", "antigravity-cli", "brain"), process.platform === "win32" ? "junction" : "dir");
+    assert.equal(findGeneratedImage(h, since), null);
+  });
+  it("no brain folder yields null", () => assert.equal(findGeneratedImage(tmp("duo-img-home-"), since), null));
+});
+
+describe("placeImage", () => {
+  it("places a new image byte for byte", () => {
+    const d = tmp("duo-img-wt-");
+    writeFileSync(join(d, "src.png"), png("new"));
+    mkdirSync(join(d, "assets"));
+    const r = placeImage(join(d, "src.png"), join(d, "assets", "logo.png"));
+    assert.deepEqual(readFileSync(join(d, "assets", "logo.png")), png("new"));
+    assert.deepEqual(r, { sha256: sha(png("new")), bytes: png("new").length, replacedSha256: null });
+  });
+  it("replaces an existing regular image and reports the old hash", () => {
+    const d = tmp("duo-img-wt-");
+    writeFileSync(join(d, "src.png"), png("new"));
+    writeFileSync(join(d, "logo.png"), png("old"));
+    const r = placeImage(join(d, "src.png"), join(d, "logo.png"));
+    assert.deepEqual(readFileSync(join(d, "logo.png")), png("new"));
+    assert.equal(r.replacedSha256, sha(png("old")));
+    assert.deepEqual(readFileSyncDir(d), ["logo.png", "src.png"]);
+  });
+  it("refuses to replace a hard-linked or link target", () => {
+    const d = tmp("duo-img-wt-");
+    writeFileSync(join(d, "src.png"), png("new"));
+    writeFileSync(join(d, "other.png"), png("old"));
+    linkSync(join(d, "other.png"), join(d, "hard.png"));
+    assert.throws(() => placeImage(join(d, "src.png"), join(d, "hard.png")), /hard link/);
+    assert.deepEqual(readFileSync(join(d, "other.png")), png("old"));
+    if (process.platform !== "win32") {
+      symlinkSync(join(d, "other.png"), join(d, "link.png"));
+      assert.throws(() => placeImage(join(d, "src.png"), join(d, "link.png")), /link/);
+      assert.deepEqual(readFileSync(join(d, "other.png")), png("old"));
+    }
+    mkdirSync(join(d, "dir.png"));
+    assert.throws(() => placeImage(join(d, "src.png"), join(d, "dir.png")), /arquivo comum/);
+  });
+});
+
+function readFileSyncDir(d: string): string[] {
+  return readdirSync(d).sort();
+}
+
+describe("memória da cota de imagem", () => {
+  it("image quota memory expires at reset and never touches quota-state.json", () => {
+    const root = tmp("duo-img-store-");
+    const store = new Store(root);
+    mkdirSync(store.base, { recursive: true });
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    saveGeminiImageQuota(store, future);
+    assert.equal(geminiImageQuotaOut(store), future);
+    assert.equal(geminiImageQuotaOut(store, Date.parse(future) + 1), null);
+    assert.ok(existsSync(join(store.base, "gemini-image-quota.json")));
+    assert.equal(existsSync(join(store.base, "quota-state.json")), false);
+  });
+  it("unknown reset blocks for 6 hours", () => {
+    const store = new Store(tmp("duo-img-store-"));
+    mkdirSync(store.base, { recursive: true });
+    saveGeminiImageQuota(store, null);
+    assert.equal(geminiImageQuotaOut(store), "desconhecido");
+    assert.equal(geminiImageQuotaOut(store, Date.now() + 6 * 3_600_000 + 1000), null);
+  });
+  it("no file means not out", () => assert.equal(geminiImageQuotaOut(new Store(tmp("duo-img-store-"))), null));
+});

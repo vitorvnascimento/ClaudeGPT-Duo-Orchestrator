@@ -41,6 +41,8 @@ import { extraUsage, selectEffort, tierOf, type Effort, type Tier } from "../ada
 import { assessComplexity, TIERS, tierRank } from "./complexity.js";
 import { automaticModelAllowed, confirmFloor, selectModel, type ModelSelection } from "./select.js";
 import { observeTaskQuota, quotaBlock, quotaStates } from "./quota.js";
+import { imageInfo } from "./gemini-image.js";
+export { imageInfo };
 import { capacityBlock, recordCapacity } from "./capacity.js";
 import { chainPolicy, chainStatus, effortRank, maxEffort, maxTier } from "./chain.js";
 import { deriveTags, evaluateCandidates, liveAvailability } from "./router.js";
@@ -1611,24 +1613,6 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
 /** Compatibilidade: mesma regra de identidade do catálogo, sem catálogo (alias de família casa com a família). */
 export function modelMatches(requested: string, reported: string): boolean {
   return sameModelIdentity(null, "claude", requested, reported, "loose");
-}
-
-/** Confere a assinatura binária de uma imagem e, quando possível, as dimensões. */
-export function imageInfo(abs: string): { format: string; bytes: number; width: number | null; height: number | null } | null {
-  let b: Buffer;
-  try {
-    b = readFileSync(abs);
-  } catch {
-    return null;
-  }
-  if (b.length < 16) return null;
-  if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
-    return { format: "png", bytes: b.length, width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
-  }
-  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { format: "jpeg", bytes: b.length, width: null, height: null };
-  if (b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP") return { format: "webp", bytes: b.length, width: null, height: null };
-  if (b.subarray(0, 6).toString("latin1").startsWith("GIF8")) return { format: "gif", bytes: b.length, width: b.readUInt16LE(6), height: b.readUInt16LE(8) };
-  return null;
 }
 
 function baseState(task: Task): TreeState {

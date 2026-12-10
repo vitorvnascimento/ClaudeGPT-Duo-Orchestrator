@@ -94,6 +94,19 @@ describe("placeImage", () => {
     assert.equal(r.replacedSha256, sha(png("old")));
     assert.deepEqual(readFileSyncDir(d), ["logo.png", "src.png"]);
   });
+  it("re-checks the source when placing: link, hard link or non-PNG source is refused", () => {
+    const d = tmp("duo-img-wt-");
+    writeFileSync(join(d, "real.png"), png("secret"));
+    linkSync(join(d, "real.png"), join(d, "hard.png"));
+    assert.throws(() => placeImage(join(d, "hard.png"), join(d, "out.png")), /origem/);
+    writeFileSync(join(d, "text.png"), "not a png at all, just text");
+    assert.throws(() => placeImage(join(d, "text.png"), join(d, "out.png")), /origem/);
+    if (process.platform !== "win32") {
+      symlinkSync(join(d, "real.png"), join(d, "link.png"));
+      assert.throws(() => placeImage(join(d, "link.png"), join(d, "out.png")));
+    }
+    assert.equal(existsSync(join(d, "out.png")), false);
+  });
   it("refuses to replace a hard-linked or link target", () => {
     const d = tmp("duo-img-wt-");
     writeFileSync(join(d, "src.png"), png("new"));

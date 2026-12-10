@@ -1,7 +1,7 @@
 // Imagem do executor Gemini (spec 2026-12-10): o agy salva o PNG do subagente image-generator no HOME privado da
 // cadeia, nunca na worktree; a ponte acha o arquivo novo, coloca-o no alvo autorizado e lembra a cota de imagem.
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readJson, writeJsonAtomic, type Store } from "../state/store.js";
 
@@ -16,6 +16,10 @@ export function imageInfo(abs: string): { format: string; bytes: number; width: 
   } catch {
     return null;
   }
+  return imageInfoOf(b);
+}
+
+function imageInfoOf(b: Buffer): { format: string; bytes: number; width: number | null; height: number | null } | null {
   if (b.length < 16) return null;
   if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
     return { format: "png", bytes: b.length, width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
@@ -77,7 +81,7 @@ export function placeImage(src: string, targetAbs: string): { sha256: string; by
     if (st.nlink !== 1) throw new Error("o alvo tem hard link");
     replacedSha256 = sha256(readFileSync(targetAbs));
   }
-  const bytes = readFileSync(src);
+  const bytes = readSource(src);
   const tmp = join(dirname(targetAbs), `.duo-img-${randomBytes(6).toString("hex")}.tmp`);
   try {
     writeFileSync(tmp, bytes, { flag: "wx" });
@@ -87,6 +91,22 @@ export function placeImage(src: string, targetAbs: string): { sha256: string; by
     throw e;
   }
   return { sha256: sha256(bytes), bytes: bytes.length, replacedSha256 };
+}
+
+/** Lê a origem pelo mesmo descritor que foi conferido: sem seguir link, arquivo comum sem hard link, PNG, até 64 MiB. */
+function readSource(src: string): Buffer {
+  // O_NOFOLLOW não existe no Windows; lá o lstat abaixo recusa o link (a corrida que sobra exige o agy vivo, e ele já saiu).
+  if (lstatSync(src).isSymbolicLink()) throw new Error("origem da imagem é um link");
+  const fd = openSync(src, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.nlink !== 1 || st.size > MAX_IMAGE_BYTES) throw new Error("origem da imagem não é arquivo comum isolado");
+    const b = readFileSync(fd);
+    if (imageInfoOf(b)?.format !== "png") throw new Error("origem da imagem não é PNG");
+    return b;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 // Arquivo próprio (nunca o quota-state.json): a cota de imagem não tira o gemini das tarefas sem imagem.

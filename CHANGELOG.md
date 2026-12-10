@@ -2,6 +2,22 @@
 
 **English** · [Português](#português)
 
+## 0.7.0 — unreleased
+
+### English
+
+- Gemini can generate images (Nano Banana through `agy`). In a Gemini image task the hook gate opens only the `image-generator` subagent and `generate_image`, with an exact list of text arguments (no paths), and denies every write tool; the bridge finds the new PNG in the chain's private HOME and places it at the single `.png` target (new or replacing an existing image). The model check ignores the image subagent's own model, which `agy` fixes.
+- Before a Gemini image task the bridge reads `agy usage`. With the weekly Gemini limit at 0% the task is refused before any call and the reset is remembered for image routing only; Gemini stays available for other tasks.
+- Image support has its own list of verified `agy` versions, separate from the containment list; `duo doctor` shows whether Gemini image generation is ready and why not.
+- Codex image tasks are unchanged.
+
+### Português
+
+- O Gemini pode gerar imagens (Nano Banana pelo `agy`). Numa tarefa de imagem do Gemini a trava do hook libera só o subagente `image-generator` e o `generate_image`, com uma lista exata de argumentos de texto (sem caminhos), e nega toda ferramenta de escrita; a ponte acha o PNG novo no HOME privado da cadeia e o coloca no único alvo `.png` (novo ou substituindo uma imagem existente). A conferência de modelo ignora o modelo do próprio subagente de imagem, que o `agy` fixa.
+- Antes de uma tarefa de imagem do Gemini a ponte lê o `agy usage`. Com o limite semanal do Gemini em 0%, a tarefa é recusada antes de qualquer chamada, e o reset fica guardado só para o roteamento de imagem; o Gemini segue disponível para as outras tarefas.
+- O suporte a imagem tem sua própria lista de versões verificadas do `agy`, separada da lista de contenção; o `duo doctor` mostra se a geração de imagem do Gemini está pronta e, se não, por quê.
+- As tarefas de imagem do Codex não mudam.
+
 ## 0.6.4 — 2026-12-05
 
 ### English

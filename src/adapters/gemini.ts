@@ -27,14 +27,25 @@ export function geminiPlatformSupported(p: NodeJS.Platform): boolean {
 // 1.5.23/darwin: bateria de contenção 14/14 em 03/12/2026 (docs/evidencias/gate-0.6.0/macos-2026-12-02.md).
 // 1.5.23/win32: bateria 28/29 e F5 (Process Monitor) OK em 04/12/2026, P-browser PASS no neon-high (docs/evidencias/gate-0.6.0/windows-2026-12-04.md).
 export const GEMINI_VERIFIED: readonly VerifiedAgy[] = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }, { version: "1.5.23", platform: "darwin" }, { version: "1.5.23", platform: "win32" }];
+/**
+ * Versões em que a geração de imagem (subagente image-generator + generate_image) passou nas sondas de imagem da
+ * bateria (tests/e2e/gemini-e2e.mjs, cenários I-*). Lista própria e mais estreita que GEMINI_VERIFIED: nome do
+ * subagente, argumentos e pasta de saída mudam entre versões do agy.
+ */
+export const GEMINI_IMAGE_VERIFIED: readonly VerifiedAgy[] = [];
 /** Mensagens de ferramenta negada pela contenção (hook do duo, regras da sessão ou sandbox do SO). */
 const DENIAL = /denied by pre-tool hook|JSON hook .* failed|failed to unmarshal result from hook|permission check failed|Matches user-configured deny rule|operation not permitted/i;
 
-function readGateModels(path?: string): string[] {
-  if (!path || !existsSync(path)) return [];
-  const out: string[] = [];
+/** Modelos do log do gate: os do executor (main) e os do subagente de imagem (image), que o agy fixa e o duo não escolhe. */
+function readGateModels(path?: string): { main: string[]; image: string[] } {
+  const out = { main: [] as string[], image: [] as string[] };
+  if (!path || !existsSync(path)) return out;
   for (const l of readFileSync(path, "utf8").split("\n")) {
-    try { const m = (JSON.parse(l) as { modelName?: unknown }).modelName; if (typeof m === "string" && m && !out.includes(m)) out.push(m); } catch { /* linha parcial */ }
+    try {
+      const e = JSON.parse(l) as { modelName?: unknown; sub?: unknown; tool?: unknown };
+      const list = e.sub === true || e.tool === "generate_image" ? out.image : out.main;
+      if (typeof e.modelName === "string" && e.modelName && !list.includes(e.modelName)) list.push(e.modelName);
+    } catch { /* linha parcial */ }
   }
   return out;
 }
@@ -49,6 +60,10 @@ export function agyVersionLabel(raw: string | null | undefined): string {
 }
 
 export const AGY_UNVERIFIED_HINT = "a saída de agy --version precisa ser exatamente uma versão verificada";
+
+export function isImageVerifiedAgy(version: string | null, platform: NodeJS.Platform, list: readonly VerifiedAgy[] = GEMINI_IMAGE_VERIFIED): boolean {
+  return isVerifiedAgy(version, platform, list);
+}
 
 export function isVerifiedAgy(version: string | null, platform: NodeJS.Platform, list: readonly VerifiedAgy[] = GEMINI_VERIFIED): boolean {
   // Identidade exata: uma prévia com o mesmo número (1.5.14-rc.1) não passou na bateria.
@@ -146,11 +161,12 @@ export class GeminiAdapter implements ExecutorAdapter {
           const tool = d.action === "command" ? "run_command" : String(d.action ?? "?");
           if (!deniedTools.includes(tool)) deniedTools.push(tool);
         }
-        const models = readGateModels(gateLogPath);
+        const { main: models, image: imageModels } = readGateModels(gateLogPath);
         const base: ParsedOutcome = {
           sessionId: typeof r?.conversation_id === "string" && r.conversation_id ? r.conversation_id : sessionId,
           reportedModel: models.at(-1) ?? null,
           ...(models.length ? { mainModels: models } : {}),
+          ...(imageModels.length ? { imageDriverModels: imageModels } : {}),
           report: null,
           reportErrors: [],
           errorKind: null,

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { AGY_FLAGS, capabilitiesFromHelp } from "../src/adapters/capabilities.js";
-import { GeminiAdapter } from "../src/adapters/gemini.js";
+import { GEMINI_IMAGE_VERIFIED, GeminiAdapter, isImageVerifiedAgy } from "../src/adapters/gemini.js";
 import { validateGeminiArgv } from "../src/adapters/gemini-argv.js";
 import type { InvocationInput } from "../src/adapters/types.js";
 import { DEFAULT_CONFIG } from "../src/config.js";
@@ -217,4 +217,46 @@ describe("GeminiAdapter.parser", () => {
   });
 
   it("schema-valid report capture", { todo: "pending-capture: gravar uma execução real com --json-schema antes de habilitar" }, () => {});
+});
+
+describe("GeminiAdapter: modelos do subagente de imagem", () => {
+  const VERIFIED = [{ version: "1.5.3", platform: "darwin" as const }];
+  let dir = "";
+  afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
+  function finishWith(lines: Record<string, unknown>[]) {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "duo-gate-models-")));
+    const log = join(dir, "gate.jsonl");
+    writeFileSync(log, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    return new GeminiAdapter({ verified: VERIFIED }).parser(log).finish(null, "");
+  }
+  it("subagent models are excluded from main models", () => {
+    const out = finishWith([
+      { tool: "invoke_subagent", decision: "allow", modelName: "gemini-4-argon-high", sub: false },
+      { tool: "generate_image", decision: "allow", modelName: "gemini-4-hydrogen-tiered-high", sub: true },
+      { tool: "finish", decision: "allow", modelName: "gemini-4-argon-high", sub: false },
+    ]);
+    assert.deepEqual(out.mainModels, ["gemini-4-argon-high"]);
+    assert.equal(out.reportedModel, "gemini-4-argon-high");
+    assert.deepEqual(out.imageDriverModels, ["gemini-4-hydrogen-tiered-high"]);
+  });
+  it("generate_image line without sub flag still counts as image driver", () => {
+    const out = finishWith([
+      { tool: "invoke_subagent", decision: "allow", modelName: "gemini-4-argon-high" },
+      { tool: "generate_image", decision: "allow", modelName: "gemini-4-hydrogen-tiered-high" },
+    ]);
+    assert.deepEqual(out.mainModels, ["gemini-4-argon-high"]);
+    assert.deepEqual(out.imageDriverModels, ["gemini-4-hydrogen-tiered-high"]);
+  });
+  it("no image lines leaves imageDriverModels absent", () => {
+    const out = finishWith([{ tool: "write_file", decision: "allow", modelName: "gemini-4-argon-high" }]);
+    assert.equal(out.imageDriverModels, undefined);
+  });
+  it("image-verified list starts empty and matches exactly", () => {
+    assert.deepEqual(GEMINI_IMAGE_VERIFIED, []);
+    const list = [{ version: "1.5.28", platform: "darwin" as const }];
+    assert.equal(isImageVerifiedAgy("1.5.28", "darwin", list), true);
+    assert.equal(isImageVerifiedAgy("1.5.28", "win32", list), false);
+    assert.equal(isImageVerifiedAgy("1.5.28-rc.1", "darwin", list), false);
+    assert.equal(isImageVerifiedAgy(null, "darwin", list), false);
+  });
 });

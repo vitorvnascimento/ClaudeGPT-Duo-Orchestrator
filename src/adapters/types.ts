@@ -68,6 +68,8 @@ export type ParsedOutcome = {
   usedModels?: string[];
   /** Modelos que serviram o fluxo principal (respostas do assistente e alvos de fallback), em ordem, sem repetição. */
   mainModels?: string[];
+  /** Gemini: modelos do subagente de imagem do agy (fixos pelo agy; fora da confirmação de modelo). */
+  imageDriverModels?: string[];
   report: ExecutorReport | null;
   reportErrors: string[];
   errorKind: ErrorKind | null;

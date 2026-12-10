@@ -2287,4 +2287,10 @@ describe("delegação ao gemini: imagens (Nano Banana)", () => {
     assert.deepEqual(s.log().filter((e) => e.cmd === "agy-allowlist").map((e) => e.images), [true, false]);
   });
 
+  it("adaptive image task succeeds with tiered subagent model", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, imgReq({ adaptive: true }), { FAKE_AGY_IMAGE: "png" }, IMG);
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    assert.equal(task(s, out.summary.taskId).model.reported, "gemini-4-argon-high");
+  });
 });

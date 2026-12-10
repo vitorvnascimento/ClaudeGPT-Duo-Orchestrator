@@ -25,6 +25,7 @@ import { authBlockReason, checkAuth, childEnv, defaultAuthPaths, type AuthPaths 
 import type { ScopeEntry } from "../permissions/scope.js";
 import type { Store } from "../state/store.js";
 import { isWriteKind, type DelegationRequest, type Selection, type Task, type TaskKind } from "../state/types.js";
+import { geminiImageQuotaOut } from "./gemini-image.js";
 
 export type Risk = "low" | "medium" | "high";
 export type RouteQuery = { kind: TaskKind; tags: string[]; risk: Risk; brain: Provider | null; brainModel?: string | null; needs?: Capability[]; objective?: string; paths?: Pick<ScopeEntry, "rel" | "isDir">[]; acceptance?: DelegationRequest["acceptance"]; complexity?: Tier };
@@ -287,8 +288,8 @@ function candidatesFrom(cfg: DuoConfig, catalog: Catalog | null, needs: Capabili
     return true;
   });
   const capable = included.filter((c) => {
-    // Sem catálogo, só sabemos que o Claude Code não gera imagem raster.
-    const caps: Capability[] = c.info ? c.info.capabilities : c.executor === "claude" ? ["code"] : ["code", "image_generation"];
+    // Sem catálogo, só o Codex tem geração de imagem sem verificação por versão (a do Gemini depende do agy).
+    const caps: Capability[] = c.info ? c.info.capabilities : c.executor === "codex" ? ["code", "image_generation"] : ["code"];
     const ok = needs.every((n) => supportsNeed(c.executor, caps, n));
     if (!ok) filteredOut.push(`${key(c.executor, c.model)} (sem ${needs.filter((n) => !supportsNeed(c.executor, caps, n)).join(", ")})`);
     return ok;
@@ -307,7 +308,12 @@ export function evaluateCandidates(
   const tasks = store.listRuns().flatMap((r) => store.listTasks(r));
   const min = cfg.routing.minSamples;
   const needs = q.needs ?? [];
-  const { cands, filteredOut } = candidatesFrom(cfg, catalog, needs, defaults, q.kind);
+  const found = candidatesFrom(cfg, catalog, needs, defaults, q.kind);
+  const { filteredOut } = found;
+  // Cota semanal de imagem do Gemini esgotada: sai só das tarefas de imagem (as demais seguem com o gemini).
+  const imageQuota = needs.includes("image_generation") ? geminiImageQuotaOut(store) : null;
+  if (imageQuota && found.cands.some((c) => c.executor === "gemini")) filteredOut.push(`gemini (cota semanal do Gemini esgotada até ${imageQuota})`);
+  const cands = imageQuota ? found.cands.filter((c) => c.executor !== "gemini") : found.cands;
   const quotas = quotaStates(store);
   const tier = assessComplexity(q, q.paths ?? [], q.tags, cfg.routing.adaptive.lightMaxFiles).tier;
   const evals: CandidateEval[] = cands.map((cand) => {

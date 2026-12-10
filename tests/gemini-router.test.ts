@@ -10,6 +10,7 @@ import { packageRoot } from "../src/paths.js";
 import { liveAvailability, recommend, type AvailabilityFn } from "../src/orchestration/router.js";
 import { doctor, formatDoctor } from "../src/cli/doctor.js";
 import { quotaStates, saveQuota } from "../src/orchestration/quota.js";
+import { saveGeminiImageQuota } from "../src/orchestration/gemini-image.js";
 import { Store } from "../src/state/store.js";
 import { adaptiveCatalog } from "./adaptive-catalog.js";
 import { CLI, fakeAgyCommand, makeSandbox, withFakeAgyPath, type Sandbox } from "./helpers.js";
@@ -238,5 +239,47 @@ describe("recomendação com scope.deny não aplicável", () => {
     sb = makeSandbox({ executors: { gemini: { enabled: true } }, scope: { deny: [".git/**", "?.txt"] } });
     const r = recommend(new Store(sb.root), loadConfig(sb.root), { kind: "implement", tags: [], risk: "medium", brain: null }, allUp, withGemini);
     assert.ok(JSON.stringify(r).includes("scope.deny"), JSON.stringify(r).slice(0, 400));
+  });
+
+  it("doctor shows gemini image generation readiness", async () => {
+    const WIN = [{ version: "1.5.3", platform: "win32" as const }];
+    const winEnv = (s: Sandbox) => ({ ...s.env, PATH: withFakeAgyPath(`${join(process.execPath, "..")}${delimiter}${s.env.PATH ?? ""}`), LOCALAPPDATA: join(s.home, "AppData", "Local") });
+    const offline = async () => { throw new Error("offline"); };
+    sb = makeSandbox({ executors: { gemini: { enabled: true, command: fakeAgyCommand() } }, billing: { acknowledgeUnverifiableExtraUsage: { gemini: true } } });
+    const base = { platform: "win32" as const, verified: WIN };
+    const off = await doctor(sb.root, winEnv(sb), sb.authPaths, offline, base);
+    assert.match(formatDoctor(off), /geração de imagem: bloqueada \(agy 1\.5\.3 sem verificação de imagem\)/);
+    const on = await doctor(sb.root, winEnv(sb), sb.authPaths, offline, { ...base, imageVerified: WIN });
+    assert.match(formatDoctor(on), /geração de imagem: pronta/);
+    const store = new Store(sb.root);
+    mkdirSync(store.base, { recursive: true });
+    saveGeminiImageQuota(store, "2099-01-01T00:00:00Z");
+    const out = await doctor(sb.root, winEnv(sb), sb.authPaths, offline, { ...base, imageVerified: WIN });
+    assert.match(formatDoctor(out), /geração de imagem: bloqueada \(cota semanal do Gemini esgotada até 2099-01-01T00:00:00Z\)/);
+  });
+});
+
+describe("roteador: imagem com gemini", () => {
+  const img = { kind: "asset" as const, tags: [], risk: "medium" as const, brain: null, needs: ["image_generation" as const] };
+  const gemImage: Catalog = { ...withGemini, providers: { ...withGemini.providers, gemini: { ...withGemini.providers.gemini, tools: ["image_generation"], models: withGemini.providers.gemini.models.map((m) => ({ ...m, capabilities: ["code", "image_generation"] })) } } };
+  it("router does not grant image_generation to gemini without catalog info", () => {
+    sb = makeSandbox({ executors: { gemini: { enabled: true, command: [FAKE_AGY] } }, routing: { candidates: [{ executor: "codex", model: "gpt-6-astra" }, { executor: "gemini", model: "gemini-4-argon-high" }] } });
+    const r = recommend(new Store(sb.root), loadConfig(sb.root), img, allUp, null);
+    assert.ok(r.candidates.some((c) => c.executor === "codex"), JSON.stringify(r.candidates.map((c) => c.executor)));
+    assert.notEqual(r.decision.executor, "gemini");
+    assert.ok(r.notes.some((n) => /gemini[^,]*\(sem image_generation\)/.test(n)), JSON.stringify(r.notes));
+  });
+  it("router drops gemini for images while image quota is out", () => {
+    sb = makeSandbox({ executors: { gemini: { enabled: true, command: [FAKE_AGY] } } });
+    const store = new Store(sb.root);
+    mkdirSync(store.base, { recursive: true });
+    const before = recommend(store, loadConfig(sb.root), img, allUp, gemImage);
+    assert.ok(before.candidates.some((c) => c.executor === "gemini"), JSON.stringify(before.candidates.map((c) => c.executor)));
+    saveGeminiImageQuota(store, "2099-01-01T00:00:00Z");
+    const r = recommend(store, loadConfig(sb.root), img, allUp, gemImage);
+    assert.ok(!r.candidates.some((c) => c.executor === "gemini"));
+    assert.ok(r.notes.some((n) => n.includes("gemini (cota semanal do Gemini esgotada até 2099-01-01T00:00:00Z)")), JSON.stringify(r.notes));
+    const plain = recommend(store, loadConfig(sb.root), { kind: "implement", tags: [], risk: "medium", brain: null }, allUp, gemImage);
+    assert.ok(plain.candidates.some((c) => c.executor === "gemini"));
   });
 });

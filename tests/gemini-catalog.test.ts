@@ -1,7 +1,7 @@
 // Catálogo do Gemini a partir de `agy models` (texto real da 1.5.3).
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { discover, findModel, geminiModelId, geminiVariants, parseAgyModels, reportedMatchesRequested, type Catalog } from "../src/adapters/catalog.js";
+import { discover, findModel, withGeminiImage, geminiModelId, geminiVariants, parseAgyModels, reportedMatchesRequested, type Catalog } from "../src/adapters/catalog.js";
 import { tierOf } from "../src/adapters/tiers.js";
 import { DEFAULT_CONFIG } from "../src/config.js";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -179,5 +179,22 @@ describe("descoberta do gemini", () => {
       const call = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { cmd: string; home: string }).find((c) => c.cmd === "agy-models");
       assert.ok(call && call.home !== home && call.home.includes("gemini-state"), JSON.stringify(call));
     } finally { rmSync(base, { recursive: true, force: true }); }
+  });
+});
+
+describe("catálogo: imagem do gemini", () => {
+  const cat = (version: string): Catalog => ({ discoveredAt: new Date().toISOString(), cliVersions: { claude: null, codex: null, gemini: version },
+    providers: { claude: { ok: false, source: "x", tools: [], models: [] }, codex: { ok: false, source: "x", tools: [], models: [] },
+      gemini: { ok: true, source: "agy models", tools: [], models: parseAgyModels("gemini-4-argon-high\tA\ngemini-3.8-flash-low\tF\n") } } } as unknown as Catalog);
+  const list = [{ version: "1.5.28", platform: "darwin" as const }];
+  it("gemini catalog offers image_generation only on an image-verified agy", () => {
+    const yes = withGeminiImage(cat("1.5.28"), list, "darwin").providers.gemini;
+    assert.deepEqual(yes.tools, ["image_generation"]);
+    assert.ok(yes.models.every((m) => m.capabilities.includes("image_generation")));
+    const no = withGeminiImage(cat("1.5.23"), list, "darwin").providers.gemini;
+    assert.deepEqual(no.tools, []);
+    assert.ok(no.models.every((m) => !m.capabilities.includes("image_generation")));
+    assert.deepEqual(withGeminiImage(cat("1.5.28"), list, "win32").providers.gemini.tools, []);
+    assert.deepEqual(withGeminiImage(cat("1.5.28")).providers.gemini.tools, []); // lista padrão vazia até a bateria
   });
 });

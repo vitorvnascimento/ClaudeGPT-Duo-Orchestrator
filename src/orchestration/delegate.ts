@@ -619,7 +619,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
     let fixedIsolation: Isolation | null = task.base || opts.resumeTaskId ? task.isolation : null;
     let catalog: Catalog | null = null;
     try {
-      catalog = await loadCatalog(store, cfg, { env });
+      catalog = await loadCatalog(store, cfg, { env, ...(opts.gemini?.imageVerified ? { geminiImageVerified: opts.gemini.imageVerified } : {}) });
     } catch {
       catalog = null; // sem catálogo, a disponibilidade do modelo é confirmada na execução
     }

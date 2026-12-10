@@ -18,6 +18,7 @@ import { redact } from "../redact.js";
 import { readJson, type Store, writeJsonAtomic } from "../state/store.js";
 import { parseCodexQuota, saveQuota, type QuotaState } from "../orchestration/quota.js";
 import { parseVersion } from "./capabilities.js";
+import { GEMINI_IMAGE_VERIFIED, isImageVerifiedAgy, type VerifiedAgy } from "./gemini.js";
 import { extraUsage, tierOf } from "./tiers.js";
 import { runQuick } from "./process.js";
 import { classifyErrorText } from "./types.js";
@@ -576,7 +577,7 @@ export function catalogTtlMs(c: Catalog): number {
 }
 
 /** Catálogo em cache (6 h, ou 1 h se degradado). `refresh` força nova descoberta. */
-export async function loadCatalog(store: Store, cfg: DuoConfig, opts: { refresh?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<Catalog> {
+export async function loadCatalog(store: Store, cfg: DuoConfig, opts: { refresh?: boolean; env?: NodeJS.ProcessEnv; geminiImageVerified?: readonly VerifiedAgy[] } = {}): Promise<Catalog> {
   const cached = readJson<Catalog>(catalogPath(store));
   const isObj = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v);
   const valid = cached && typeof cached.discoveredAt === "string" && isObj(cached.providers) ? cached : null;
@@ -591,11 +592,21 @@ export async function loadCatalog(store: Store, cfg: DuoConfig, opts: { refresh?
   // Sem mapa de versões válido (ausente, lista, texto) o cache nunca é reaproveitado.
   const versionsMatch = !!valid && isObj(valid.cliVersions) && (["claude", "codex", "gemini"] as const).every((p) => (valid.cliVersions[p] ?? null) === versions[p]);
   const upgradeFromSandbox = Boolean(valid?.discoveredInSandbox) && !inCodexSandbox(env);
-  if (!opts.refresh && valid && versionsMatch && !upgradeFromSandbox && Date.now() - Date.parse(valid.discoveredAt) < catalogTtlMs(valid)) return withUserModels(valid, cfg, store.projectRoot, env);
+  if (!opts.refresh && valid && versionsMatch && !upgradeFromSandbox && Date.now() - Date.parse(valid.discoveredAt) < catalogTtlMs(valid)) return withGeminiImage(await withUserModels(valid, cfg, store.projectRoot, env), opts.geminiImageVerified);
   const fresh = await discover(cfg, store.projectRoot, env, valid, { cliVersions: versions });
   if (fresh.providers.codex.quota && !fresh.providers.codex.stale) saveQuota(store, "codex", fresh.providers.codex.quota);
   writeJsonAtomic(catalogPath(store), fresh);
-  return withUserModels(fresh, cfg, store.projectRoot, env);
+  return withGeminiImage(await withUserModels(fresh, cfg, store.projectRoot, env), opts.geminiImageVerified);
+}
+
+/**
+ * Geração de imagem do Gemini: aplicada na leitura (não gravada no cache), pela versão do agy do catálogo e pela lista
+ * de versões verificadas desta versão do duo; assim uma lista nova vale sem esperar o cache expirar.
+ */
+export function withGeminiImage(c: Catalog, list: readonly VerifiedAgy[] = GEMINI_IMAGE_VERIFIED, platform: NodeJS.Platform = process.platform): Catalog {
+  const g = c.providers.gemini;
+  if (!g?.ok || !isImageVerifiedAgy(c.cliVersions?.gemini ?? null, platform, list)) return c;
+  return { ...c, providers: { ...c.providers, gemini: { ...g, tools: [...new Set([...g.tools, "image_generation"])], models: g.models.map((m) => ({ ...m, capabilities: [...new Set<Capability>([...m.capabilities, "image_generation"])] })) } } };
 }
 
 /** Último catálogo gravado, mesmo expirado (só para exibição, sem disparar descoberta). */
@@ -605,7 +616,7 @@ export function cachedCatalog(store: Store): Catalog | null {
   // Catálogos gravados antes da v0.5 não têm o gemini.
   c.providers.gemini ??= NOT_DISCOVERED("gemini");
   c.cliVersions = Object.assign({ claude: null, codex: null, gemini: null }, c.cliVersions);
-  return c;
+  return withGeminiImage(c);
 }
 
 /**

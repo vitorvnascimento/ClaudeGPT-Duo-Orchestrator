@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { AGY_FLAGS, CLAUDE_FLAGS, CODEX_EXEC_FLAGS, probe, probeAgy } from "../adapters/capabilities.js";
-import { geminiPlatformSupported, isVerifiedAgy, agyVersionLabel, AGY_UNVERIFIED_HINT, type VerifiedAgy } from "../adapters/gemini.js";
+import { geminiPlatformSupported, GEMINI_IMAGE_VERIFIED, isImageVerifiedAgy, isVerifiedAgy, agyVersionLabel, AGY_UNVERIFIED_HINT, type VerifiedAgy } from "../adapters/gemini.js";
 import { geminiLoginProbe, geminiParentEnvProblem } from "../permissions/gemini-auth.js";
 import { lastGeminiDrift } from "../orchestration/drift-check.js";
 import { probeSandbox, unsupportedDenyGlob } from "../adapters/sandbox-profile.js";
@@ -16,6 +16,7 @@ import { redact } from "../redact.js";
 import { cachedCatalog, checkCodexCatalogContract, describeSource } from "../adapters/catalog.js";
 import { cliUpdateWarnings, loadCliLatest, type FetchLike } from "../adapters/cli-latest.js";
 import { Store } from "../state/store.js";
+import { geminiImageQuotaOut } from "../orchestration/gemini-image.js";
 import { inspectSlots, type SlotInfo } from "../state/slots.js";
 import { authBlockReason, BILLING_ENV, checkAuth, childEnv, defaultAuthPaths, type AuthPaths } from "../permissions/auth.js";
 
@@ -127,7 +128,7 @@ function extensionBinaries(home: string): string[] {
 }
 
 /** Injeção para testes: plataforma, versões verificadas do agy e sonda do sandbox-exec. */
-export type DoctorGeminiOptions = { platform?: NodeJS.Platform; verified?: readonly VerifiedAgy[]; probeSandbox?: typeof probeSandbox };
+export type DoctorGeminiOptions = { platform?: NodeJS.Platform; verified?: readonly VerifiedAgy[]; imageVerified?: readonly VerifiedAgy[]; probeSandbox?: typeof probeSandbox };
 
 export async function doctor(cwd: string, env: NodeJS.ProcessEnv = process.env, authPathsOverride?: AuthPaths, fetchImpl?: FetchLike, gem: DoctorGeminiOptions = {}): Promise<DoctorReport> {
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
@@ -221,8 +222,13 @@ export async function doctor(cwd: string, env: NodeJS.ProcessEnv = process.env, 
         if (!a.ok) blockers.push(`login do agy: ${a.method} (${a.detail})`);
       }
       ready.gemini = blockers.length === 0;
+      // Imagem (Nano Banana): lista de versões própria e cota semanal lembrada pela última tarefa de imagem.
+      const imageQuota = root ? (() => { try { return geminiImageQuotaOut(new Store(projectRoot)); } catch { return null; } })() : null;
+      const imageReason = !isImageVerifiedAgy(caps.rawVersion ?? null, platform, gem.imageVerified ?? GEMINI_IMAGE_VERIFIED) ? `agy ${agyVersionLabel(caps.rawVersion)} sem verificação de imagem`
+        : imageQuota ? `cota semanal do Gemini esgotada até ${imageQuota}` : null;
+      const imageGeneration = { ready: ready.gemini && !imageReason, reason: imageReason ?? (ready.gemini ? null : "executor gemini bloqueado") };
       providers.gemini = { installed: true, path: resolved.command, source: resolved.source, version: caps.version, capabilities: caps.flags,
-        missingRequired: caps.missingRequired, sandbox, verified, ...(auth ? { auth } : {}), blockers };
+        missingRequired: caps.missingRequired, sandbox, verified, ...(auth ? { auth } : {}), blockers, imageGeneration };
     }
   } else providers.gemini = { enabled: false, note: "executors.gemini.enabled=false" };
   // Conferência pós-tarefa (Gemini no Windows): a última tarefa com aviso fica visível até alguém revisar, mesmo com o
@@ -319,6 +325,8 @@ export function formatDoctor(r: DoctorReport): string {
       const auth = info.auth as { method?: string; detail?: string } | undefined;
       lines.push(`  ${String(info.path)} versão ${String(info.version ?? "?")} | verificada: ${info.verified ? "sim" : "não"} | sandbox-exec: ${!sb ? "não se aplica (Windows: uma trava, decisão do dono)" : sb.ok ? "ok" : `falhou (${sb.reason ?? "?"})`}`);
       if (auth) lines.push(`  login: ${String(auth.method)} — ${String(auth.detail)}`);
+      const img = info.imageGeneration as { ready: boolean; reason: string | null } | undefined;
+      if (img) lines.push(`  geração de imagem: ${img.ready ? "pronta" : `bloqueada (${String(img.reason)})`}`);
       for (const b of info.blockers as string[]) lines.push(`  bloqueio: ${b}`);
       continue;
     }

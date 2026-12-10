@@ -1,13 +1,13 @@
 // Login do executor Gemini: sinal sem segredo do log do agy, colhido num `agy models` (sem inferência).
 import { strict as assert } from "node:assert";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { DEFAULT_CONFIG } from "../src/config.js";
 import { packageRoot } from "../src/paths.js";
 import { authBlockReason } from "../src/permissions/auth.js";
-import { geminiAuthPreflight, geminiParentEnvProblem } from "../src/permissions/gemini-auth.js";
+import { geminiAuthPreflight, geminiParentEnvProblem, geminiUsageProbe } from "../src/permissions/gemini-auth.js";
 import { requiresSymlink } from "./helpers.js";
 
 const FAKE = join(packageRoot(), "tests", "fixtures", "fake-agy.mjs");
@@ -111,5 +111,25 @@ describe("preflight de login do gemini no Windows", () => {
     const a = geminiAuthPreflight(resolved, env(home()), ack(true), null, { platform: "win32" });
     assert.equal(a.ok, false);
     assert.match(a.detail, /sem pasta de trabalho privada/);
+  });
+});
+
+describe("sonda de cota do gemini (agy usage)", () => {
+  const USAGE = "Gemini Models\tWeekly Limit Remaining\t0%\t2026-12-12T22:27:40Z\n";
+  it("usage probe runs agy usage with the private HOME and returns stdout", () => {
+    const h = home(), logf = join(home(), "calls.jsonl");
+    const r = geminiUsageProbe(resolved, env(h, { FAKE_AGY_USAGE: USAGE, FAKE_LOG: logf }), null, work());
+    assert.deepEqual(r, { ok: true, text: USAGE });
+    const calls = readFileSync(logf, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { cmd: string; home: string });
+    assert.deepEqual(calls.filter((c) => c.cmd === "agy-usage").map((c) => c.home), [h]);
+  });
+  it("usage probe failure returns ok:false without stderr text", () => {
+    const r = geminiUsageProbe(resolved, env(home(), { FAKE_AGY_USAGE: "conta secreta@x", FAKE_AGY_USAGE_EXIT: "1" }), null, work());
+    assert.equal(r.ok, false);
+    assert.doesNotMatch(JSON.stringify(r), /secreta/);
+  });
+  it("usage probe refuses a changed launcher", () => {
+    const r = geminiUsageProbe(resolved, env(home()), null, { ...work(), launcherId: "outro" });
+    assert.equal(r.ok, false);
   });
 });

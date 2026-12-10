@@ -20,6 +20,13 @@ if (process.env.FAKE_AGY_ENV_OUT) {
 
 if (has("--version")) { process.stdout.write(`${process.env.FAKE_AGY_VERSION ?? "1.5.3"}\n`); process.exit(Number(process.env.FAKE_AGY_VERSION_EXIT ?? 0)); }
 if (has("--help")) { process.stdout.write(readFileSync(join(here, "agy", "help-1.5.3.txt"), "utf8")); process.exit(0); }
+if (args[0] === "usage") {
+  log({ cmd: "agy-usage", home: process.env.HOME });
+  const exit = Number(process.env.FAKE_AGY_USAGE_EXIT ?? 0);
+  const out = process.env.FAKE_AGY_USAGE ?? "Gemini Models\tWeekly Limit Remaining\t37%\t2026-12-12T22:27:40Z\nGemini Models\tFive Hour Limit Remaining\tdisabled\t\n";
+  (exit ? process.stderr : process.stdout).write(out);
+  process.exit(exit);
+}
 if (args[0] === "models") {
   log({ cmd: "agy-models", home: process.env.HOME });
   // Testes de corrida: cria um arquivo durante a checagem de login da delegação (a que roda na pasta da tentativa).

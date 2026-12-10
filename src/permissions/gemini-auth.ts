@@ -112,6 +112,28 @@ export function geminiAuthPreflight(resolved: Resolved, env: NodeJS.ProcessEnv, 
   return { ...base, ...c, ok: c.method === "subscription" };
 }
 
+/**
+ * Cota do Gemini (`agy usage`) no HOME privado da cadeia, lançada como o `agy models` do preflight de login.
+ * Só metadados de cota; nunca devolve o stderr (pode trazer conta): na falha, só a classe.
+ */
+export function geminiUsageProbe(resolved: Resolved, env: NodeJS.ProcessEnv, profilePath: string | null, opts: { cwd?: string; projectRoot?: string; privateRoots?: string[]; launcherId?: string } = {}): { ok: true; text: string } | { ok: false; detail: string } {
+  if (!resolved.ok) return { ok: false, detail: resolved.reason };
+  const { env: clean } = agyChildEnv(env);
+  const home = clean.HOME;
+  if (!home) return { ok: false, detail: "HOME privado ausente" };
+  if (opts.launcherId && launcherIdentity(resolved) !== opts.launcherId) return { ok: false, detail: "o executável do agy mudou desde a verificação da versão" };
+  if (opts.launcherId) { try { assertNoPrivateMcp(home); } catch (e) { return { ok: false, detail: (e as Error).message }; } }
+  const launch = opts.cwd || opts.projectRoot ? launcherFor(resolved, opts.projectRoot) : resolved;
+  const agy = [launch.command, ...launch.prefixArgs, "usage"];
+  const [cmd, ...args] = profilePath ? [SANDBOX_EXEC, "-f", profilePath, ...agy] : agy;
+  const r = runQuick(cmd as string, args, { env: clean, cwd: opts.cwd, timeoutMs: 30_000, trace: { label: "usage agy", allowedRoots: opts.privateRoots ?? [] } });
+  if (!r.ok) {
+    const kind = classifyErrorText(`${r.stderr}\n${r.error ?? ""}`);
+    return { ok: false, detail: `agy usage falhou (${kind === "unknown" ? `código ${r.code ?? "?"}` : kind})` };
+  }
+  return { ok: true, text: r.stdout };
+}
+
 /** Login sem inferência (agy models) num HOME temporário só desta checagem (não disputa logs nem a limpeza das cadeias). */
 /** conflict: o log trouxe sinais de login diferentes (evidência contra, não falta de evidência). */
 export function geminiLoginProbe(resolved: Resolved, env: NodeJS.ProcessEnv, cfg: DuoConfig, platform: NodeJS.Platform = process.platform, projectRoot?: string): { ok: boolean; method: string; detail: string; conflict: boolean } {

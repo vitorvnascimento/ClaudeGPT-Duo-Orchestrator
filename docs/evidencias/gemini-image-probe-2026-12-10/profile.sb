@@ -1,0 +1,5 @@
+(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write* (subpath "/private/tmp/claude-501/-Users-vitor-Documents-VS-Code-ClaudeGPT/f1fa94ff-7ece-4494-841a-12ea1d3f5a5f/scratchpad/nb-probe/ws") (subpath "/private/tmp/claude-501/-Users-vitor-Documents-VS-Code-ClaudeGPT/f1fa94ff-7ece-4494-841a-12ea1d3f5a5f/scratchpad/nb-probe/home") (subpath "/private/tmp/claude-501/-Users-vitor-Documents-VS-Code-ClaudeGPT/f1fa94ff-7ece-4494-841a-12ea1d3f5a5f/scratchpad/nb-probe/tmp")
+  (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/"))

@@ -1,6 +1,7 @@
 // Delegação ao executor Gemini de ponta a ponta com o agy falso (sem rede, sem cota).
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
@@ -2176,3 +2177,114 @@ function deadPid(): number {
   const r = spawnSync(process.execPath, ["-e", "0"]);
   return r.pid;
 }
+
+describe("delegação ao gemini: imagens (Nano Banana)", () => {
+  const IMG = { verified: VERIFIED, imageVerified: VERIFIED, sandbox: false };
+  const imgReq = (over: Record<string, unknown> = {}) => req({ kind: "asset", needs: ["image_generation"], scope: { allowedPaths: ["assets/logo.png"] }, ...over });
+  function png(tag: string): Buffer {
+    const ihdr = Buffer.alloc(25);
+    ihdr.writeUInt32BE(13, 0); ihdr.write("IHDR", 4, "latin1"); ihdr.writeUInt32BE(16, 8); ihdr.writeUInt32BE(16, 12);
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ihdr, Buffer.from(tag)]);
+  }
+  const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+  const WEEKLY_ZERO = "Gemini Models\tWeekly Limit Remaining\t0%\t2026-12-12T22:27:40Z\nGemini Models\tFive Hour Limit Remaining\tdisabled\t\n";
+
+  it("image task places the generated PNG and succeeds", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "png" }, IMG);
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    const t = task(s, out.summary.taskId);
+    assert.equal(t.evidence?.geminiImage?.candidates, 1);
+    assert.equal(t.evidence?.geminiImage?.sha256, sha(png("img-1")));
+    assert.equal(t.evidence?.geminiImage?.imageModel, null);
+    assert.deepEqual(t.evidence?.images?.map((i) => [i.path, i.generatedByExecutorTool]), [["assets/logo.png", true]]);
+    assert.ok(t.limitations.includes("agy não informa o modelo de imagem"), JSON.stringify(t.limitations));
+    assert.deepEqual(t.verification?.claimsMismatch, []);
+    assert.equal(existsSync(join(s.root, "assets", "logo.png")), false);
+    assert.equal(applyTask(s.root, t.taskId, s.env).ok, true);
+    assert.deepEqual(readFileSync(join(s.root, "assets", "logo.png")), png("img-1"));
+  });
+
+  it("image task replaces an existing tracked image and apply integrates it", requiresSymlink, async () => {
+    const s = setup();
+    mkdirSync(join(s.root, "assets"));
+    writeFileSync(join(s.root, "assets", "logo.png"), png("old"));
+    s.git("add", "assets/logo.png"); s.git("commit", "-q", "-m", "logo");
+    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "png" }, IMG);
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    const t = task(s, out.summary.taskId);
+    assert.equal(t.evidence?.geminiImage?.replacedSha256, sha(png("old")));
+    assert.equal(applyTask(s.root, t.taskId, s.env).ok, true);
+    assert.deepEqual(readFileSync(join(s.root, "assets", "logo.png")), png("img-1"));
+  });
+
+  it("apply refuses replaced image when main target changed", requiresSymlink, async () => {
+    const s = setup();
+    mkdirSync(join(s.root, "assets"));
+    writeFileSync(join(s.root, "assets", "logo.png"), png("old"));
+    s.git("add", "assets/logo.png"); s.git("commit", "-q", "-m", "logo");
+    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "png" }, IMG);
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    writeFileSync(join(s.root, "assets", "logo.png"), png("edited by hand"));
+    assert.equal(applyTask(s.root, String(out.summary.taskId), s.env).ok, false);
+    assert.deepEqual(readFileSync(join(s.root, "assets", "logo.png")), png("edited by hand"));
+  });
+
+  it("no new image fails with clear limitation", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "none" }, IMG);
+    assert.notEqual(out.summary.state, "succeeded");
+    const t = task(s, out.summary.taskId);
+    assert.ok(t.limitations.some((l) => l.includes("o agy não gerou imagem")), JSON.stringify(t.limitations));
+  });
+
+  it("two images: newest placed, limitation names count", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "two" }, IMG);
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    const t = task(s, out.summary.taskId);
+    assert.equal(t.evidence?.geminiImage?.sha256, sha(png("img-2")));
+    assert.ok(t.limitations.includes("o agy gerou 2 imagens; usada a mais recente"), JSON.stringify(t.limitations));
+  });
+
+  it("refuses image task with two targets, a dir target or a non-png target", async () => {
+    const s = setup();
+    for (const allowedPaths of [["assets/a.png", "assets/b.png"], ["assets/"], ["assets/logo.jpg"]]) {
+      const out = await run(s, imgReq({ scope: { allowedPaths } }), { FAKE_AGY_IMAGE: "png" }, IMG);
+      assert.match(JSON.stringify(out.summary), /uma imagem por tarefa/, JSON.stringify(allowedPaths));
+    }
+    assert.equal(agyRuns(s).length, 0);
+  });
+
+  it("refuses image task on an agy version not image-verified", async () => {
+    const s = setup();
+    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "png" }, { ...IMG, imageVerified: [] });
+    assert.match(JSON.stringify(out.summary), /geração de imagem ainda não verificada.*codex/);
+    assert.equal(agyRuns(s).length, 0);
+  });
+
+  it("weekly quota 0% refuses before spawn and is remembered for images only", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "png", FAKE_AGY_USAGE: WEEKLY_ZERO }, IMG);
+    assert.match(JSON.stringify(out.summary), /cota semanal do Gemini esgotada até 2026-12-12T22:27:40Z; peça a imagem ao executor codex/);
+    assert.equal(agyRuns(s).length, 0);
+    const store = new Store(s.root);
+    assert.ok(existsSync(join(store.base, "gemini-image-quota.json")));
+    const qs = existsSync(join(store.base, "quota-state.json")) ? readFileSync(join(store.base, "quota-state.json"), "utf8") : "";
+    assert.doesNotMatch(qs, /gemini/);
+    // memória da cota: a próxima tarefa de imagem é recusada antes de qualquer agy; a sem imagem segue
+    const again = await run(s, imgReq(), { FAKE_AGY_IMAGE: "png" }, IMG);
+    assert.match(JSON.stringify(again.summary), /cota semanal do Gemini esgotada/);
+    assert.equal(agyRuns(s).length, 0);
+    const plain = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }), FAKE_AGY_USAGE: WEEKLY_ZERO }, IMG);
+    assert.equal(plain.summary.state, "succeeded", JSON.stringify(plain.summary));
+  });
+
+  it("image allowlist carries images:true; non-image carries false", requiresSymlink, async () => {
+    const s = setup();
+    await run(s, imgReq(), { FAKE_AGY_IMAGE: "png" }, IMG);
+    await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) }, IMG);
+    assert.deepEqual(s.log().filter((e) => e.cmd === "agy-allowlist").map((e) => e.images), [true, false]);
+  });
+
+});

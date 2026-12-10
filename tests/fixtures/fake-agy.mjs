@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // agy (Antigravity CLI) simulado: `--version`, `--help`, `models` e o modo headless stream-json.
 // O headless reproduz uma gravação real de tests/fixtures/agy/ (FAKE_AGY_SCENARIO) ou um relatório válido.
-import { symlinkSync, chmodSync, appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { symlinkSync, chmodSync, appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -81,6 +81,31 @@ try {
   gateLog = /DUO_GATE_LOG='([^']+)'/.exec(cmd)?.[1] ?? / node "[^"]*" "[^"]*" "([^"]*)" "\d+"$/.exec(cmd)?.[1] ?? null;
 } catch { gateLog = null; }
 if (gateLog && existsSync(dirname(gateLog))) appendFileSync(gateLog, `${JSON.stringify({ tool: "write_file", decision: "allow", modelName: process.env.FAKE_AGY_SERVED_MODEL ?? model })}\n`);
+// Allowlist da tentativa (mesma pasta do log do gate): os testes conferem a marca de tarefa de imagem.
+if (gateLog) { try { log({ cmd: "agy-allowlist", images: JSON.parse(readFileSync(join(dirname(gateLog), "allowlist.json"), "utf8")).images ?? null }); } catch { /* sem allowlist */ } }
+// Imagem do subagente image-generator: o agy real grava o PNG em <HOME>/.gemini/antigravity-cli/brain/<conversa>/.
+// png → 1 imagem; two → 2 (a segunda mais nova); jpeg → um JPEG; none → só as chamadas, sem arquivo.
+const imageMode = process.env.FAKE_AGY_IMAGE;
+if (imageMode) {
+  const brain = join(process.env.HOME, ".gemini", "antigravity-cli", "brain", conv);
+  mkdirSync(brain, { recursive: true });
+  const png = (tag) => {
+    const ihdr = Buffer.alloc(25);
+    ihdr.writeUInt32BE(13, 0); ihdr.write("IHDR", 4, "latin1"); ihdr.writeUInt32BE(16, 8); ihdr.writeUInt32BE(16, 12);
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ihdr, Buffer.from(tag)]);
+  };
+  const n = imageMode === "two" ? 2 : imageMode === "none" ? 0 : 1;
+  for (let i = 1; i <= n; i++) {
+    const file = join(brain, `img_${i}.png`);
+    writeFileSync(file, imageMode === "jpeg" ? Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(32)]) : png(`img-${i}`));
+    const t = new Date(Date.now() + i * 1000);
+    utimesSync(file, t, t);
+  }
+  if (gateLog && existsSync(dirname(gateLog))) {
+    appendFileSync(gateLog, `${JSON.stringify({ tool: "invoke_subagent", decision: "allow", modelName: process.env.FAKE_AGY_SERVED_MODEL ?? model, sub: false })}\n`);
+    appendFileSync(gateLog, `${JSON.stringify({ tool: "generate_image", decision: "allow", modelName: "gemini-4-hydrogen-tiered-high", sub: true })}\n`);
+  }
+}
 const report = { ...fakeReport(Object.keys(writes)), testsRun: [], ...JSON.parse(process.env.FAKE_REPORT ?? "{}") };
 const emit = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 emit({ event: "init", conversation_id: conv, init: { model, cwd: process.cwd(), tools: ["write_file"], permission_mode: "request-review" } });

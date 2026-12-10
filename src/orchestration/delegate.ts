@@ -13,11 +13,11 @@ import { isPidTreeAlive, runProcess } from "../adapters/process.js";
 import { resolveExecutable } from "../adapters/resolve.js";
 import { sanitizeEventLine } from "../adapters/sanitize.js";
 import type { ExecutorAdapter, InvocationPlan, ParsedOutcome, StreamParser } from "../adapters/types.js";
-import { GeminiAdapter, geminiPlatformSupported, isVerifiedAgy, type VerifiedAgy, agyVersionLabel, AGY_UNVERIFIED_HINT } from "../adapters/gemini.js";
+import { GeminiAdapter, GEMINI_IMAGE_VERIFIED, geminiPlatformSupported, isImageVerifiedAgy, isVerifiedAgy, type VerifiedAgy, agyVersionLabel, AGY_UNVERIFIED_HINT } from "../adapters/gemini.js";
 import { alternateProviders, pickAlternate } from "./alternates.js";
 import { resolveGeminiTargets, writeGateFiles } from "../adapters/gemini-gate.js";
 import { buildProfile, probeSandbox, unsupportedDenyGlob } from "../adapters/sandbox-profile.js";
-import { geminiAuthPreflight, geminiParentEnvProblem } from "../permissions/gemini-auth.js";
+import { geminiAuthPreflight, geminiParentEnvProblem, geminiUsageProbe } from "../permissions/gemini-auth.js";
 import { agyConfigProblem, projectAgyConfigProblem, attemptTmpDir, chainStateDir, readRegularBounded, claimChainState, CODEIUM_CONFIG_NAMES, assertNoPrivateMcp, createPrivateHome, launcherFor, launcherIdentity, replaceFile, sweepStaleAttempts } from "../state/gemini-state.js";
 import { ConfigError, loadConfig, type DuoConfig, type Provider } from "../config.js";
 import { captureState, diffAgainstSnapshot, diffStates, dirtyPaths, git, hashPath, headCommit, inheritedConfigRefusal, linkIntoWorktree, noHooks, worktreeSnapshot, repoRoot, snapshotFiles, isLinkedWorktree, worktreeAdd, worktreePatch, type TreeState } from "../git.js";
@@ -41,7 +41,7 @@ import { extraUsage, selectEffort, tierOf, type Effort, type Tier } from "../ada
 import { assessComplexity, TIERS, tierRank } from "./complexity.js";
 import { automaticModelAllowed, confirmFloor, selectModel, type ModelSelection } from "./select.js";
 import { observeTaskQuota, quotaBlock, quotaStates } from "./quota.js";
-import { imageInfo } from "./gemini-image.js";
+import { findGeneratedImage, geminiImageQuotaOut, geminiWeeklyExhausted, imageInfo, placeImage, saveGeminiImageQuota } from "./gemini-image.js";
 export { imageInfo };
 import { capacityBlock, recordCapacity } from "./capacity.js";
 import { chainPolicy, chainStatus, effortRank, maxEffort, maxTier } from "./chain.js";
@@ -77,6 +77,8 @@ export type DelegateOptions = {
 
 export type GeminiDelegateOptions = {
   verified?: readonly VerifiedAgy[];
+  /** Versões com geração de imagem verificada (padrão GEMINI_IMAGE_VERIFIED). */
+  imageVerified?: readonly VerifiedAgy[];
   platform?: NodeJS.Platform;
   probe?: () => { ok: true } | { ok: false; reason: string };
   sandbox?: boolean;
@@ -338,13 +340,26 @@ function runGates(
     return { ok: false, reason: "esta versão do codex não anuncia --enable, necessário para ligar image_generation" };
   }
 
+  if (req.executor === "gemini" && task.needs.includes("image_generation")) {
+    const [only, ...more] = scope.entries;
+    if (!only || more.length || only.isDir || !/\.png$/i.test(only.rel)) {
+      return { ok: false, reason: "o executor gemini gera uma imagem por tarefa: declare um único alvo de arquivo .png (para várias imagens, delegue várias tarefas)" };
+    }
+    if (!isImageVerifiedAgy(caps.rawVersion ?? null, gem.platform ?? process.platform, gem.imageVerified ?? GEMINI_IMAGE_VERIFIED)) {
+      return { ok: false, reason: `geração de imagem ainda não verificada no agy ${agyVersionLabel(caps.rawVersion)} desta plataforma; use o executor codex` };
+    }
+    const out = geminiImageQuotaOut(new Store(projectRoot));
+    if (out) return { ok: false, reason: geminiImageQuotaMessage(out) };
+  }
+
   const pc = catalog?.providers[req.executor];
   // Catálogo desatualizado (fontes atuais falharam) não bloqueia: a CLI confirma o modelo na execução.
   if (pc?.ok && !pc.stale) {
     if (task.model.requested && !findModel(catalog as Catalog, req.executor, task.model.requested)) {
       return { ok: false, reason: `modelo ${task.model.requested} não está disponível na conta do ${req.executor}; disponíveis: ${pc.models.map((m) => m.id).join(", ")} (duo models --refresh atualiza a lista)` };
     }
-    if (task.needs.includes("image_generation") && !pc.tools.includes("image_generation")) {
+    // Gemini: a imagem já foi conferida acima pela versão do agy sondada agora (mais forte que o catálogo em cache).
+    if (task.needs.includes("image_generation") && req.executor !== "gemini" && !pc.tools.includes("image_generation")) {
       return { ok: false, reason: `o ${req.executor} desta conta não oferece geração de imagem; escolha um executor com essa capacidade (duo models)` };
     }
   } else if (task.needs.includes("image_generation") && req.executor === "claude") {
@@ -353,6 +368,8 @@ function runGates(
 
   return { ok: true, gates: { resolved, caps, entries: scope.entries, ...(agyId ? { agyId } : {}) } };
 }
+
+const geminiImageQuotaMessage = (reset: string) => `cota semanal do Gemini esgotada até ${reset}; peça a imagem ao executor codex`;
 
 function normalizeClaimed(execCwd: string, p: string): string {
   const abs = resolve(execCwd, p);
@@ -1049,7 +1066,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     ctx.cleanups?.push(() => attempt.cleanup());
     let files: ReturnType<typeof writeGateFiles>;
     try {
-      files = writeGateFiles(execCwd, home, { worktreeRoot: execCwd, write: t.targets.map((x) => ({ rel: x.rel, isDir: x.isDir })), deny: cfg.scope.deny, readOnly: !isWriteKind(task.kind) },
+      files = writeGateFiles(execCwd, home, { worktreeRoot: execCwd, write: t.targets.map((x) => ({ rel: x.rel, isDir: x.isDir })), deny: cfg.scope.deny, readOnly: !isWriteKind(task.kind), images: task.needs.includes("image_generation") },
         { nodePath: ctx.gemini?.gate?.nodePath ?? process.execPath, ...(ctx.gemini?.gate?.platform ? { platform: ctx.gemini.gate.platform } : {}),
           ...(ctx.gemini?.gate?.hookScript ? { hookScript: ctx.gemini.gate.hookScript } : {}), ...(ctx.gemini?.gate?.timeoutSec ? { timeoutSec: ctx.gemini.gate.timeoutSec } : {}) });
     } catch (e) {
@@ -1133,6 +1150,16 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   });
   const authReason = authBlockReason(auth);
   if (authReason) return block(`autenticação/cobrança: ${authReason}`);
+  // Imagem do Gemini: a cota semanal zerada só aparece no `agy usage` (o subagente falharia com 429 depois de cobrar).
+  if (gemPrep && task.needs.includes("image_generation")) {
+    const usage = geminiUsageProbe(ctx.resolved, plan.env, gemPrep.profilePath, { cwd: gemPrep.attempt.path, privateRoots: [gemPrep.home, gemPrep.attempt.path], ...(ctx.agyId ? { launcherId: ctx.agyId } : {}) });
+    const exhausted = usage.ok ? geminiWeeklyExhausted(usage.text) : null;
+    if (!usage.ok) task.limitations.push("agy usage indisponível; cota do Gemini não conferida antes da imagem");
+    if (exhausted) {
+      saveGeminiImageQuota(store, exhausted.reset);
+      return block(geminiImageQuotaMessage(exhausted.reset ?? "desconhecido"));
+    }
+  }
   // Windows sem sandbox do sistema: retrato do checkout e das configs reais (conferência que só avisa), antes da última
   // olhada nas configs do agy e antes de cobrar a invocação. Sem o marcador gravado o agy não sobe. A ponte guarda o
   // retrato em memória para a comparação (o executor não o alcança); o arquivo serve à recuperação.
@@ -1383,6 +1410,27 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   gemPrep?.attempt.cleanup();
   settleDrift(); // a remoção da marca pela ponte não é deriva da tentativa
   releaseClaim?.();
+  // Imagem do Gemini: o agy grava o PNG no HOME privado; a ponte coloca o mais novo no único alvo da tarefa.
+  const placedImage: string[] = [];
+  if (gemPrep && task.needs.includes("image_generation")) {
+    task.limitations.push("agy não informa o modelo de imagem");
+    if (!outcome.errorKind && outcome.report?.status === "completed") {
+      const found = findGeneratedImage(gemPrep.home, attemptSince);
+      const target = ctx.entries[0] as ScopeEntry; // gates: exatamente um alvo .png
+      if (!found) task.limitations.push("o agy não gerou imagem (nenhum PNG novo no HOME privado)");
+      else {
+        if (found.count > 1) task.limitations.push(`o agy gerou ${found.count} imagens; usada a mais recente`);
+        const abs = join(execCwd, ...target.rel.split("/"));
+        try {
+          const parent = relative(execCwd, realpathSync(dirname(abs)));
+          if (parent.startsWith("..") || isAbsolute(parent)) throw new Error("a pasta do alvo saiu da worktree");
+          const r = placeImage(found.path, abs);
+          task.evidence = { ...(task.evidence ?? {}), geminiImage: { source: "agy generate_image", sha256: r.sha256, bytes: r.bytes, candidates: found.count, replacedSha256: r.replacedSha256, imageModel: null } };
+          placedImage.push(target.rel);
+        } catch (e) { return block(`não foi possível colocar a imagem: ${(e as Error).message}`); }
+      }
+    }
+  }
   const reportedApps = outcome.report?.appsUsed;
   if (computerUse) {
     outcome.reportErrors = [];
@@ -1497,7 +1545,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   if (outcome.unknownTypes.length) task.limitations.push(`eventos desconhecidos ignorados: ${outcome.unknownTypes.join(", ")}`);
 
   let verification: Verification;
-  try { verification = verify(ctx, execCwd, outcome, lockIntact); }
+  try { verification = verify(ctx, execCwd, outcome, lockIntact, placedImage); }
   catch (error) {
     if (!computerUse) return block((error as Error).message);
     task.pids.child = null;
@@ -1511,7 +1559,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   }
   task.verification = verification;
   if (!computerUse && verification.images?.length) {
-    const generated = new Set((codexEvidence?.generatedImages ?? []).map((g) => g.sha256));
+    const generated = new Set([...(codexEvidence?.generatedImages ?? []).map((g) => g.sha256), ...(task.evidence?.geminiImage ? [task.evidence.geminiImage.sha256] : [])]);
     const images = verification.images.map((img) => {
       const sha256 = sha256File(join(execCwd, img.path));
       return { path: img.path, sha256, generatedByExecutorTool: generated.has(sha256) };
@@ -1619,7 +1667,8 @@ function baseState(task: Task): TreeState {
   return { head: task.base?.head ?? null, hashes: task.base?.hashes ?? {}, scopeFiles: [] };
 }
 
-function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntact: boolean): Verification {
+/** placedByBridge: arquivos que a própria ponte colocou (imagem do gemini) contam como declarados. */
+function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntact: boolean, placedByBridge: string[] = []): Verification {
   const { task, projectRoot, entries, cfg } = ctx;
   const scopeRels = entries.map((e) => e.rel);
   const readOnly = !isWriteKind(task.kind);
@@ -1676,7 +1725,7 @@ function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntac
         })
       : undefined;
   const outOfScope = readOnly ? changed : changed.filter((x) => !inScope(x, entries) && !deniedTouched.includes(x));
-  const claimed = new Set((outcome.report?.filesChanged ?? []).map((p) => normalizeClaimed(execCwd, p)));
+  const claimed = new Set([...(outcome.report?.filesChanged ?? []).map((p) => normalizeClaimed(execCwd, p)), ...placedByBridge]);
   const actual = new Set(changed);
   const claimsMismatch = [
     ...[...claimed].filter((p) => !actual.has(p)).map((p) => `declarado mas não alterado: ${p}`),

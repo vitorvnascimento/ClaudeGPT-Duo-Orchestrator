@@ -1786,6 +1786,10 @@ function decide(
   if (task.needs.includes("image_generation") && !(v.images ?? []).length) {
     return ["failed", "nenhuma imagem válida (PNG/JPEG/WebP/GIF) foi gravada no escopo autorizado, apesar do relatório \"completed\""];
   }
+  // Gemini: só vale a imagem que a própria ponte colocou (mesmo SHA-256); qualquer outra no alvo veio por fora do gate.
+  if (task.needs.includes("image_generation") && task.executor === "gemini" && !(task.evidence?.images ?? []).some((i) => i.generatedByExecutorTool)) {
+    return ["failed", "imagem do gemini não colocada pela ponte: o alvo não tem a imagem gerada pelo agy"];
+  }
   const failedAcceptance = v.acceptance.filter((a: AcceptanceResult) => !a.passed);
   if (adaptive && v.claimsMismatch.length) return ["failed", `overclaim: ${v.claimsMismatch.join("; ")}`, true];
   if (failedAcceptance.length) {

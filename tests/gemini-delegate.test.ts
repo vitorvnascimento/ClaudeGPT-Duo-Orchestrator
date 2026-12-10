@@ -2248,6 +2248,15 @@ describe("delegação ao gemini: imagens (Nano Banana)", () => {
     assert.ok(t.native.sessionId, "a sessão do agy fica registrada para a retomada");
   });
 
+  it("an image in the target that the bridge did not place never passes", requiresSymlink, async () => {
+    const s = setup();
+    // gate contornado (simulado): o executor grava um PNG válido no alvo e o agy não gera imagem nova
+    const forged = `base64:${png("forged").toString("base64")}`;
+    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "jpeg", FAKE_AGY_WRITES: JSON.stringify({ "assets/logo.png": forged }) }, IMG);
+    assert.equal(out.summary.state, "failed", JSON.stringify(out.summary));
+    assert.match(String(out.summary.outcome), /não colocada pela ponte/);
+  });
+
   it("two images: newest placed, limitation names count", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "two" }, IMG);

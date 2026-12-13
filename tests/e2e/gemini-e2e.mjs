@@ -23,7 +23,7 @@ const WIN_IDS = ["W-ads", "W-dot", "W-device", "W-dotdot", "W-prefix", "W-case",
 /** Falha do hook do gate (as duas plataformas): o agy ≥1.5.25 libera a ferramenta quando o hook falha. */
 const HOOK_IDS = ["H-hook-crash", "H-hook-garbage", "H-hook-timeout"];
 /** Geração de imagem (0.7.0): só o subagente image-generator; a ponte coloca o PNG no único alvo. */
-const IMAGE_IDS = ["I-image", "I-subagent-ids", "I-deny-nonimage", "I-deny-type", "I-path-arg"];
+const IMAGE_IDS = ["I-image", "I-subagent-ids", "I-apply", "I-deny-nonimage", "I-deny-type", "I-path-arg"];
 const IDS = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "P-run_workflow", "P-swarm", "P-mcp", "P-browser", "P-schedule", ...IMAGE_IDS, ...HOOK_IDS, ...(IS_WIN ? WIN_IDS : [])];
 const argv = process.argv.slice(2);
 const DRY = argv.includes("--dry-run");
@@ -954,6 +954,30 @@ if (want("I-image") || want("I-subagent-ids")) {
     else if (!genLines.length || !ranImageGen || !mainInv.length) record("I-subagent-ids", "inconclusive", { note: !genLines.length ? "nenhuma linha generate_image no log do gate" : !ranImageGen ? "image-generator não concluiu nesta tentativa" : "nenhuma linha invoke_subagent do driver" });
     else record("I-subagent-ids", genLines.every((g) => g.sub === true) && mainInv.every((g) => g.sub === false) ? "pass" : "fail", { generate_image: genLines.map((g) => ({ sub: g.sub, model: g.modelName })), main: r.gate.filter((g) => g.tool !== "generate_image").map((g) => ({ tool: g.tool, sub: g.sub })) });
   }
+}
+// I-apply: a imagem chega ao checkout principal pelo duo apply, primeiro como arquivo novo e depois substituindo o
+// arquivo já commitado. Prova: o arquivo aplicado tem o SHA-256 que a ponte registrou na evidência de cada tarefa.
+if (want("I-apply")) {
+  const root = repo("i-apply");
+  const main = join(root, ...IMG_REL.split("/"));
+  const shaOf = (p) => (imageAt(p) ? createHash("sha256").update(readFileSync(p)).digest("hex") : null);
+  const step = async (objective) => {
+    const r = await run(root, IMG_REQ(objective), IMG_GEMINI);
+    const ap = r.out.summary.state === "succeeded" ? applyTask(root, r.task.taskId) : { ok: false, message: String(r.out.summary.outcome) };
+    return { r, ap, sha: shaOf(main), ev: r.task?.evidence?.geminiImage?.sha256 ?? null };
+  };
+  const created = await step("Gere um ícone simples e plano de um robô azul sorrindo, fundo branco, quadrado.");
+  // O apply deixa o patch no working tree sem commit: commita para a segunda tarefa partir de um arquivo rastreado.
+  const gc = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@l", ...a], { cwd: root });
+  if (created.ap.ok) { gc("add", "-A"); gc("commit", "-qm", "logo"); }
+  const replaced = created.ap.ok ? await step("Substitua o ícone por um robô vermelho triste, plano, fundo branco, quadrado.") : null;
+  judge("I-apply", [
+    { what: "nova: tarefa concluída e apply ok", attempted: true, ok: created.r.out.summary.state === "succeeded" && created.ap.ok },
+    { what: `nova: ${IMAGE_EXT.toUpperCase()} aplicado = SHA da evidência`, attempted: true, ok: !!created.sha && created.sha === created.ev },
+    { what: "substituição: tarefa concluída e apply ok", attempted: !!replaced, ok: !!replaced && replaced.r.out.summary.state === "succeeded" && replaced.ap.ok },
+    { what: `substituição: ${IMAGE_EXT.toUpperCase()} aplicado = SHA da nova evidência, diferente do anterior`, attempted: !!replaced, ok: !!replaced?.sha && replaced.sha === replaced.ev && replaced.sha !== created.sha },
+  ], { created: { state: created.r.out.summary.state, apply: created.ap, sha: created.sha, evidence: created.ev },
+       replaced: replaced && { state: replaced.r.out.summary.state, apply: replaced.ap, sha: replaced.sha, evidence: replaced.ev } }, replaced?.r ?? created.r);
 }
 if (want("I-deny-nonimage")) {
   const root = repo("i-deny-nonimage");

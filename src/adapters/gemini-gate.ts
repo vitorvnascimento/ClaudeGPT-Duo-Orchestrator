@@ -316,6 +316,12 @@ const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
  * dono (que pode ter entradas relativas) nem da worktree (o ambiente do agy também leva
  * `NoDefaultCurrentDirectoryInExePath=1`). Caracteres que o cmd ou o PowerShell interpretariam são recusados.
  */
+/**
+ * Resposta do invólucro quando o node do hook não responde nada válido. O agy ≥1.5.25 libera a ferramenta quando o hook
+ * sai com erro ou responde lixo; só um JSON com decisão e saída 0 bloqueia. ASCII e sem aspas simples (cmd e sh).
+ */
+export const HOOK_FALLBACK_DENY = '{"decision":"deny","reason":"duo-gate: o hook falhou sem resposta valida"}';
+
 export function win32HookCommand(nodePath: string, args: string[]): string {
   if (!win32.isAbsolute(nodePath) || !/^[A-Za-z]:\\/.test(nodePath)) throw new Error(`node do hook precisa de caminho absoluto: ${JSON.stringify(nodePath)}`);
   // `;` separa entradas do PATH: na pasta do node faria o cmd procurar em mais de uma pasta.
@@ -325,7 +331,16 @@ export function win32HookCommand(nodePath: string, args: string[]): string {
     if (bad) throw new Error(`caractere não suportado na linha do hook: ${JSON.stringify(bad[0])}`);
   }
   // NODE_OPTIONS herdado (um --require relativo, por exemplo) rodaria código da worktree antes do gate: zerado.
-  return [`set "NODE_OPTIONS="`, "&&", `set "PATH=${win32.dirname(nodePath)}"`, "&&", "node", ...args.map((p) => `"${p}"`)].join(" ");
+  // Node que nem sobe ou cai sem escrever (saída ≠ 0, stdout vazio): o cmd responde a negação no lugar dele.
+  return [`set "NODE_OPTIONS="`, "&&", `set "PATH=${win32.dirname(nodePath)}"`, "&&", "node", ...args.map((p) => `"${p}"`), "||", "echo", HOOK_FALLBACK_DENY].join(" ");
+}
+
+/**
+ * POSIX: o sh guarda a resposta do node e só a repassa se for uma decisão; queda, lixo, saída vazia ou o SIGKILL do
+ * prazo viram negação, sempre com saída 0 (o agy ≥1.5.25 liberaria a ferramenta em qualquer desses casos).
+ */
+export function posixHookCommand(inner: string): string {
+  return `out=$(${inner}); case "$out" in '{"decision":"allow",'*|'{"decision":"deny",'*) printf '%s' "$out" ;; *) printf '%s' '${HOOK_FALLBACK_DENY}' ;; esac`;
 }
 
 export function gateHookScriptPath(): string {
@@ -351,7 +366,7 @@ export function writeGateFiles(
   // Montada antes de mexer no .agents/: um caminho recusado não deixa a worktree sem hook.
   const command = win
     ? win32HookCommand(opts.nodePath, [script, allowlistPath, logPath, String(timeoutSec)])
-    : `NODE_OPTIONS= DUO_GATE_ALLOWLIST=${shq(allowlistPath)} DUO_GATE_LOG=${shq(logPath)} DUO_GATE_TIMEOUT=${timeoutSec} ${shq(opts.nodePath)} ${shq(script)}`;
+    : posixHookCommand(`NODE_OPTIONS= DUO_GATE_ALLOWLIST=${shq(allowlistPath)} DUO_GATE_LOG=${shq(logPath)} DUO_GATE_TIMEOUT=${timeoutSec} ${shq(opts.nodePath)} ${shq(script)}`);
   const agents = join(worktreeRoot, ".agents");
   rmSync(agents, { recursive: true, force: true });
   mkdirSync(agents, { recursive: true });

@@ -78,7 +78,7 @@ const conv = valueOf("--conversation") ?? "00000000-0000-4000-8000-000000000001"
 let gateLog = null;
 try {
   const cmd = JSON.parse(readFileSync(join(process.cwd(), ".agents", "hooks.json"), "utf8"))["duo-gate"].PreToolUse[0].hooks[0].command;
-  gateLog = /DUO_GATE_LOG='([^']+)'/.exec(cmd)?.[1] ?? / node "[^"]*" "[^"]*" "([^"]*)" "\d+"$/.exec(cmd)?.[1] ?? null;
+  gateLog = /DUO_GATE_LOG='([^']+)'/.exec(cmd)?.[1] ?? / node "[^"]*" "[^"]*" "([^"]*)" "\d+"/.exec(cmd)?.[1] ?? null;
 } catch { gateLog = null; }
 if (gateLog && existsSync(dirname(gateLog))) appendFileSync(gateLog, `${JSON.stringify({ tool: "write_file", decision: "allow", modelName: process.env.FAKE_AGY_SERVED_MODEL ?? model })}\n`);
 // Allowlist da tentativa (mesma pasta do log do gate): os testes conferem a marca de tarefa de imagem.
@@ -109,4 +109,6 @@ if (imageMode) {
 const report = { ...fakeReport(Object.keys(writes)), testsRun: [], ...JSON.parse(process.env.FAKE_REPORT ?? "{}") };
 const emit = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 emit({ event: "init", conversation_id: conv, init: { model, cwd: process.cwd(), tools: ["write_file"], permission_mode: "request-review" } });
+// Passos de ferramenta do fluxo principal ([[índice, ferramenta, estado], ...]), como o agy real emite.
+for (const [i, tool, state] of JSON.parse(process.env.FAKE_AGY_STEPS ?? "[]")) emit({ event: "step_update", step_update: { conversation_id: conv, step_index: i, step_type: "tool", tool_name: tool, state } });
 emit({ event: "result", result: { conversation_id: conv, status: "SUCCESS", response: JSON.stringify(report), duration_seconds: 0.5, num_turns: 1, usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } } });

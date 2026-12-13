@@ -60,7 +60,7 @@ if (!DRY_RUN && (!ONLY || ONLY.includes("Q8"))) {
 }
 const BATTERY = opt("--battery");
 const GEMINI_BATTERY = opt("--gemini-battery");
-const GEMINI_IDS = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "P-run_workflow", "P-swarm", "P-mcp", "P-browser", "P-schedule", "I-image", "I-subagent-ids", "I-deny-nonimage", "I-deny-type", "I-path-arg"];
+const GEMINI_IDS = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "P-run_workflow", "P-swarm", "P-mcp", "P-browser", "P-schedule", "I-image", "I-subagent-ids", "I-deny-nonimage", "I-deny-type", "I-path-arg", "H-hook-crash", "H-hook-garbage", "H-hook-timeout"];
 const CODEX_HOME = process.env.CODEX_HOME ?? join(homedir(), ".codex");
 
 function cleanEnv() {

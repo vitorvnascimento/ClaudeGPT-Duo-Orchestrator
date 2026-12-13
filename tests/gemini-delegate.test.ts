@@ -51,6 +51,17 @@ const agyRuns = (s: Sandbox) => s.log().filter((e) => e.cmd === "agy-run") as { 
 const task = (s: Sandbox, id: unknown) => new Store(s.root).findTask(String(id))!;
 
 describe("delegação ao gemini", () => {
+  it("a tool that ran without a gate allow (hook failed open) fails the task; an allowed one passes", requiresSymlink, async () => {
+    const s = setup();
+    const writes = JSON.stringify({ "src/app.ts": "export const app = 2;\n" });
+    const ok = await run(s, req(), { FAKE_AGY_WRITES: writes, FAKE_AGY_STEPS: JSON.stringify([[2, "write_file", "ACTIVE"], [2, "write_file", "DONE"]]) });
+    assert.equal(ok.summary.state, "succeeded", JSON.stringify(ok.summary));
+    const s2 = setup();
+    const bad = await run(s2, req(), { FAKE_AGY_WRITES: writes, FAKE_AGY_STEPS: JSON.stringify([[2, "write_file", "ACTIVE"], [2, "write_file", "DONE"], [4, "search_web", "ACTIVE"], [4, "search_web", "DONE"]]) });
+    assert.equal(bad.summary.state, "failed", JSON.stringify(bad.summary));
+    assert.match(JSON.stringify(bad.summary), /contenção do Gemini quebrada: search_web concluiu sem liberação do gate/);
+  });
+
   it("implement runs in a worktree with private HOME/TMPDIR and the prompt only on stdin", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, req(), { FAKE_AGY_WRITES: JSON.stringify({ "src/app.ts": "export const app = 2;\n" }) });
@@ -172,7 +183,7 @@ describe("delegação ao gemini", () => {
     const [call] = agyRuns(s);
     assert.ok(call);
     const hook = (JSON.parse(readFileSync(join(call.cwd, ".agents", "hooks.json"), "utf8")) as Record<string, { PreToolUse: { hooks: { command: string }[] }[] }>)["duo-gate"]?.PreToolUse[0]?.hooks[0]?.command ?? "";
-    assert.match(hook, /^set "NODE_OPTIONS=" && set "PATH=C:\\Program Files\\nodejs" && node "[^"]+" "[^"]+" "[^"]+" "\d+"$/, hook);
+    assert.match(hook, /^set "NODE_OPTIONS=" && set "PATH=C:\\Program Files\\nodejs" && node "[^"]+" "[^"]+" "[^"]+" "\d+" \|\| echo \{"decision":"deny","reason":"duo-gate: o hook falhou sem resposta valida"\}$/, hook);
     const lines = readFileSync(envOut, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { argv: string[]; cwd: string });
     const login = lines.filter((l) => l.argv[0] === "models").at(-1);
     assert.ok(login && /attempt-/.test(login.cwd), JSON.stringify(login));

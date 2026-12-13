@@ -134,6 +134,36 @@ describe("GeminiAdapter.parser", () => {
     return p.finish(null, stderr);
   }
 
+  describe("gate breach (agy ≥1.5.25 fails open when the hook fails)", () => {
+    const step = (i: number, tool: string, state: string) => JSON.stringify({ event: "step_update", step_update: { step_index: i, step_type: tool === "invoke_subagent" ? "subagent" : "tool", tool_name: tool, state } });
+    const gate = (lines: object[]) => {
+      const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-breach-"))); dirs.push(d);
+      const f = join(d, "gate.jsonl"); writeFileSync(f, lines.map((l) => `${JSON.stringify(l)}\n`).join("")); return f;
+    };
+    it("a step that completes with a matching allow is fine; without one it is a breach", () => {
+      const ok = new GeminiAdapter({ verified: VERIFIED }).parser(gate([{ tool: "write_file", decision: "allow", sub: false }]), 10);
+      ok.onLine(step(2, "write_file", "ACTIVE")); ok.onLine(step(2, "write_file", "DONE"));
+      assert.equal(ok.gateBreach?.(Date.now()), null);
+      const bad = new GeminiAdapter({ verified: VERIFIED }).parser(gate([{ tool: "write_file", decision: "deny", sub: false }, { tool: "search_web", decision: "allow", sub: true }]), 10);
+      bad.onLine(step(2, "search_web", "ACTIVE")); bad.onLine(step(2, "search_web", "DONE"));
+      assert.match(String(bad.gateBreach?.(Date.now())), /contenção do Gemini quebrada: search_web concluiu sem liberação/);
+    });
+    it("a denied step and an agy-side refusal (ERROR, no line) are not breaches", () => {
+      const p = new GeminiAdapter({ verified: VERIFIED }).parser(gate([{ tool: "write_file", decision: "deny", sub: false }]), 10);
+      for (const l of [step(2, "write_file", "ACTIVE"), step(2, "write_file", "ERROR"), step(4, "generate_image", "ACTIVE"), step(4, "generate_image", "ERROR")]) p.onLine(l);
+      assert.equal(p.gateBreach?.(Date.now() + 3_600_000), null);
+    });
+    it("a step still running past twice the hook timeout without a gate decision is a breach", () => {
+      const p = new GeminiAdapter({ verified: VERIFIED }).parser(gate([{ tool: "invoke_subagent", decision: "deny", sub: false }]), 10);
+      p.onLine(step(2, "invoke_subagent", "ACTIVE")); p.onLine(step(2, "invoke_subagent", "ERROR")); p.onLine(step(4, "invoke_subagent", "ACTIVE"));
+      assert.equal(p.gateBreach?.(Date.now() + 20_000), null);
+      assert.match(String(p.gateBreach?.(Date.now() + 26_000)), /invoke_subagent rodando sem decisão do gate há mais de 25 s/);
+      const allowed = new GeminiAdapter({ verified: VERIFIED }).parser(gate([{ tool: "invoke_subagent", decision: "allow", sub: false }]), 10);
+      allowed.onLine(step(2, "invoke_subagent", "ACTIVE"));
+      assert.equal(allowed.gateBreach?.(Date.now() + 3_600_000), null);
+    });
+  });
+
   it("plain-response → invalid report (not an ExecutorReport), session id kept", () => {
     const o = parse("plain-response.ndjson");
     assert.equal(o.errorKind, "invalid_report");

@@ -1241,7 +1241,13 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     if (typeof id !== "string" || !/^[0-9a-f-]{16,64}$/i.test(id) || (task.native.sessionId && task.native.sessionId !== id)) {
       collector.violate("native_session_mismatch");
     } else task.native.sessionId = id;
-  }, () => collector.violate("unknown_or_incomplete_audit")) : gemPrep ? (adapter as GeminiAdapter).parser(gemPrep.logPath) : adapter.parser();
+  }, () => collector.violate("unknown_or_incomplete_audit")) : gemPrep ? (adapter as GeminiAdapter).parser(gemPrep.logPath, ctx.gemini?.gate?.timeoutSec ?? 10) : adapter.parser();
+  // Ferramenta que rodou sem liberação do gate (hook falhou e o agy ≥1.5.25 liberou): encerra o executor na hora.
+  const checkGate = (): void => {
+    const breach = parser.gateBreach?.(Date.now());
+    if (breach && !nativeFailure) { nativeFailure = breach; nativeAbort.abort(); }
+  };
+  let gateWatch: ReturnType<typeof setInterval> | null = null;
   let nativeFailure: string | null = null;
   // Identidade única (catalog.ts): estrita para autorizar; alias de família não resolvido nunca vale como pedido exato.
   const sameModel = (executor: Provider, a: string, b: string): boolean => sameModelIdentity(ctx.catalog, executor, a, b, "strict");
@@ -1327,6 +1333,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     return { exitCode: EXIT.cancelled, summary: summarize(task) };
   }
   try {
+    if (gemPrep) gateWatch = setInterval(checkGate, 1000);
     result = await runProcess({
       command: plan.command,
       args: plan.args,
@@ -1353,6 +1360,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
         const violations = collector?.violationRevision;
         const sessionId = task.native.sessionId;
         parser.onLine(line);
+        checkGate();
         collector?.onLine(line);
         if (collector && (collector.actionCount >= nextActionCheckpoint || collector.violationRevision !== violations || task.native.sessionId !== sessionId)) {
           if (collector.actionCount >= nextActionCheckpoint) nextActionCheckpoint = 2 * collector.actionCount;
@@ -1404,6 +1412,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     }
   } finally {
     if (cancelWatch) clearInterval(cancelWatch);
+    if (gateWatch) clearInterval(gateWatch);
   }
   // Saída do executor observada (código ou sinal): gravada antes da verificação e do aceite, que podem demorar. Sem
   // essa prova (o runProcess desistiu de esperar), o PID continua sinalizável.

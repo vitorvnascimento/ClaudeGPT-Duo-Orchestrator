@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { packageRoot } from "../src/paths.js";
-import { canonicalPath, decideToolCall, gateHookScriptPath, resolveGeminiTargets, writeGateFiles, type GateAllowlist } from "../src/adapters/gemini-gate.js";
+import { canonicalPath, decideToolCall, gateHookScriptPath, HOOK_FALLBACK_DENY, resolveGeminiTargets, writeGateFiles, type GateAllowlist } from "../src/adapters/gemini-gate.js";
 import { requiresSymlink } from "./helpers.js";
 
 const WINDOWS_HOST = process.platform === "win32";
@@ -283,6 +283,34 @@ describe("arquivos do hook", () => {
     assert.notEqual(second.logPath, first.logPath);
     assert.equal(existsSync(second.logPath) ? readFileSync(second.logPath, "utf8") : "", "");
   });
+  it("a hook that crashes, prints garbage or kills itself after answering still yields one decision and exit 0", () => {
+    const wt = tmp("duo-gate-wt-");
+    const home = tmp("duo-gate-home-");
+    const scripts = tmp("duo-gate-fake-hooks-");
+    const allow: GateAllowlist = { worktreeRoot: wt, write: [{ rel: "ok.txt", isDir: false }], deny: DENY, readOnly: false };
+    const deny = JSON.stringify({ decision: "deny", reason: "x" });
+    // O agy ≥1.5.25 libera em saída ≠ 0 ou lixo: o invólucro garante decisão e saída 0. No Windows (cmd) só a queda sem
+    // resposta tem conserto no invólucro; o resto fica com a detecção da ponte.
+    const cases: [string, string, string | null][] = [
+      ["crash", "throw new Error('queda');", HOOK_FALLBACK_DENY],
+      ["garbage", "process.stdout.write('not json');", process.platform === "win32" ? null : HOOK_FALLBACK_DENY],
+      ["kill", `process.stdout.write('${deny}', () => process.kill(process.pid, 'SIGKILL'));`, process.platform === "win32" ? null : deny],
+    ];
+    for (const [name, body, expected] of cases) {
+      if (expected === null) continue;
+      const script = join(scripts, `${name}.mjs`);
+      writeFileSync(script, `${body}\n`);
+      writeGateFiles(wt, home, allow, { nodePath: process.execPath, hookScript: script });
+      const hooks = JSON.parse(readFileSync(join(wt, ".agents", "hooks.json"), "utf8")) as Record<string, { PreToolUse: { hooks: { command: string }[] }[] }>;
+      const command = hooks["duo-gate"]?.PreToolUse[0]?.hooks[0]?.command as string;
+      const r = process.platform === "win32"
+        ? spawnSync(command, { input: "{}", encoding: "utf8", cwd: join(wt, ".agents"), shell: true })
+        : spawnSync("sh", ["-c", command], { input: "{}", encoding: "utf8", cwd: join(wt, ".agents") });
+      assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+      assert.equal(r.stdout.trim(), expected, name);
+    }
+  });
+
   it("the hook script decides from stdin, logs modelName and fails closed on garbage", () => {
     const wt = tmp("duo-gate-wt-");
     const home = tmp("duo-gate-home-");
@@ -404,14 +432,14 @@ describe("hook: linha do Windows, argumentos e prazo próprio", () => {
 
   it("no Windows a linha começa sem aspas e fixa o PATH na pasta do node do duo", () => {
     assert.equal(win32HookCommand("C:\\Program Files\\nodejs\\node.exe", ["C:\\a b\\h.js", "C:\\x\\al.json", "C:\\x\\log.jsonl", "10"]),
-      'set "NODE_OPTIONS=" && set "PATH=C:\\Program Files\\nodejs" && node "C:\\a b\\h.js" "C:\\x\\al.json" "C:\\x\\log.jsonl" "10"');
+      'set "NODE_OPTIONS=" && set "PATH=C:\\Program Files\\nodejs" && node "C:\\a b\\h.js" "C:\\x\\al.json" "C:\\x\\log.jsonl" "10" || echo {"decision":"deny","reason":"duo-gate: o hook falhou sem resposta valida"}');
     assert.throws(() => win32HookCommand("node", ["x"]), /caminho absoluto/);
     for (const c of ["%", "^", "&", '"', "!", "`", "$", "'"]) assert.throws(() => win32HookCommand("C:\\n\\node.exe", [`C:\\p${c}x\\h.js`]), /caractere não suportado/, c);
     const { wt, files } = setupWin();
     const hooks = JSON.parse(readFileSync(join(wt, ".agents", "hooks.json"), "utf8")) as Record<string, { PreToolUse: { hooks: { command: string }[] }[] }>;
     const command = hooks["duo-gate"]?.PreToolUse[0]?.hooks[0]?.command as string;
     assert.ok(command.startsWith('set "NODE_OPTIONS=" && set "PATH=C:\\nodejs" && node "'), command);
-    assert.ok(command.endsWith(`"${files.allowlistPath}" "${files.logPath}" "10"`), command);
+    assert.ok(command.endsWith(`"${files.allowlistPath}" "${files.logPath}" "10" || echo ${HOOK_FALLBACK_DENY}`), command);
     const saved = JSON.parse(readFileSync(files.allowlistPath, "utf8")) as PersistedGateAllowlist;
     assert.match(saved.nonce, /^[0-9a-f]{32}$/);
     assert.equal(saved.hookTimeoutSec, 10);

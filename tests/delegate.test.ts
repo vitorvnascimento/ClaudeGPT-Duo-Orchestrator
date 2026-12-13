@@ -16,6 +16,7 @@ import { loadConfig } from "../src/config.js";
 import { loadSchema, validate } from "../src/schema.js";
 import type { Task } from "../src/state/types.js";
 import { quotaStates, saveQuota } from "../src/orchestration/quota.js";
+import { recheckCodexQuota } from "../src/adapters/catalog.js";
 import { buildReport } from "../src/telemetry/report.js";
 import { baseRequest, CAN_SYMLINK, CLI, makeSandbox, type Sandbox } from "./helpers.js";
 
@@ -54,6 +55,7 @@ const APP_EDIT = JSON.stringify({ "src/app.ts": "export const app = 1;\nexport c
 const adaptiveAcceptance = { criteria: ["nova exportada"], commands: [{ name: "nova", argv: ["node", "-e", 'process.exit(require("fs").readFileSync("src/app.ts", "utf8").includes("nova") ? 0 : 1)'] }] };
 const adaptiveRequest = (brain: "claude" | "codex", overrides: Record<string, unknown> = {}) => baseRequest(brain, { adaptive: true, risk: "low", acceptance: adaptiveAcceptance, ...overrides });
 const adaptiveEnv = { FAKE_ADAPTIVE_CATALOG: "1" };
+const okAcceptanceGlobal = { criteria: ["verificado"], commands: [{ name: "ok", argv: ["node", "-e", "process.exit(0)"] }] };
 
 describe("fallback adaptativo de cota (I4)", () => {
   const reset = new Date(Date.now() + 3600000).toISOString();
@@ -93,6 +95,73 @@ describe("fallback adaptativo de cota (I4)", () => {
     assert.ok(tierRank(t.selection!.tier) >= tierRank("standard"), "nunca abaixo do nível");
     assert.notEqual(quotaStates(new Store(s.root))[executor]?.status, "exhausted", "capacidade não esgota a conta");
     assert.match(String(t.outcome), /após modelo sem capacidade no fornecedor em/);
+  });
+  // Windows 10/12: cota do Codex salva como esgotada até 14/12 seguia bloqueando com o catálogo em cache, mesmo com a cota de volta.
+  const staleExhausted = (s: Sandbox) => saveQuota(new Store(s.root), "codex", { status: "exhausted", usedPercent: 100,
+    resetsAt: new Date(Date.now() + 2 * 86400000).toISOString(), observedAt: new Date(Date.now() - 3600000).toISOString(), source: "codex-rate-limits", affectedModels: null });
+  const codexQuota = (used: number) => JSON.stringify({ ordinaryUsageAllowed: true, rateLimitsByLimitId: { codex: { primary: { usedPercent: used, resetsAt: Math.floor(Date.now() / 1000) + 86400 } } } });
+  it("cota do Codex salva como esgotada é relida antes de bloquear (cota voltou)", async () => {
+    const s = setup();
+    const warm = await run(s, adaptiveRequest("claude", { executor: "codex", complexity: "standard" }), { ...adaptiveEnv, FAKE_WRITE: APP_EDIT });
+    assert.equal(warm.summary.state, "succeeded", JSON.stringify(warm.summary)); // catálogo fica em cache
+    staleExhausted(s);
+    const out = await run(s, adaptiveRequest("claude", { executor: "codex", complexity: "standard", acceptance: okAcceptanceGlobal }), { ...adaptiveEnv, FAKE_QUOTA: codexQuota(10) });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    assert.equal(quotaStates(new Store(s.root)).codex?.status, "ok");
+  });
+  const quotaReads = (s: Sandbox) => s.log().filter((e) => e.cmd === "app-server-method" && e.method === "account/rateLimits/read").length;
+  it("releitura inconclusiva não apaga a cota esgotada; nova tentativa só depois de 10 min", async () => {
+    const s = setup();
+    const warm = await run(s, adaptiveRequest("claude", { executor: "codex", complexity: "standard" }), { ...adaptiveEnv, FAKE_WRITE: APP_EDIT });
+    assert.equal(warm.summary.state, "succeeded", JSON.stringify(warm.summary));
+    staleExhausted(s);
+    const before = quotaReads(s);
+    const inconclusive = JSON.stringify({ ordinaryUsageAllowed: true, rateLimitsByLimitId: { codex: { primary: null, secondary: null } } });
+    const first = await run(s, adaptiveRequest("claude", { executor: "codex", complexity: "standard", acceptance: okAcceptanceGlobal }), { ...adaptiveEnv, FAKE_QUOTA: inconclusive });
+    assert.notEqual(first.summary.state, "succeeded");
+    assert.equal(quotaStates(new Store(s.root)).codex?.status, "exhausted", "inconclusivo mantém o esgotado");
+    assert.equal(quotaReads(s), before + 1);
+    await run(s, adaptiveRequest("claude", { executor: "codex", complexity: "standard", acceptance: okAcceptanceGlobal }), { ...adaptiveEnv, FAKE_QUOTA: "error" });
+    assert.equal(quotaReads(s), before + 1, "dentro de 10 min não relê de novo");
+  });
+  it("sem catálogo em cache: a cota é lida uma vez só", async () => {
+    const s = setup();
+    staleExhausted(s);
+    const before = quotaReads(s);
+    const out = await run(s, adaptiveRequest("claude", { executor: "codex", complexity: "standard", acceptance: okAcceptanceGlobal }), { ...adaptiveEnv, FAKE_QUOTA: codexQuota(10) });
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    assert.equal(quotaReads(s), before + 1);
+  });
+  it("duas releituras simultâneas: uma consulta, as duas veem o resultado", async () => {
+    const s = setup();
+    staleExhausted(s);
+    const before = quotaReads(s);
+    const env = { ...s.env, ...adaptiveEnv, FAKE_QUOTA: codexQuota(10) };
+    const store = new Store(s.root), cfg = loadConfig(s.root);
+    const seen = await Promise.all([1, 2].map(() => recheckCodexQuota(store, cfg, env).then((r) => ({ r, status: quotaStates(store).codex?.status }))));
+    assert.equal(seen.filter((x) => x.r).length, 1);
+    assert.deepEqual(seen.map((x) => x.status), ["ok", "ok"], "quem esperou já vê a cota relida");
+    assert.equal(quotaReads(s), before + 1);
+    assert.equal(quotaStates(store).codex?.status, "ok");
+  });
+  it("executor Claude não relê a cota do Codex", async () => {
+    const s = setup();
+    const warm = await run(s, adaptiveRequest("codex", { executor: "claude", complexity: "standard" }), { ...adaptiveEnv, FAKE_WRITE: APP_EDIT });
+    assert.equal(warm.summary.state, "succeeded", JSON.stringify(warm.summary));
+    staleExhausted(s);
+    const before = quotaReads(s);
+    await run(s, adaptiveRequest("codex", { executor: "claude", complexity: "standard", acceptance: okAcceptanceGlobal }), { ...adaptiveEnv, FAKE_QUOTA: codexQuota(10) });
+    assert.equal(quotaReads(s), before);
+    assert.equal(quotaStates(new Store(s.root)).codex?.status, "exhausted");
+  });
+  it("cota do Codex ainda esgotada: o bloqueio diz que é cota", async () => {
+    const s = setup();
+    const warm = await run(s, adaptiveRequest("claude", { executor: "codex", complexity: "standard" }), { ...adaptiveEnv, FAKE_WRITE: APP_EDIT });
+    assert.equal(warm.summary.state, "succeeded", JSON.stringify(warm.summary));
+    staleExhausted(s);
+    const out = await run(s, adaptiveRequest("claude", { executor: "codex", complexity: "standard", acceptance: okAcceptanceGlobal }), { ...adaptiveEnv, FAKE_QUOTA: codexQuota(100) });
+    assert.notEqual(out.summary.state, "succeeded");
+    assert.match(String(out.summary.outcome), /codex.*cota esgotada até/, JSON.stringify(out.summary));
   });
   it("sem capacidade e adaptive=false: blocked, sem nova tentativa (0.2.0)", async () => {
     const s = setup();

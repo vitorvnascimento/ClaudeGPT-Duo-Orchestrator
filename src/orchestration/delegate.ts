@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, closeSync, constants as fsConstants, cpSync, fchmodSync, openSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AGY_FLAGS, CODEX_EXEC_FLAGS, CLAUDE_FLAGS, probe, probeAgy, type Capabilities } from "../adapters/capabilities.js";
-import { findModel, loadCatalog, modelKey, reportedMatchesRequested, sameBaseModel, sameModelIdentity, type Catalog, type ModelInfo } from "../adapters/catalog.js";
+import { findModel, loadCatalog, modelKey, recheckCodexQuota, reportedMatchesRequested, sameBaseModel, sameModelIdentity, type Catalog, type ModelInfo } from "../adapters/catalog.js";
 import { collectCodexEvidence, readRolloutEvidence, sha256File } from "../adapters/codex-rollout.js";
 import { canonicalAppId, ComputerUseCollector, sanitizeComputerUseLine } from "../adapters/computer-use-evidence.js";
 import { ClaudeAdapter } from "../adapters/claude.js";
@@ -619,7 +619,11 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
     let fixedIsolation: Isolation | null = task.base || opts.resumeTaskId ? task.isolation : null;
     let catalog: Catalog | null = null;
     try {
+      const loadStarted = Date.now();
       catalog = await loadCatalog(store, cfg, { env, ...(opts.gemini?.imageVerified ? { geminiImageVerified: opts.gemini.imageVerified } : {}) });
+      // Executor Codex com cota salva como esgotada e catálogo vindo do cache: relê a cota antes de bloquear
+      // (ela pode ter voltado antes do reset). Catálogo recém-descoberto já leu a cota.
+      if (task.executor === "codex" && Date.parse(catalog.discoveredAt) < loadStarted) await recheckCodexQuota(store, cfg, env);
     } catch {
       catalog = null; // sem catálogo, a disponibilidade do modelo é confirmada na execução
     }
@@ -705,7 +709,8 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
           chainId: rootId, attempt: policy.attempts, attemptOf: task.taskId === rootId ? null : rootId, chainRoot: rootId };
         const pc = catalog?.providers[task.executor];
         if (!originalReq.model && !chosen && pc?.ok && !pc.stale && pc.models.length && scope.ok) {
-          blockTask(task, "nenhum modelo automático elegível no nível-alvo ou acima; confira include/exclude, capacidade e uso extra");
+          const quotaNow = quotaBlock(quotaStates(store)[task.executor]);
+          blockTask(task, quotaNow ? `nenhum modelo automático elegível: ${task.executor}: ${quotaNow}` : "nenhum modelo automático elegível no nível-alvo ou acima; confira include/exclude, capacidade e uso extra");
           store.saveTask(task);
           return { exitCode: EXIT.blocked, summary: summarize(task) };
         }

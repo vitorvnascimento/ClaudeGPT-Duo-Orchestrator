@@ -15,8 +15,8 @@ import { DEFAULT_CONFIG, type DuoConfig, type Provider } from "../config.js";
 import { readEffectiveCodexConfig } from "../permissions/codex-effective-config.js";
 import { childEnv, codexConfiguredModel, defaultAuthPaths } from "../permissions/auth.js";
 import { redact } from "../redact.js";
-import { readJson, type Store, writeJsonAtomic } from "../state/store.js";
-import { parseCodexQuota, saveQuota, type QuotaState } from "../orchestration/quota.js";
+import { readJson, type Store, updateJsonLocked, writeJsonAtomic } from "../state/store.js";
+import { parseCodexQuota, quotaStates, saveQuota, type QuotaState } from "../orchestration/quota.js";
 import { parseVersion } from "./capabilities.js";
 import { GEMINI_IMAGE_VERIFIED, isImageVerifiedAgy, type VerifiedAgy } from "./gemini.js";
 import { extraUsage, tierOf } from "./tiers.js";
@@ -487,6 +487,48 @@ async function discoverGemini(cfg: DuoConfig, cwd: string, baseEnv: NodeJS.Proce
   return { ok: true, source: "agy models", sourceKind: "agy-models", stable: true, tools: [], models };
 }
 
+/** Resposta inconclusiva ("unknown") nunca apaga uma cota esgotada confirmada antes do reset. */
+function saveCodexQuota(store: Store, quota: QuotaState): void {
+  if (quota.status === "unknown" && quotaStates(store).codex?.status === "exhausted") return;
+  saveQuota(store, "codex", quota);
+}
+
+const QUOTA_RECHECK_MS = 10 * 60_000;
+const RECHECK_WAIT_MS = 30_000;
+const recheckPath = (store: Store) => join(store.base, "codex-quota-recheck.json");
+type Recheck = { at: string; pending?: boolean };
+
+/**
+ * Cota do Codex salva como esgotada: relê, no máximo a cada 10 min (contando as tentativas que falharam), sem gravar
+ * o catálogo. Uma releitura por projeto: quem chega durante outra espera o resultado dela. Devolve true quando releu.
+ */
+export async function recheckCodexQuota(store: Store, cfg: DuoConfig, baseEnv: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  const saved = quotaStates(store).codex;
+  if (saved?.status !== "exhausted") return false;
+  let mine = false, other = false;
+  const now = Date.now();
+  updateJsonLocked<Recheck>(recheckPath(store), (prev) => {
+    if (prev?.pending && now - (Date.parse(prev.at) || 0) < RECHECK_WAIT_MS) { other = true; return prev; }
+    const last = Math.max(Date.parse(saved.observedAt) || 0, prev && !prev.pending ? Date.parse(prev.at) || 0 : 0);
+    if (now - last <= QUOTA_RECHECK_MS) return prev ?? { at: saved.observedAt };
+    mine = true;
+    return { at: new Date(now).toISOString(), pending: true };
+  });
+  if (other) {
+    while (readJson<Recheck>(recheckPath(store))?.pending && Date.now() - now < RECHECK_WAIT_MS) await new Promise((r) => setTimeout(r, 200));
+    return false;
+  }
+  if (!mine) return false;
+  try {
+    const { env } = childEnv(baseEnv);
+    const codex = await discoverCodex(cfg, store.projectRoot, baseEnv, env).catch(() => null);
+    if (codex?.ok && codex.quota) saveCodexQuota(store, codex.quota);
+  } finally {
+    updateJsonLocked<Recheck>(recheckPath(store), () => ({ at: new Date(now).toISOString() }));
+  }
+  return true;
+}
+
 export async function discover(
   cfg: DuoConfig,
   cwd: string,
@@ -594,7 +636,7 @@ export async function loadCatalog(store: Store, cfg: DuoConfig, opts: { refresh?
   const upgradeFromSandbox = Boolean(valid?.discoveredInSandbox) && !inCodexSandbox(env);
   if (!opts.refresh && valid && versionsMatch && !upgradeFromSandbox && Date.now() - Date.parse(valid.discoveredAt) < catalogTtlMs(valid)) return withGeminiImage(await withUserModels(valid, cfg, store.projectRoot, env), opts.geminiImageVerified);
   const fresh = await discover(cfg, store.projectRoot, env, valid, { cliVersions: versions });
-  if (fresh.providers.codex.quota && !fresh.providers.codex.stale) saveQuota(store, "codex", fresh.providers.codex.quota);
+  if (fresh.providers.codex.quota && !fresh.providers.codex.stale) saveCodexQuota(store, fresh.providers.codex.quota);
   writeJsonAtomic(catalogPath(store), fresh);
   return withGeminiImage(await withUserModels(fresh, cfg, store.projectRoot, env), opts.geminiImageVerified);
 }

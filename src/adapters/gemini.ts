@@ -40,8 +40,10 @@ const DENIAL = /denied by pre-tool hook|JSON hook .* failed|failed to unmarshal 
 /** Modelos do log do gate: os do executor (main) e os do subagente de imagem (image), que o agy fixa e o duo não escolhe. */
 function readGateModels(path?: string): { main: string[]; image: string[] } {
   const out = { main: [] as string[], image: [] as string[] };
-  if (!path || !existsSync(path)) return out;
-  for (const l of readFileSync(path, "utf8").split("\n")) {
+  let text = "";
+  // Log ilegível: sem modelo confirmado (a ponte reprova pela confirmação do modelo e pela auditoria do gate).
+  try { text = path && existsSync(path) ? readFileSync(path, "utf8") : ""; } catch { return out; }
+  for (const l of text.split("\n")) {
     try {
       const e = JSON.parse(l) as { modelName?: unknown; sub?: unknown; tool?: unknown };
       const list = e.sub === true || e.tool === "generate_image" ? out.image : out.main;
@@ -147,9 +149,9 @@ export class GeminiAdapter implements ExecutorAdapter {
     const audit = gateLogPath ? new GateAudit(gateLogPath, (hookTimeoutSec * 2 + 5) * 1000) : null;
     const gateBreach = (now: number, final = false): string | null => {
       if (!audit) return null;
-      // Ao fim, só conta se o agy entregou um resultado: execução cortada (prazo, cancelamento) já não é integrada.
-      if (final && result && events.malformed > 0) return audit.breach ?? "contenção do Gemini quebrada: evento ilegível no stream (auditoria do gate incompleta); resultado não integrado";
-      return audit.check(now, final && !!result);
+      // Ao fim (também em execução cortada, que pode ser retomada na mesma worktree): nada pode ficar sem decisão.
+      if (final && events.malformed > 0) return audit.breach ?? "contenção do Gemini quebrada: evento ilegível no stream (auditoria do gate incompleta); resultado não integrado";
+      return audit.check(now, final);
     };
     return {
       gateBreach,
@@ -160,9 +162,14 @@ export class GeminiAdapter implements ExecutorAdapter {
         if (ev.event === "init") { if (typeof ev.conversation_id === "string") sessionId = ev.conversation_id; return; }
         if (ev.event === "result") { result = (ev.result ?? null) as Record<string, unknown> | null; return; }
         if (ev.event !== "step_update") { events.unknown++; unknownTypes.add(String(ev.event)); return; }
-        const u = ev.step_update as { step_index?: number; step_type?: string; state?: string; tool_name?: string; tool_info?: { parameters?: Record<string, unknown>; error?: { message?: string } } } | undefined;
+        const u = ev.step_update as { conversation_id?: string; step_index?: number; step_type?: string; state?: string; tool_name?: string; tool_info?: { parameters?: Record<string, unknown>; error?: { message?: string } } } | undefined;
         const msg = u?.tool_info?.error?.message ?? "";
-        if (audit && (u?.step_type === "tool" || u?.step_type === "subagent")) audit.step(u.step_index, typeof u.tool_name === "string" ? u.tool_name : "?", u.state, u.tool_info?.parameters, msg);
+        // Todo evento com cara de ferramenta passa pela auditoria; classificação estranha ou sem nome é quebra.
+        const toolish = u?.step_type === "tool" || u?.step_type === "subagent";
+        if (audit && u && (toolish || u.tool_name !== undefined || u.tool_info !== undefined)) {
+          if (!toolish || typeof u.tool_name !== "string") audit.fail(`evento de ferramenta mal formado (step_type ${String(u.step_type)}, tool_name ${String(u.tool_name)})`);
+          else audit.step(u.conversation_id, u.step_index, u.tool_name, u.state, u.step_type as string, msg);
+        }
         if (u?.state === "ERROR" && DENIAL.test(msg)) {
           const tool = u.tool_name ?? "?";
           const target = Object.values(u.tool_info?.parameters ?? {}).find((v) => typeof v === "string") ?? "";

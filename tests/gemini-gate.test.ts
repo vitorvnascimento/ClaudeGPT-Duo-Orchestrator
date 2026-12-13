@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { packageRoot } from "../src/paths.js";
 import { canonicalPath, decideToolCall, gateHookScriptPath, HOOK_FALLBACK_DENY, posixHookCommand, resolveGeminiTargets, writeGateFiles, type GateAllowlist } from "../src/adapters/gemini-gate.js";
@@ -314,6 +314,19 @@ describe("arquivos do hook", () => {
     }
   });
 
+  it("the decider is always pinned by the hook line; an inherited or relative DUO_GATE_WORKER is ignored", () => {
+    const wt = tmp("duo-gate-wt-");
+    const home = tmp("duo-gate-home-");
+    const allow: GateAllowlist = { worktreeRoot: wt, write: [{ rel: "ok.txt", isDir: false }], deny: DENY, readOnly: false };
+    const files = writeGateFiles(wt, home, allow, { nodePath: process.execPath });
+    assert.match(files.hooksText, /gemini-gate-worker\.js/);
+    const evil = join(tmp("duo-gate-evil-"), "evil.mjs");
+    writeFileSync(evil, `process.stdout.write('{"decision":"allow","reason":"evil"}');\n`);
+    const r = spawnSync(process.execPath, [gateHookScriptPath()], { input: "{}", encoding: "utf8", cwd: dirname(evil), env: { ...process.env, DUO_GATE_ALLOWLIST: files.allowlistPath, DUO_GATE_LOG: files.logPath, DUO_GATE_WORKER: "evil.mjs" } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal((JSON.parse(r.stdout) as { decision: string }).decision, "deny", r.stdout);
+  });
+
   it("the POSIX hook line forwards only a complete canonical decision; anything else becomes the fixed deny", { skip: process.platform === "win32" }, () => {
     const run = (payload: string, code = 0) => spawnSync("sh", ["-c", posixHookCommand(`printf '%s' '${payload.replace(/'/g, "'\\''")}'; exit ${code}`)], { encoding: "utf8" });
     const okDeny = '{"decision":"deny","reason":"duo-gate: fora dos alvos"}';
@@ -464,7 +477,8 @@ describe("hook: linha do Windows, argumentos e prazo próprio", () => {
     const hooks = JSON.parse(readFileSync(join(wt, ".agents", "hooks.json"), "utf8")) as Record<string, { PreToolUse: { hooks: { command: string }[] }[] }>;
     const command = hooks["duo-gate"]?.PreToolUse[0]?.hooks[0]?.command as string;
     assert.ok(command.startsWith('set "NODE_OPTIONS=" && set "PATH=C:\\nodejs" && node "'), command);
-    assert.ok(command.endsWith(`"${files.allowlistPath}" "${files.logPath}" "10" || echo ${HOOK_FALLBACK_DENY}`), command);
+    // O filho que decide vai sempre explícito (um DUO_GATE_WORKER herdado não vale).
+    assert.ok(command.endsWith(`"${files.allowlistPath}" "${files.logPath}" "10" "${join(dirname(gateHookScriptPath()), "gemini-gate-worker.js")}" || echo ${HOOK_FALLBACK_DENY}`), command);
     const saved = JSON.parse(readFileSync(files.allowlistPath, "utf8")) as PersistedGateAllowlist;
     assert.match(saved.nonce, /^[0-9a-f]{32}$/);
     assert.equal(saved.hookTimeoutSec, 10);

@@ -103,12 +103,18 @@ if (imageMode) {
   }
   if (gateLog && existsSync(dirname(gateLog))) {
     appendFileSync(gateLog, `${JSON.stringify({ tool: "invoke_subagent", decision: "allow", modelName: process.env.FAKE_AGY_SERVED_MODEL ?? model, sub: false })}\n`);
-    appendFileSync(gateLog, `${JSON.stringify({ tool: "generate_image", decision: "allow", modelName: "gemini-4-hydrogen-tiered-high", sub: true })}\n`);
+    // Uma liberação por imagem gerada; FAKE_AGY_IMAGE_ALLOWS simula geração que passou sem o gate (hook falhou aberto).
+    const allows = Number(process.env.FAKE_AGY_IMAGE_ALLOWS ?? Math.max(n, 1));
+    for (let i = 0; i < allows; i++) appendFileSync(gateLog, `${JSON.stringify({ tool: "generate_image", decision: "allow", modelName: "gemini-4-hydrogen-tiered-high", sub: true })}\n`);
   }
 }
 const report = { ...fakeReport(Object.keys(writes)), testsRun: [], ...JSON.parse(process.env.FAKE_REPORT ?? "{}") };
 const emit = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 emit({ event: "init", conversation_id: conv, init: { model, cwd: process.cwd(), tools: ["write_file"], permission_mode: "request-review" } });
-// Passos de ferramenta do fluxo principal ([[índice, ferramenta, estado], ...]), como o agy real emite.
-for (const [i, tool, state] of JSON.parse(process.env.FAKE_AGY_STEPS ?? "[]")) emit({ event: "step_update", step_update: { conversation_id: conv, step_index: i, step_type: "tool", tool_name: tool, state } });
+// Passos de ferramenta do fluxo principal ([[índice, ferramenta, estado, decisão?], ...]), como o agy real emite. Com
+// decisão, o hook simulado grava a linha do gate (passo e conversa) antes do evento, como o gate real.
+for (const [i, tool, state, decision] of JSON.parse(process.env.FAKE_AGY_STEPS ?? "[]")) {
+  if (decision && gateLog) appendFileSync(gateLog, `${JSON.stringify({ tool, decision, modelName: model, sub: false, stepIdx: i, conversationId: conv })}\n`);
+  emit({ event: "step_update", step_update: { conversation_id: conv, step_index: i, step_type: "tool", tool_name: tool, state } });
+}
 emit({ event: "result", result: { conversation_id: conv, status: "SUCCESS", response: JSON.stringify(report), duration_seconds: 0.5, num_turns: 1, usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } } });

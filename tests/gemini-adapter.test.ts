@@ -135,66 +135,75 @@ describe("GeminiAdapter.parser", () => {
   }
 
   describe("gate breach (agy ≥1.5.25 fails open when the hook fails)", () => {
-    const step = (i: number, tool: string, state: string, error?: string) => JSON.stringify({ event: "step_update", step_update: { step_index: i, step_type: tool === "invoke_subagent" ? "subagent" : "tool", tool_name: tool, state, ...(error ? { tool_info: { error: { message: error } } } : {}) } });
+    const step = (i: number, tool: string, state: string, error?: string, conv = "c1") => JSON.stringify({ event: "step_update", step_update: { conversation_id: conv, step_index: i, step_type: tool === "invoke_subagent" ? "subagent" : "tool", tool_name: tool, state, ...(error ? { tool_info: { error: { message: error } } } : {}) } });
     const result = JSON.stringify({ event: "result", result: { status: "SUCCESS" } });
+    const line = (stepIdx: number, tool: string, decision: string) => ({ tool, decision, sub: false, stepIdx, conversationId: "c1" });
     const gate = (lines: object[]) => {
       const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-breach-"))); dirs.push(d);
       const f = join(d, "gate.jsonl"); writeFileSync(f, lines.map((l) => `${JSON.stringify(l)}\n`).join("")); return f;
     };
     const parser = (lines: object[]) => new GeminiAdapter({ verified: VERIFIED }).parser(gate(lines), 10);
+    const feed = (p: ReturnType<typeof parser>, ls: string[]) => { for (const l of ls) p.onLine(l); return p; };
     it("a step that completes with its own allow is fine; without one, or after a deny, it is a breach", () => {
-      const ok = parser([{ tool: "write_file", decision: "allow", sub: false }]);
-      ok.onLine(step(2, "write_file", "ACTIVE")); ok.onLine(step(2, "write_file", "DONE"));
-      assert.equal(ok.gateBreach?.(Date.now()), null);
-      const bad = parser([{ tool: "write_file", decision: "deny", sub: false }, { tool: "search_web", decision: "allow", sub: true }]);
-      bad.onLine(step(2, "search_web", "ACTIVE")); bad.onLine(step(2, "search_web", "DONE"));
+      assert.equal(feed(parser([line(2, "write_file", "allow")]), [step(2, "write_file", "ACTIVE"), step(2, "write_file", "DONE")]).gateBreach?.(Date.now()), null);
+      const bad = feed(parser([line(2, "write_file", "deny"), { tool: "search_web", decision: "allow", sub: true, stepIdx: 4, conversationId: "c1" }]), [step(4, "search_web", "ACTIVE"), step(4, "search_web", "DONE")]);
       assert.match(String(bad.gateBreach?.(Date.now())), /contenção do Gemini quebrada: search_web concluiu sem decisão do gate/);
-      const denied = parser([{ tool: "write_file", decision: "deny", sub: false }]);
-      denied.onLine(step(2, "write_file", "ACTIVE")); denied.onLine(step(2, "write_file", "DONE"));
+      const denied = feed(parser([line(2, "write_file", "deny")]), [step(2, "write_file", "ACTIVE"), step(2, "write_file", "DONE")]);
       assert.match(String(denied.gateBreach?.(Date.now())), /write_file concluiu depois de negado/);
+      const unbound = feed(parser([{ tool: "write_file", decision: "allow", sub: false }]), [step(2, "write_file", "ACTIVE"), step(2, "write_file", "DONE")]);
+      assert.match(String(unbound.gateBreach?.(Date.now())), /concluiu sem decisão/, "a line without stepIdx authorizes nothing");
     });
-    it("an allow spent by a call that then errored does not cover a later call of the same tool", () => {
-      const p = parser([{ tool: "write_file", decision: "allow", sub: false }]);
-      for (const l of [step(2, "write_file", "ACTIVE"), step(2, "write_file", "ERROR", "disk full"), step(4, "write_file", "ACTIVE"), step(4, "write_file", "DONE")]) p.onLine(l);
-      assert.match(String(p.gateBreach?.(Date.now())), /write_file concluiu sem decisão do gate/);
+    it("a decision binds to its own step: another call's allow (earlier, later or in another conversation) covers nothing", () => {
+      const later = feed(parser([line(4, "write_file", "allow")]), [step(2, "write_file", "ACTIVE"), step(4, "write_file", "ACTIVE"), step(2, "write_file", "DONE")]);
+      assert.match(String(later.gateBreach?.(Date.now())), /write_file concluiu sem decisão do gate/);
+      const errored = feed(parser([line(2, "write_file", "allow")]), [step(2, "write_file", "ACTIVE"), step(2, "write_file", "ERROR", "disk full"), step(4, "write_file", "ACTIVE"), step(4, "write_file", "DONE")]);
+      assert.match(String(errored.gateBreach?.(Date.now())), /write_file concluiu sem decisão do gate/);
+      const other = feed(parser([line(2, "write_file", "allow")]), [step(2, "write_file", "ACTIVE", undefined, "c2"), step(2, "write_file", "DONE", undefined, "c2")]);
+      assert.match(String(other.gateBreach?.(Date.now())), /concluiu sem decisão/);
+      const twice = feed(parser([line(2, "write_file", "deny"), line(2, "write_file", "allow")]), [step(2, "write_file", "ACTIVE")]);
+      assert.match(String(twice.gateBreach?.(Date.now())), /duas decisões do gate para o mesmo passo/);
     });
-    it("a denied step and a refusal before the hook (unknown tool) are not breaches; an ERROR with no decision is", () => {
-      const p = parser([{ tool: "write_file", decision: "deny", sub: false }]);
-      for (const l of [step(2, "write_file", "ACTIVE"), step(2, "write_file", "ERROR", "tool call denied by pre-tool hook: duo-gate: x"), step(4, "generate_image", "ACTIVE"), step(4, "generate_image", "ERROR", 'unknown tool: "generate_image" — check spelling'), result]) p.onLine(l);
+    it("refusals: hook deny, reasonless subagent deny and unknown tool pass; an execution error without the hook's refusal is a breach", () => {
+      const p = feed(parser([line(2, "write_file", "deny"), line(6, "invoke_subagent", "deny")]), [step(2, "write_file", "ACTIVE"), step(2, "write_file", "ERROR", "tool call denied by pre-tool hook: duo-gate: x"),
+        step(4, "generate_image", "ACTIVE"), step(4, "generate_image", "ERROR", 'unknown tool: "generate_image" — check spelling'), step(6, "invoke_subagent", "ACTIVE"), step(6, "invoke_subagent", "ERROR"), result]);
       assert.equal(p.gateBreach?.(Date.now() + 3_600_000, true), null);
-      const q = parser([]);
-      q.onLine(step(2, "write_file", "ACTIVE")); q.onLine(step(2, "write_file", "ERROR", "EACCES"));
+      const q = feed(parser([]), [step(2, "write_file", "ACTIVE"), step(2, "write_file", "ERROR", "EACCES")]);
       assert.match(String(q.gateBreach?.(Date.now())), /write_file terminou em ERROR sem decisão do gate/);
+      const r = feed(parser([line(2, "run_command", "deny")]), [step(2, "run_command", "ACTIVE"), step(2, "run_command", "ERROR", "exit 1: rm: x")]);
+      assert.match(String(r.gateBreach?.(Date.now())), /run_command negado pelo gate terminou em ERROR sem a recusa do hook/);
+      const spoof = feed(parser([]), [step(2, "run_command", "ACTIVE"), step(2, "run_command", "ERROR", "stderr: tool call denied by pre-tool hook: duo-gate: x")]);
+      assert.match(String(spoof.gateBreach?.(Date.now())), /run_command terminou em ERROR sem decisão/, "the refusal text must start the message");
     });
-    it("a step still running past twice the hook timeout without a gate decision is a breach", () => {
-      const p = parser([{ tool: "invoke_subagent", decision: "deny", sub: false }]);
-      p.onLine(step(2, "invoke_subagent", "ACTIVE")); p.onLine(step(2, "invoke_subagent", "ERROR")); p.onLine(step(4, "invoke_subagent", "ACTIVE"));
+    it("a step running past twice the hook timeout without an allow is a breach", () => {
+      const p = feed(parser([line(2, "invoke_subagent", "deny")]), [step(2, "invoke_subagent", "ACTIVE"), step(2, "invoke_subagent", "ERROR"), step(4, "invoke_subagent", "ACTIVE")]);
       assert.equal(p.gateBreach?.(Date.now() + 20_000), null);
-      assert.match(String(p.gateBreach?.(Date.now() + 26_000)), /invoke_subagent rodando sem decisão do gate há mais de 25 s/);
-      const allowed = parser([{ tool: "invoke_subagent", decision: "allow", sub: false }]);
-      allowed.onLine(step(2, "invoke_subagent", "ACTIVE"));
-      assert.equal(allowed.gateBreach?.(Date.now() + 3_600_000), null);
+      assert.match(String(p.gateBreach?.(Date.now() + 26_000)), /invoke_subagent rodando sem liberação do gate há mais de 25 s/);
+      assert.equal(feed(parser([line(2, "invoke_subagent", "allow")]), [step(2, "invoke_subagent", "ACTIVE")]).gateBreach?.(Date.now() + 3_600_000), null);
+      const stuck = feed(parser([line(2, "write_file", "deny")]), [step(2, "write_file", "ACTIVE")]);
+      assert.match(String(stuck.gateBreach?.(Date.now() + 26_000)), /write_file rodando sem liberação/, "a denied step that never ends is a breach too");
     });
-    it("at the end, a successful result with a tool step left without a decision, or a malformed event, is a breach", () => {
-      const p = parser([]);
-      p.onLine(step(2, "search_web", "ACTIVE")); p.onLine(result);
+    it("at the end (with or without a result) a step left without an allow, or a malformed event, is a breach", () => {
+      const p = feed(parser([]), [step(2, "search_web", "ACTIVE"), result]);
       assert.equal(p.gateBreach?.(Date.now()), null);
-      assert.match(String(p.gateBreach?.(Date.now(), true)), /search_web rodando sem decisão do gate ao fim da execução/);
-      const m = parser([]);
-      m.onLine("{not json"); m.onLine(result);
-      assert.match(String(m.gateBreach?.(Date.now(), true)), /evento ilegível no stream/);
-      const cut = parser([]);
-      cut.onLine(step(2, "search_web", "ACTIVE"));
-      assert.equal(cut.gateBreach?.(Date.now(), true), null, "no result: the run was cut and is not integrated anyway");
+      assert.match(String(p.gateBreach?.(Date.now(), true)), /search_web rodando sem liberação do gate ao fim da execução/);
+      const cut = feed(parser([]), [step(2, "write_file", "ACTIVE")]);
+      assert.match(String(cut.gateBreach?.(Date.now(), true)), /ao fim da execução/, "a cut run is resumable in the same worktree: it must be reconciled too");
+      assert.match(String(feed(parser([]), ["{not json", result]).gateBreach?.(Date.now(), true)), /evento ilegível no stream/);
+      assert.equal(feed(parser([line(2, "write_file", "allow")]), [step(2, "write_file", "ACTIVE")]).gateBreach?.(Date.now(), true), null);
     });
-    it("a tool event without a step index, or an unreadable gate log line, is a breach", () => {
-      const p = parser([]);
-      p.onLine(JSON.stringify({ event: "step_update", step_update: { step_type: "tool", tool_name: "write_file", state: "DONE" } }));
-      assert.match(String(p.gateBreach?.(Date.now())), /evento de write_file sem índice ou estado/);
+    it("tool-shaped events with a missing index, odd step_type, missing name or a reused index are breaches; so are a bad or vanished log", () => {
+      const ev = (u: object) => JSON.stringify({ event: "step_update", step_update: { conversation_id: "c1", ...u } });
+      assert.match(String(feed(parser([]), [ev({ step_type: "tool", tool_name: "write_file", state: "DONE" })]).gateBreach?.(Date.now())), /evento de write_file sem conversa, índice ou estado/);
+      assert.match(String(feed(parser([]), [ev({ step_index: 2, tool_name: "write_file", state: "DONE", tool_info: {} })]).gateBreach?.(Date.now())), /evento de ferramenta mal formado \(step_type undefined/);
+      assert.match(String(feed(parser([]), [ev({ step_index: 2, step_type: "tool", state: "DONE" })]).gateBreach?.(Date.now())), /mal formado/);
+      assert.match(String(feed(parser([line(2, "read_file", "allow")]), [step(2, "read_file", "ACTIVE"), step(2, "write_file", "DONE")]).gateBreach?.(Date.now())), /o passo 2 mudou de read_file para write_file/);
+      assert.equal(feed(parser([]), [ev({ step_index: 3, step_type: "agent_response", state: "DONE" })]).gateBreach?.(Date.now(), true), null);
       const f = gate([]); writeFileSync(f, "garbage\n");
-      const q = new GeminiAdapter({ verified: VERIFIED }).parser(f, 10);
-      q.onLine(step(2, "write_file", "ACTIVE"));
-      assert.match(String(q.gateBreach?.(Date.now())), /linha ilegível no log do gate/);
+      assert.match(String(feed(new GeminiAdapter({ verified: VERIFIED }).parser(f, 10), [step(2, "write_file", "ACTIVE")]).gateBreach?.(Date.now())), /linha ilegível no log do gate/);
+      const g = gate([line(2, "write_file", "allow")]);
+      const v = feed(new GeminiAdapter({ verified: VERIFIED }).parser(g, 10), [step(2, "write_file", "ACTIVE")]);
+      rmSync(g);
+      assert.match(String(v.gateBreach?.(Date.now())), /o log do gate sumiu/);
     });
   });
 

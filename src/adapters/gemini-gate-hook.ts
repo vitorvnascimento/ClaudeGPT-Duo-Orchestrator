@@ -4,15 +4,18 @@
 // de disco nem usa threads: roda a decisão num processo filho (gemini-gate-worker.js), mata o filho no prazo, valida a
 // resposta e escreve exatamente uma decisão canônica, sempre com saída 0. A linha do hook (gemini-gate.ts) ainda
 // responde a negação se este processo nem subir, e a ponte confere cada passo do stream contra o log do gate.
-// Argumentos: allowlist, log, prazo e (testes) o filho; no macOS por DUO_GATE_ALLOWLIST/LOG/TIMEOUT/WORKER.
+// Argumentos: allowlist, log, prazo e o filho; no macOS por DUO_GATE_ALLOWLIST/LOG/TIMEOUT/WORKER. A linha do hook
+// sempre fixa o filho (o empacotado ou o dos testes): um DUO_GATE_WORKER herdado do ambiente nunca vale.
 import { spawn, type ChildProcess } from "node:child_process";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const allowPath = process.argv[2] ?? process.env.DUO_GATE_ALLOWLIST ?? "";
 const logPath = process.argv[3] ?? process.env.DUO_GATE_LOG ?? "";
 const timeoutSec = Number(process.argv[4] ?? process.env.DUO_GATE_TIMEOUT ?? 10);
-const workerPath = process.argv[5] || process.env.DUO_GATE_WORKER || join(dirname(fileURLToPath(import.meta.url)), "gemini-gate-worker.js");
+const bundled = join(dirname(fileURLToPath(import.meta.url)), "gemini-gate-worker.js");
+const given = process.argv[5] ?? process.env.DUO_GATE_WORKER ?? "";
+const workerPath = given && isAbsolute(given) ? given : bundled;
 // Antes do corte do agy (o prazo do hooks.json), com folga para escrever a resposta.
 const limitMs = Math.max(1000, (Number.isFinite(timeoutSec) && timeoutSec > 0 ? timeoutSec : 10) * 1000 - 1500);
 const MAX_IN = 64 * 1024 * 1024;
@@ -32,6 +35,9 @@ function answer(decision: "allow" | "deny", reason = ""): void {
 }
 
 setTimeout(() => answer("deny", "duo-gate: prazo do hook esgotado"), limitMs);
+// Erro inesperado nunca vira saída ≠ 0 (o agy ≥1.5.25 liberaria; no Windows o cmd somaria a negação a uma resposta já
+// escrita): sem resposta ainda, nega; com resposta, só sai com 0.
+process.on("uncaughtException", (e) => (answered ? process.exit(0) : answer("deny", `duo-gate: erro: ${e.message}`)));
 if (process.platform === "win32") {
   // No Windows o agy mata só o cmd.exe no corte: sem o pai ninguém lê a resposta; o supervisor e o filho saem.
   setInterval(() => {

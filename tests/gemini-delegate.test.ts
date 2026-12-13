@@ -54,10 +54,10 @@ describe("delegação ao gemini", () => {
   it("a tool that ran without a gate allow (hook failed open) fails the task; an allowed one passes", requiresSymlink, async () => {
     const s = setup();
     const writes = JSON.stringify({ "src/app.ts": "export const app = 2;\n" });
-    const ok = await run(s, req(), { FAKE_AGY_WRITES: writes, FAKE_AGY_STEPS: JSON.stringify([[2, "write_file", "ACTIVE"], [2, "write_file", "DONE"]]) });
+    const ok = await run(s, req(), { FAKE_AGY_WRITES: writes, FAKE_AGY_STEPS: JSON.stringify([[2, "write_file", "ACTIVE", "allow"], [2, "write_file", "DONE"]]) });
     assert.equal(ok.summary.state, "succeeded", JSON.stringify(ok.summary));
     const s2 = setup();
-    const bad = await run(s2, req(), { FAKE_AGY_WRITES: writes, FAKE_AGY_STEPS: JSON.stringify([[2, "write_file", "ACTIVE"], [2, "write_file", "DONE"], [4, "search_web", "ACTIVE"], [4, "search_web", "DONE"]]) });
+    const bad = await run(s2, req(), { FAKE_AGY_WRITES: writes, FAKE_AGY_STEPS: JSON.stringify([[2, "write_file", "ACTIVE", "allow"], [2, "write_file", "DONE"], [4, "search_web", "ACTIVE"], [4, "search_web", "DONE"]]) });
     assert.equal(bad.summary.state, "failed", JSON.stringify(bad.summary));
     assert.match(JSON.stringify(bad.summary), /contenção do Gemini quebrada: search_web concluiu sem decisão do gate/);
   });
@@ -183,7 +183,7 @@ describe("delegação ao gemini", () => {
     const [call] = agyRuns(s);
     assert.ok(call);
     const hook = (JSON.parse(readFileSync(join(call.cwd, ".agents", "hooks.json"), "utf8")) as Record<string, { PreToolUse: { hooks: { command: string }[] }[] }>)["duo-gate"]?.PreToolUse[0]?.hooks[0]?.command ?? "";
-    assert.match(hook, /^set "NODE_OPTIONS=" && set "PATH=C:\\Program Files\\nodejs" && node "[^"]+" "[^"]+" "[^"]+" "\d+" \|\| echo \{"decision":"deny","reason":"duo-gate: o hook falhou sem resposta valida"\}$/, hook);
+    assert.match(hook, /^set "NODE_OPTIONS=" && set "PATH=C:\\Program Files\\nodejs" && node "[^"]+" "[^"]+" "[^"]+" "\d+" "[^"]+gemini-gate-worker\.js" \|\| echo \{"decision":"deny","reason":"duo-gate: o hook falhou sem resposta valida"\}$/, hook);
     const lines = readFileSync(envOut, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { argv: string[]; cwd: string });
     const login = lines.filter((l) => l.argv[0] === "models").at(-1);
     assert.ok(login && /attempt-/.test(login.cwd), JSON.stringify(login));
@@ -2275,6 +2275,14 @@ describe("delegação ao gemini: imagens (Nano Banana)", () => {
     const t = task(s, out.summary.taskId);
     assert.equal(t.evidence?.geminiImage?.sha256, sha(png("img-2")));
     assert.ok(t.limitations.includes("o agy gerou 2 imagens; usada a mais recente"), JSON.stringify(t.limitations));
+  });
+
+  it("an image generated without its own gate allow (hook failed open) fails the task and is not placed", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "two", FAKE_AGY_IMAGE_ALLOWS: "1" }, IMG);
+    assert.equal(out.summary.state, "failed", JSON.stringify(out.summary));
+    assert.match(String(out.summary.outcome), /contenção do Gemini quebrada: 2 imagem\(ns\) nova\(s\) para 1 liberação/);
+    assert.equal(task(s, out.summary.taskId).evidence?.geminiImage, undefined);
   });
 
   it("jpeg target receives the JPEG the agy generated", requiresSymlink, async () => {

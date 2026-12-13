@@ -142,8 +142,8 @@ export type PlacedImage = { sha256: string; bytes: number; candidates: number; r
  * (só se os bytes forem os mesmos) ou aceita o alvo que já tem a imagem colocada antes. Falha ao colocar não perde a
  * geração (que gastou cota): ela volta como pendente para a próxima tentativa.
  */
-export function placeGeminiImage(o: { privateHome: string; sinceMs: number; worktree: string; targetRel: string; prior?: { pending?: { path: string; sha256: string }; placedSha256?: string } }):
-  { placed: boolean; image?: PlacedImage; pending?: { path: string; sha256: string }; formatMismatch?: string; limitations: string[] } {
+export function placeGeminiImage(o: { privateHome: string; sinceMs: number; worktree: string; targetRel: string; prior?: { pending?: { path: string; sha256: string }; placedSha256?: string }; authorized?: number }):
+  { placed: boolean; image?: PlacedImage; pending?: { path: string; sha256: string }; formatMismatch?: string; unauthorized?: string; limitations: string[] } {
   const limitations: string[] = [];
   const abs = join(o.worktree, ...o.targetRel.split("/"));
   const format = imageFormatForTarget(o.targetRel);
@@ -155,6 +155,12 @@ export function placeGeminiImage(o: { privateHome: string; sinceMs: number; work
   if (found?.path === null) {
     const msg = `o agy gerou ${FORMAT_LABEL[found.other]}, mas o alvo pede ${FORMAT_LABEL[format]}; o agy não deixa escolher o formato: delegue de novo com o alvo em ${found.other === "jpeg" ? ".jpg" : ".png"}`;
     return { placed: false, formatMismatch: msg, limitations: [msg] };
+  }
+  // Cada imagem nova precisa da própria liberação do gate (generate_image do subagente): sobra de imagem = geração que
+  // passou sem o gate decidir (hook falhou aberto); nenhuma é colocada.
+  if (found && o.authorized !== undefined && found.count > o.authorized) {
+    const msg = `contenção do Gemini quebrada: ${found.count} imagem(ns) nova(s) para ${o.authorized} liberação(ões) do gate para generate_image; resultado não integrado`;
+    return { placed: false, unauthorized: msg, limitations: [msg] };
   }
   if (found && found.count > 1) limitations.push(`o agy gerou ${found.count} imagens; usada a mais recente`);
   if (!source && o.prior?.pending && regularSha(o.prior.pending.path) === o.prior.pending.sha256) {

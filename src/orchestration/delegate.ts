@@ -1436,14 +1436,14 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   // Imagem do Gemini: o agy grava a imagem no HOME privado; a ponte coloca o mais novo no único alvo da tarefa.
   // Falha ao colocar segue o caminho normal (a checagem de imagem reprova) e guarda a imagem como pendente.
   const placedImage: string[] = [];
-  // A geração roda dentro do subagente (fora do stream): sem liberação do gate para ela, a imagem não é colocada.
-  if (gemPrep && task.needs.includes("image_generation") && !outcome.errorKind && outcome.report?.status === "completed" && !nativeFailure
-    && gateAllows(gemPrep.logPath, "generate_image", true) === 0) nativeFailure = "contenção do Gemini quebrada: imagem sem liberação do gate para generate_image; resultado não integrado";
   if (gemPrep && task.needs.includes("image_generation") && !outcome.errorKind && outcome.report?.status === "completed" && !nativeFailure) {
     const target = ctx.entries[0] as ScopeEntry; // gates: exatamente um alvo .png/.jpg/.jpeg
     const prev = task.evidence;
     const r = placeGeminiImage({ privateHome: gemPrep.home, sinceMs: attemptSince, worktree: execCwd, targetRel: target.rel,
-      prior: { ...(prev?.geminiImagePending ? { pending: prev.geminiImagePending } : {}), ...(prev?.geminiImage ? { placedSha256: prev.geminiImage.sha256 } : {}) } });
+      prior: { ...(prev?.geminiImagePending ? { pending: prev.geminiImagePending } : {}), ...(prev?.geminiImage ? { placedSha256: prev.geminiImage.sha256 } : {}) },
+      // A geração roda dentro do subagente (fora do stream): só conta imagem com a própria liberação do gate.
+      authorized: gateAllows(gemPrep.logPath, "generate_image", true) });
+    if (r.unauthorized) nativeFailure = r.unauthorized;
     for (const l of r.limitations) if (!task.limitations.includes(l)) task.limitations.push(l);
     const { geminiImagePending: _old, geminiImageFormatMismatch: _oldMismatch, geminiImage: prevImage, ...base } = task.evidence ?? {};
     // Com formato errado a imagem colocada antes deixa de valer: o alvo não recebe a imagem desta tentativa.

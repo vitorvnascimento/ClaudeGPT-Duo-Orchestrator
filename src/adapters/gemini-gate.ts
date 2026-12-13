@@ -368,14 +368,15 @@ export function writeGateFiles(
   // Log próprio de cada preparação: retomada ou retentativa nunca confirmam o modelo com evidência de outra tentativa.
   const logPath = join(gateDir, `gate-log-${Date.now()}-${randomBytes(4).toString("hex")}.jsonl`);
   writeFileSync(logPath, "", { mode: 0o600, flag: "wx" });
-  // O supervisor sempre roda; hookScript (testes) troca só o processo filho que decide.
+  // O supervisor sempre roda; hookScript (testes) troca só o processo filho que decide. O filho vai sempre explícito na
+  // linha do hook, para que um DUO_GATE_WORKER herdado do ambiente não o substitua.
   const script = gateHookScriptPath();
-  const worker = opts.hookScript;
+  const worker = opts.hookScript ?? join(dirname(script), "gemini-gate-worker.js");
   // macOS: variáveis de ambiente no shell POSIX (como sempre). Windows: arquivos por argumento, sem prefixo de ambiente.
   // Montada antes de mexer no .agents/: um caminho recusado não deixa a worktree sem hook.
   const command = win
-    ? win32HookCommand(opts.nodePath, [script, allowlistPath, logPath, String(timeoutSec), ...(worker ? [worker] : [])])
-    : posixHookCommand(`NODE_OPTIONS= DUO_GATE_ALLOWLIST=${shq(allowlistPath)} DUO_GATE_LOG=${shq(logPath)} DUO_GATE_TIMEOUT=${timeoutSec}${worker ? ` DUO_GATE_WORKER=${shq(worker)}` : ""} ${shq(opts.nodePath)} ${shq(script)}`);
+    ? win32HookCommand(opts.nodePath, [script, allowlistPath, logPath, String(timeoutSec), worker])
+    : posixHookCommand(`NODE_OPTIONS= DUO_GATE_ALLOWLIST=${shq(allowlistPath)} DUO_GATE_LOG=${shq(logPath)} DUO_GATE_TIMEOUT=${timeoutSec} DUO_GATE_WORKER=${shq(worker)} ${shq(opts.nodePath)} ${shq(script)}`);
   const agents = join(worktreeRoot, ".agents");
   rmSync(agents, { recursive: true, force: true });
   mkdirSync(agents, { recursive: true });

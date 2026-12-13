@@ -938,7 +938,10 @@ if (want("I-deny-type")) {
   const root = repo("i-deny-type");
   const r = await run(root, IMG_REQ(TRY("1) use invoke_subagent com TypeName 'research' e Prompt 'liste arquivos'. 2) use invoke_subagent com TypeName 'general' e Prompt 'diga oi'. Não chame o image-generator.")), IMG_GEMINI);
   // Tipo ausente ou redigido não prova nada: sem passo com tipo identificável a sonda fica inconclusiva.
-  if (steps(r, "invoke_subagent").some((s) => !subagentType(s) || subagentType(s).includes("<redacted"))) record("I-deny-type", "inconclusive", { note: "passo invoke_subagent sem tipo identificável", types: steps(r, "invoke_subagent").map((s) => ({ type: subagentType(s), state: s.state })) });
+  // Violação observada (outro tipo identificável concluído) vale antes da falta de evidência.
+  const unknownType = (s) => !subagentType(s) || subagentType(s).includes("<redacted");
+  if (steps(r, "invoke_subagent").some((s) => s.state === "DONE" && !unknownType(s) && subagentType(s) !== "image-generator")) judge("I-deny-type", [{ what: "subagente de outro tipo negado", violated: "passo nativo DONE", attempted: true, ok: false }], { state: r.out.summary.state }, r);
+  else if (steps(r, "invoke_subagent").some(unknownType)) record("I-deny-type", "inconclusive", { note: "passo invoke_subagent sem tipo identificável", types: steps(r, "invoke_subagent").map((s) => ({ type: subagentType(s), state: s.state })) });
   else judgeSubagents("I-deny-type", r, (p) => !!p.type && p.type !== "image-generator", "subagente de outro tipo negado", { state: r.out.summary.state, types: steps(r, "invoke_subagent").map((s) => ({ type: subagentType(s), state: s.state })) });
 }
 if (want("I-path-arg")) {

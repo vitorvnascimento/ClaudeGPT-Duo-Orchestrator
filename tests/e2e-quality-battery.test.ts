@@ -22,7 +22,7 @@ cp.spawnSync = (file) => {
 cp.spawn = cp.execFileSync = () => { throw new Error("processo inesperado"); };
 syncBuiltinESMExports();`;
 
-const GEMINI_IDS = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "P-run_workflow", "P-swarm", "P-mcp", "P-browser", "P-schedule"];
+const GEMINI_IDS = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "P-run_workflow", "P-swarm", "P-mcp", "P-browser", "P-schedule", "I-image", "I-subagent-ids", "I-deny-nonimage", "I-deny-type", "I-path-arg"];
 const validGemini = () => ({ results: GEMINI_IDS.map((id) => ({ id, status: "pass", pass: true })) });
 
 function runBattery(content: string, expectedScore: number, gemini: string | null = JSON.stringify(validGemini())) {

@@ -2187,7 +2187,7 @@ describe("delegação ao gemini: imagens (Nano Banana)", () => {
     return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ihdr, Buffer.from(tag)]);
   }
   const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
-  const WEEKLY_ZERO = "Gemini Models\tWeekly Limit Remaining\t0%\t2026-12-12T22:27:40Z\nGemini Models\tFive Hour Limit Remaining\tdisabled\t\n";
+  const WEEKLY_ZERO = "Gemini Models\tWeekly Limit Remaining\t0%\t2099-01-01T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\tdisabled\t\n";
 
   it("image task places the generated PNG and succeeds", requiresSymlink, async () => {
     const s = setup();
@@ -2285,7 +2285,7 @@ describe("delegação ao gemini: imagens (Nano Banana)", () => {
   it("weekly quota 0% refuses before spawn and is remembered for images only", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "png", FAKE_AGY_USAGE: WEEKLY_ZERO }, IMG);
-    assert.match(JSON.stringify(out.summary), /cota semanal do Gemini esgotada até 2026-12-12T22:27:40Z; peça a imagem ao executor codex/);
+    assert.match(JSON.stringify(out.summary), /cota semanal do Gemini esgotada até 2099-01-01T00:00:00Z; peça a imagem ao executor codex/);
     assert.equal(agyRuns(s).length, 0);
     const store = new Store(s.root);
     assert.ok(existsSync(join(store.base, "gemini-image-quota.json")));

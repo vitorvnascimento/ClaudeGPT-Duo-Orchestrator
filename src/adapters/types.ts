@@ -92,7 +92,7 @@ export interface StreamParser {
   /** Modelo nativo já observado, disponível antes do término no Claude system/init. */
   observedModel?(): string | null;
   /** Gemini: ferramenta que rodou sem liberação do gate (o agy ≥1.5.25 libera quando o hook falha). Null = nada visto. */
-  gateBreach?(nowMs: number): string | null;
+  gateBreach?(nowMs: number, final?: boolean): string | null;
   /** stderrTail: fim do stderr (limitado), para classificar cota/login que só aparecem ali. */
   finish(lastMessage: string | null, stderrTail?: string): ParsedOutcome;
 }

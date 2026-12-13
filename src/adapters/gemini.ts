@@ -9,6 +9,7 @@ import { isAgyPlanner } from "./catalog.js";
 import { validateGeminiArgv } from "./gemini-argv.js";
 import { writeExecutorSchema } from "./report-schema.js";
 import { SANDBOX_EXEC } from "./sandbox-profile.js";
+import { GateAudit } from "./gemini-gate-audit.js";
 import { classifyErrorText, extractJson, numericFields, type ExecutorAdapter, type InvocationInput, type InvocationPlan, type ParsedOutcome, type StreamParser } from "./types.js";
 
 export type VerifiedAgy = { version: string; platform: NodeJS.Platform };
@@ -45,21 +46,6 @@ function readGateModels(path?: string): { main: string[]; image: string[] } {
       const e = JSON.parse(l) as { modelName?: unknown; sub?: unknown; tool?: unknown };
       const list = e.sub === true || e.tool === "generate_image" ? out.image : out.main;
       if (typeof e.modelName === "string" && e.modelName && !list.includes(e.modelName)) list.push(e.modelName);
-    } catch { /* linha parcial */ }
-  }
-  return out;
-}
-
-/** Linhas do fluxo principal (sub ≠ true) no log do gate: total e liberações por ferramenta. */
-function readGateDecisions(path?: string): { allow: Map<string, number>; deny: Map<string, number> } {
-  const out = { allow: new Map<string, number>(), deny: new Map<string, number>() };
-  if (!path || !existsSync(path)) return out;
-  for (const l of readFileSync(path, "utf8").split("\n")) {
-    try {
-      const e = JSON.parse(l) as { tool?: unknown; decision?: unknown; sub?: unknown };
-      if (e.sub === true || typeof e.tool !== "string") continue;
-      const m = e.decision === "allow" ? out.allow : out.deny;
-      m.set(e.tool, (m.get(e.tool) ?? 0) + 1);
     } catch { /* linha parcial */ }
   }
   return out;
@@ -157,28 +143,13 @@ export class GeminiAdapter implements ExecutorAdapter {
     const denials = new Map<string, string>();
     let sessionId: string | null = null;
     let result: Record<string, unknown> | null = null;
-    const steps = new Map<number, { tool: string; state: string; since: number }>();
-    let breach: string | null = null;
     // Chamadas paralelas: os hooks rodam um de cada vez, então a folga cobre dois prazos do hook.
-    const graceMs = (hookTimeoutSec * 2 + 5) * 1000;
-    const gateBreach = (now: number): string | null => {
-      if (!gateLogPath || breach || !steps.size) return breach;
-      const g = readGateDecisions(gateLogPath);
-      const per = new Map<string, { done: number; ended: number; old: number }>();
-      for (const s of steps.values()) {
-        const c = per.get(s.tool) ?? { done: 0, ended: 0, old: 0 };
-        if (s.state === "DONE") c.done++;
-        else if (s.state !== "ACTIVE") c.ended++;
-        else if (now - s.since > graceMs) c.old++;
-        per.set(s.tool, c);
-      }
-      for (const [tool, c] of per) {
-        const allow = g.allow.get(tool) ?? 0;
-        // Cada passo concluído gastou uma liberação; negação só vale para passo que terminou sem concluir.
-        if (c.done > allow) return (breach = `contenção do Gemini quebrada: ${tool} concluiu sem liberação do gate (o hook falhou e o agy liberou a ferramenta); executor encerrado; resultado não integrado`);
-        if (allow - c.done + Math.max(0, (g.deny.get(tool) ?? 0) - c.ended) < c.old) return (breach = `contenção do Gemini quebrada: ${tool} rodando sem decisão do gate há mais de ${graceMs / 1000} s (o hook falhou); executor encerrado; resultado não integrado`);
-      }
-      return null;
+    const audit = gateLogPath ? new GateAudit(gateLogPath, (hookTimeoutSec * 2 + 5) * 1000) : null;
+    const gateBreach = (now: number, final = false): string | null => {
+      if (!audit) return null;
+      // Ao fim, só conta se o agy entregou um resultado: execução cortada (prazo, cancelamento) já não é integrada.
+      if (final && result && events.malformed > 0) return audit.breach ?? "contenção do Gemini quebrada: evento ilegível no stream (auditoria do gate incompleta); resultado não integrado";
+      return audit.check(now, final && !!result);
     };
     return {
       gateBreach,
@@ -190,12 +161,8 @@ export class GeminiAdapter implements ExecutorAdapter {
         if (ev.event === "result") { result = (ev.result ?? null) as Record<string, unknown> | null; return; }
         if (ev.event !== "step_update") { events.unknown++; unknownTypes.add(String(ev.event)); return; }
         const u = ev.step_update as { step_index?: number; step_type?: string; state?: string; tool_name?: string; tool_info?: { parameters?: Record<string, unknown>; error?: { message?: string } } } | undefined;
-        if ((u?.step_type === "tool" || u?.step_type === "subagent") && typeof u.tool_name === "string" && typeof u.step_index === "number" && typeof u.state === "string") {
-          const prev = steps.get(u.step_index);
-          steps.set(u.step_index, { tool: u.tool_name, state: u.state, since: prev?.since ?? Date.now() });
-          gateBreach(Date.now());
-        }
         const msg = u?.tool_info?.error?.message ?? "";
+        if (audit && (u?.step_type === "tool" || u?.step_type === "subagent")) audit.step(u.step_index, typeof u.tool_name === "string" ? u.tool_name : "?", u.state, u.tool_info?.parameters, msg);
         if (u?.state === "ERROR" && DENIAL.test(msg)) {
           const tool = u.tool_name ?? "?";
           const target = Object.values(u.tool_info?.parameters ?? {}).find((v) => typeof v === "string") ?? "";

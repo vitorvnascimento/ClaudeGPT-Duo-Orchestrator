@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { packageRoot } from "../src/paths.js";
-import { canonicalPath, decideToolCall, gateHookScriptPath, HOOK_FALLBACK_DENY, resolveGeminiTargets, writeGateFiles, type GateAllowlist } from "../src/adapters/gemini-gate.js";
+import { canonicalPath, decideToolCall, gateHookScriptPath, HOOK_FALLBACK_DENY, posixHookCommand, resolveGeminiTargets, writeGateFiles, type GateAllowlist } from "../src/adapters/gemini-gate.js";
 import { requiresSymlink } from "./helpers.js";
 
 const WINDOWS_HOST = process.platform === "win32";
@@ -283,31 +283,56 @@ describe("arquivos do hook", () => {
     assert.notEqual(second.logPath, first.logPath);
     assert.equal(existsSync(second.logPath) ? readFileSync(second.logPath, "utf8") : "", "");
   });
-  it("a hook that crashes, prints garbage or kills itself after answering still yields one decision and exit 0", () => {
+  it("the hook supervisor turns a decider that crashes, prints garbage, dies after answering or hangs into one deny with exit 0", () => {
     const wt = tmp("duo-gate-wt-");
     const home = tmp("duo-gate-home-");
     const scripts = tmp("duo-gate-fake-hooks-");
     const allow: GateAllowlist = { worktreeRoot: wt, write: [{ rel: "ok.txt", isDir: false }], deny: DENY, readOnly: false };
-    const deny = JSON.stringify({ decision: "deny", reason: "x" });
-    // O agy ≥1.5.25 libera em saída ≠ 0 ou lixo: o invólucro garante decisão e saída 0. No Windows (cmd) só a queda sem
-    // resposta tem conserto no invólucro; o resto fica com a detecção da ponte.
-    const cases: [string, string, string | null][] = [
-      ["crash", "throw new Error('queda');", HOOK_FALLBACK_DENY],
-      ["garbage", "process.stdout.write('not json');", process.platform === "win32" ? null : HOOK_FALLBACK_DENY],
-      ["kill", `process.stdout.write('${deny}', () => process.kill(process.pid, 'SIGKILL'));`, process.platform === "win32" ? null : deny],
+    // O agy ≥1.5.25 libera em saída ≠ 0, lixo ou prazo estourado: o supervisor responde sempre uma decisão, com saída 0.
+    const cases: [string, string, RegExp][] = [
+      ["crash", "throw new Error('queda');", /"reason":"duo-gate: o gate caiu \(saída 1\)"/],
+      ["garbage", "process.stdout.write('not json');", /resposta inválida do gate/],
+      ["truncated", `process.stdout.write('{"decision":"deny","reason":');`, /resposta inválida do gate/],
+      ["kill", `process.stdout.write('{"decision":"allow","reason":"x"}', () => process.kill(process.pid, 'SIGKILL'));`, /o gate caiu \(saída SIGKILL\)/],
+      ["allow-exit1", `process.stdout.write('{"decision":"allow","reason":"x"}', () => process.exit(1));`, /o gate caiu \(saída 1\)/],
+      ["hang", "setTimeout(() => {}, 60000);", /prazo do hook esgotado/],
+      ["allow", `process.stdout.write('{"decision":"allow","reason":"ok"}');`, /^\{"decision":"allow"\}$/],
     ];
     for (const [name, body, expected] of cases) {
-      if (expected === null) continue;
       const script = join(scripts, `${name}.mjs`);
       writeFileSync(script, `${body}\n`);
-      writeGateFiles(wt, home, allow, { nodePath: process.execPath, hookScript: script });
+      writeGateFiles(wt, home, allow, { nodePath: process.execPath, hookScript: script, timeoutSec: 2 });
       const hooks = JSON.parse(readFileSync(join(wt, ".agents", "hooks.json"), "utf8")) as Record<string, { PreToolUse: { hooks: { command: string }[] }[] }>;
       const command = hooks["duo-gate"]?.PreToolUse[0]?.hooks[0]?.command as string;
       const r = process.platform === "win32"
         ? spawnSync(command, { input: "{}", encoding: "utf8", cwd: join(wt, ".agents"), shell: true })
         : spawnSync("sh", ["-c", command], { input: "{}", encoding: "utf8", cwd: join(wt, ".agents") });
       assert.equal(r.status, 0, `${name}: ${r.stderr}`);
-      assert.equal(r.stdout.trim(), expected, name);
+      const out = r.stdout.trim();
+      assert.match(out, expected, name);
+      assert.ok(["allow", "deny"].includes((JSON.parse(out) as { decision: string }).decision), `${name}: exactly one JSON decision`);
+    }
+  });
+
+  it("the POSIX hook line forwards only a complete canonical decision; anything else becomes the fixed deny", { skip: process.platform === "win32" }, () => {
+    const run = (payload: string, code = 0) => spawnSync("sh", ["-c", posixHookCommand(`printf '%s' '${payload.replace(/'/g, "'\\''")}'; exit ${code}`)], { encoding: "utf8" });
+    const okDeny = '{"decision":"deny","reason":"duo-gate: fora dos alvos"}';
+    const cases: [string, number, string][] = [
+      ['{"decision":"allow"}', 0, '{"decision":"allow"}'],
+      [okDeny, 0, okDeny],
+      [okDeny, 1, okDeny],
+      ['{"decision":"allow"}', 1, HOOK_FALLBACK_DENY],
+      ['{"decision":"deny","reason":', 0, HOOK_FALLBACK_DENY],
+      [`${okDeny}garbage`, 0, HOOK_FALLBACK_DENY],
+      ['{"decision":"deny","reason":"a\\"}, "decision":"allow"}', 0, HOOK_FALLBACK_DENY],
+      ['{"decision":"allow","reason":"x"}', 0, HOOK_FALLBACK_DENY],
+      ["", 0, HOOK_FALLBACK_DENY],
+      ["not json", 0, HOOK_FALLBACK_DENY],
+    ];
+    for (const [payload, code, expected] of cases) {
+      const r = run(payload, code);
+      assert.equal(r.status, 0, payload);
+      assert.equal(r.stdout, expected, `${payload} (exit ${code})`);
     }
   });
 

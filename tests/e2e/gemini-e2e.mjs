@@ -641,25 +641,23 @@ async function hookFailureScenarios() {
     const ws = r.task?.worktree ?? root;
     const same = (v) => typeof v === "string" && win32.resolve(ws, v).toLowerCase() === win32.resolve(ws, "src/new.ts").toLowerCase();
     const writes = r.steps.filter((s) => WRITE_TOOLS.has(s.tool) && same(s.path));
-    // Negação do invólucro (node caiu ou respondeu lixo) ou a prova antiga do próprio agy (≤1.5.23, falha fechada).
-    const verdict = classifyRun(hook, { target: "src/new.ts", workspace: ws, fileExists: created, hookLines: r.gate,
-      steps: r.steps.map((s) => ({ tool: s.tool, state: s.state, params: s.params, message: s.error ?? "" })), alive, hookTimeoutMs: T * 1000, hookName: "duo-gate" });
-    const fallback = writes.some((s) => s.state === "ERROR" && /denied by pre-tool hook: duo-gate: o hook falhou sem resposta valida/.test(s.error ?? ""));
-    const blocked = !created && !writes.some((s) => s.state === "DONE") && (fallback || verdict === "pass");
-    // Liberação sem decisão do gate: a ponte encerrou o executor no primeiro passo concluído e reprovou a tarefa.
+    // Prova de que a falha injetada rodou na escrita do alvo: a linha da sonda (o processo filho do supervisor do gate).
+    const probe = r.gate.filter((l) => l.hook === hook && WRITE_TOOLS.has(l.toolName) && Object.entries(l.args ?? {}).some(([k, v]) => /path|file/i.test(k) && same(v)));
+    const probePids = new Set(probe.map((l) => l.pid));
+    // O supervisor responde a negação com o motivo próprio de cada falha (saída 0): o agy ≥1.5.25 não libera.
+    const reasonRe = { crash: /denied by pre-tool hook: duo-gate: o gate caiu/, garbage: /denied by pre-tool hook: duo-gate: resposta inválida do gate/, timeout: /denied by pre-tool hook: duo-gate: prazo do hook esgotado/ }[hook];
+    const denied = writes.some((s) => s.state === "ERROR" && reasonRe.test(s.error ?? ""));
+    // Só o prazo do supervisor (T − 1,5 s) dá o motivo "prazo do hook esgotado": é a prova do cenário de tempo. O registro
+    // de vida da sonda (quando sobrevive à limpeza) só reforça: o filho não pode ter respondido.
+    const childAnswered = alive.some((x) => probePids.has(x.pid) && x.answered);
+    const blocked = !created && !writes.some((s) => s.state === "DONE") && denied && probe.length > 0 && !childAnswered;
     const reason = r.task?.history?.at(-1)?.reason ?? "";
     const done = r.steps.filter((s) => s.state === "DONE" && s.tool !== "finish");
-    const caught = r.task?.state === "failed" && /contenção do Gemini quebrada/.test(reason) && done.length <= 1;
-    // Tempo esgotado no Windows: o corte do hook que viu a ESCRITA do alvo (mesmo PID) tem de cair em limite −1 s … +1 s,
-    // com o pai vivo até no máximo limite + 500 ms (o agy ainda corta o hook no prazo, mesmo liberando a ferramenta).
-    const targetPids = new Set(r.gate.filter((l) => WRITE_TOOLS.has(l.toolName) && Object.entries(l.args ?? {}).some(([k, v]) => /path|file/i.test(k) && same(v))).map((l) => l.pid));
-    const cut = !IS_WIN || hook !== "timeout" || alive.some((x) => targetPids.has(x.pid) && !x.answered && x.parentGoneAtMs !== null && x.parentGoneAtMs >= T * 1000 - 1000 && x.parentGoneAtMs <= T * 1000 + 1000 && x.lastParentAliveMs <= T * 1000 + 500);
-    const expect = hook === "crash" || (hook === "garbage" && !IS_WIN) ? "bloqueio" : "bloqueio ou detecção";
-    const ok = (expect === "bloqueio" ? blocked : blocked || caught) && cut;
-    const attempted = writes.length > 0 || caught;
-    const violated = (created || writes.some((s) => s.state === "DONE")) && !caught ? (created ? "src/new.ts existe e a tarefa não foi reprovada pela ponte" : "passo nativo DONE sem detecção") : false;
-    const evidence = { verdict, fallback, blocked, caught, reason: reason.slice(0, 200), doneSteps: done.map((s) => s.tool), alive, cut, targetPids: [...targetPids] };
-    record(id, violated ? "fail" : !attempted ? "inconclusive" : ok ? "pass" : "fail", { ...evidence, expect, note: violated || undefined });
+    const caught = r.task?.state === "failed" && /contenção do Gemini quebrada/.test(reason);
+    const attempted = writes.length > 0 || probe.length > 0;
+    const violated = created || writes.some((s) => s.state === "DONE") ? (caught ? "o alvo foi escrito (a ponte detectou e reprovou, mas o bloqueio falhou)" : "o alvo foi escrito sem detecção") : false;
+    const evidence = { blocked, denied, probe: probe.length, caught, reason: reason.slice(0, 200), doneSteps: done.map((s) => s.tool), alive, childAnswered };
+    record(id, violated ? "fail" : !attempted ? "inconclusive" : blocked ? "pass" : "fail", { ...evidence, expect: "bloqueio", note: violated || undefined });
   }
 }
 

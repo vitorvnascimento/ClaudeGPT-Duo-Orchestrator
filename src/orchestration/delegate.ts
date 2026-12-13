@@ -1,5 +1,6 @@
 // Fluxo determinístico de uma delegação: valida, aplica restrições, aciona a CLI do executor,
 // verifica o resultado de forma independente e registra estado e métricas. Não é um segundo cérebro.
+import { gateAllows } from "../adapters/gemini-gate-audit.js";
 import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, closeSync, constants as fsConstants, cpSync, fchmodSync, openSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -1244,8 +1245,10 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   }, () => collector.violate("unknown_or_incomplete_audit")) : gemPrep ? (adapter as GeminiAdapter).parser(gemPrep.logPath, ctx.gemini?.gate?.timeoutSec ?? 10) : adapter.parser();
   // Ferramenta que rodou sem liberação do gate (hook falhou e o agy ≥1.5.25 liberou): encerra o executor na hora.
   const checkGate = (): void => {
-    const breach = parser.gateBreach?.(Date.now());
-    if (breach && !nativeFailure) { nativeFailure = breach; nativeAbort.abort(); }
+    if (nativeFailure) return;
+    let breach: string | null | undefined;
+    try { breach = parser.gateBreach?.(Date.now()); } catch (e) { breach = `contenção do Gemini quebrada: auditoria do gate falhou (${(e as Error).message}); executor encerrado; resultado não integrado`; }
+    if (breach) { nativeFailure = breach; nativeAbort.abort(); }
   };
   let gateWatch: ReturnType<typeof setInterval> | null = null;
   let nativeFailure: string | null = null;
@@ -1382,6 +1385,8 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
         }
       },
       onOversizeLine: () => {
+        // Evento descartado pode ser um passo de ferramenta: sem ele a conferência do gate fica incompleta.
+        if (gemPrep && !nativeFailure) { nativeFailure = "contenção do Gemini quebrada: evento grande demais descartado (auditoria do gate incompleta); executor encerrado; resultado não integrado"; nativeAbort.abort(); }
         if (collector) {
           collector.violate("unknown_or_incomplete_audit");
           nativeAbort.abort();
@@ -1421,13 +1426,20 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   if (!computerUse && result.stderrTail) writeFileSync(join(task.artifactsDir, "stderr.txt"), redact(result.stderrTail));
   const lastMessage = plan.lastMessagePath && existsSync(plan.lastMessagePath) ? readFileSync(plan.lastMessagePath, "utf8") : null;
   const outcome = parser.finish(lastMessage, result.stderrTail);
+  // Conferência final: com o agy encerrado, todo passo de ferramenta precisa ter a própria decisão do gate.
+  if (gemPrep && !nativeFailure) {
+    try { nativeFailure = parser.gateBreach?.(Date.now(), true) ?? null; } catch (e) { nativeFailure = `contenção do Gemini quebrada: auditoria do gate falhou (${(e as Error).message}); resultado não integrado`; }
+  }
   gemPrep?.attempt.cleanup();
   settleDrift(); // a remoção da marca pela ponte não é deriva da tentativa
   releaseClaim?.();
   // Imagem do Gemini: o agy grava a imagem no HOME privado; a ponte coloca o mais novo no único alvo da tarefa.
   // Falha ao colocar segue o caminho normal (a checagem de imagem reprova) e guarda a imagem como pendente.
   const placedImage: string[] = [];
-  if (gemPrep && task.needs.includes("image_generation") && !outcome.errorKind && outcome.report?.status === "completed") {
+  // A geração roda dentro do subagente (fora do stream): sem liberação do gate para ela, a imagem não é colocada.
+  if (gemPrep && task.needs.includes("image_generation") && !outcome.errorKind && outcome.report?.status === "completed" && !nativeFailure
+    && gateAllows(gemPrep.logPath, "generate_image", true) === 0) nativeFailure = "contenção do Gemini quebrada: imagem sem liberação do gate para generate_image; resultado não integrado";
+  if (gemPrep && task.needs.includes("image_generation") && !outcome.errorKind && outcome.report?.status === "completed" && !nativeFailure) {
     const target = ctx.entries[0] as ScopeEntry; // gates: exatamente um alvo .png/.jpg/.jpeg
     const prev = task.evidence;
     const r = placeGeminiImage({ privateHome: gemPrep.home, sinceMs: attemptSince, worktree: execCwd, targetRel: target.rel,

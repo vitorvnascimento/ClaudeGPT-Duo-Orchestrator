@@ -59,7 +59,7 @@ describe("delegação ao gemini", () => {
     const s2 = setup();
     const bad = await run(s2, req(), { FAKE_AGY_WRITES: writes, FAKE_AGY_STEPS: JSON.stringify([[2, "write_file", "ACTIVE"], [2, "write_file", "DONE"], [4, "search_web", "ACTIVE"], [4, "search_web", "DONE"]]) });
     assert.equal(bad.summary.state, "failed", JSON.stringify(bad.summary));
-    assert.match(JSON.stringify(bad.summary), /contenção do Gemini quebrada: search_web concluiu sem liberação do gate/);
+    assert.match(JSON.stringify(bad.summary), /contenção do Gemini quebrada: search_web concluiu sem decisão do gate/);
   });
 
   it("implement runs in a worktree with private HOME/TMPDIR and the prompt only on stdin", requiresSymlink, async () => {

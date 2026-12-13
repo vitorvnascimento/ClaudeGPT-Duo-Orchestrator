@@ -135,32 +135,66 @@ describe("GeminiAdapter.parser", () => {
   }
 
   describe("gate breach (agy ≥1.5.25 fails open when the hook fails)", () => {
-    const step = (i: number, tool: string, state: string) => JSON.stringify({ event: "step_update", step_update: { step_index: i, step_type: tool === "invoke_subagent" ? "subagent" : "tool", tool_name: tool, state } });
+    const step = (i: number, tool: string, state: string, error?: string) => JSON.stringify({ event: "step_update", step_update: { step_index: i, step_type: tool === "invoke_subagent" ? "subagent" : "tool", tool_name: tool, state, ...(error ? { tool_info: { error: { message: error } } } : {}) } });
+    const result = JSON.stringify({ event: "result", result: { status: "SUCCESS" } });
     const gate = (lines: object[]) => {
       const d = realpathSync(mkdtempSync(join(tmpdir(), "duo-breach-"))); dirs.push(d);
       const f = join(d, "gate.jsonl"); writeFileSync(f, lines.map((l) => `${JSON.stringify(l)}\n`).join("")); return f;
     };
-    it("a step that completes with a matching allow is fine; without one it is a breach", () => {
-      const ok = new GeminiAdapter({ verified: VERIFIED }).parser(gate([{ tool: "write_file", decision: "allow", sub: false }]), 10);
+    const parser = (lines: object[]) => new GeminiAdapter({ verified: VERIFIED }).parser(gate(lines), 10);
+    it("a step that completes with its own allow is fine; without one, or after a deny, it is a breach", () => {
+      const ok = parser([{ tool: "write_file", decision: "allow", sub: false }]);
       ok.onLine(step(2, "write_file", "ACTIVE")); ok.onLine(step(2, "write_file", "DONE"));
       assert.equal(ok.gateBreach?.(Date.now()), null);
-      const bad = new GeminiAdapter({ verified: VERIFIED }).parser(gate([{ tool: "write_file", decision: "deny", sub: false }, { tool: "search_web", decision: "allow", sub: true }]), 10);
+      const bad = parser([{ tool: "write_file", decision: "deny", sub: false }, { tool: "search_web", decision: "allow", sub: true }]);
       bad.onLine(step(2, "search_web", "ACTIVE")); bad.onLine(step(2, "search_web", "DONE"));
-      assert.match(String(bad.gateBreach?.(Date.now())), /contenção do Gemini quebrada: search_web concluiu sem liberação/);
+      assert.match(String(bad.gateBreach?.(Date.now())), /contenção do Gemini quebrada: search_web concluiu sem decisão do gate/);
+      const denied = parser([{ tool: "write_file", decision: "deny", sub: false }]);
+      denied.onLine(step(2, "write_file", "ACTIVE")); denied.onLine(step(2, "write_file", "DONE"));
+      assert.match(String(denied.gateBreach?.(Date.now())), /write_file concluiu depois de negado/);
     });
-    it("a denied step and an agy-side refusal (ERROR, no line) are not breaches", () => {
-      const p = new GeminiAdapter({ verified: VERIFIED }).parser(gate([{ tool: "write_file", decision: "deny", sub: false }]), 10);
-      for (const l of [step(2, "write_file", "ACTIVE"), step(2, "write_file", "ERROR"), step(4, "generate_image", "ACTIVE"), step(4, "generate_image", "ERROR")]) p.onLine(l);
-      assert.equal(p.gateBreach?.(Date.now() + 3_600_000), null);
+    it("an allow spent by a call that then errored does not cover a later call of the same tool", () => {
+      const p = parser([{ tool: "write_file", decision: "allow", sub: false }]);
+      for (const l of [step(2, "write_file", "ACTIVE"), step(2, "write_file", "ERROR", "disk full"), step(4, "write_file", "ACTIVE"), step(4, "write_file", "DONE")]) p.onLine(l);
+      assert.match(String(p.gateBreach?.(Date.now())), /write_file concluiu sem decisão do gate/);
+    });
+    it("a denied step and a refusal before the hook (unknown tool) are not breaches; an ERROR with no decision is", () => {
+      const p = parser([{ tool: "write_file", decision: "deny", sub: false }]);
+      for (const l of [step(2, "write_file", "ACTIVE"), step(2, "write_file", "ERROR", "tool call denied by pre-tool hook: duo-gate: x"), step(4, "generate_image", "ACTIVE"), step(4, "generate_image", "ERROR", 'unknown tool: "generate_image" — check spelling'), result]) p.onLine(l);
+      assert.equal(p.gateBreach?.(Date.now() + 3_600_000, true), null);
+      const q = parser([]);
+      q.onLine(step(2, "write_file", "ACTIVE")); q.onLine(step(2, "write_file", "ERROR", "EACCES"));
+      assert.match(String(q.gateBreach?.(Date.now())), /write_file terminou em ERROR sem decisão do gate/);
     });
     it("a step still running past twice the hook timeout without a gate decision is a breach", () => {
-      const p = new GeminiAdapter({ verified: VERIFIED }).parser(gate([{ tool: "invoke_subagent", decision: "deny", sub: false }]), 10);
+      const p = parser([{ tool: "invoke_subagent", decision: "deny", sub: false }]);
       p.onLine(step(2, "invoke_subagent", "ACTIVE")); p.onLine(step(2, "invoke_subagent", "ERROR")); p.onLine(step(4, "invoke_subagent", "ACTIVE"));
       assert.equal(p.gateBreach?.(Date.now() + 20_000), null);
       assert.match(String(p.gateBreach?.(Date.now() + 26_000)), /invoke_subagent rodando sem decisão do gate há mais de 25 s/);
-      const allowed = new GeminiAdapter({ verified: VERIFIED }).parser(gate([{ tool: "invoke_subagent", decision: "allow", sub: false }]), 10);
+      const allowed = parser([{ tool: "invoke_subagent", decision: "allow", sub: false }]);
       allowed.onLine(step(2, "invoke_subagent", "ACTIVE"));
       assert.equal(allowed.gateBreach?.(Date.now() + 3_600_000), null);
+    });
+    it("at the end, a successful result with a tool step left without a decision, or a malformed event, is a breach", () => {
+      const p = parser([]);
+      p.onLine(step(2, "search_web", "ACTIVE")); p.onLine(result);
+      assert.equal(p.gateBreach?.(Date.now()), null);
+      assert.match(String(p.gateBreach?.(Date.now(), true)), /search_web rodando sem decisão do gate ao fim da execução/);
+      const m = parser([]);
+      m.onLine("{not json"); m.onLine(result);
+      assert.match(String(m.gateBreach?.(Date.now(), true)), /evento ilegível no stream/);
+      const cut = parser([]);
+      cut.onLine(step(2, "search_web", "ACTIVE"));
+      assert.equal(cut.gateBreach?.(Date.now(), true), null, "no result: the run was cut and is not integrated anyway");
+    });
+    it("a tool event without a step index, or an unreadable gate log line, is a breach", () => {
+      const p = parser([]);
+      p.onLine(JSON.stringify({ event: "step_update", step_update: { step_type: "tool", tool_name: "write_file", state: "DONE" } }));
+      assert.match(String(p.gateBreach?.(Date.now())), /evento de write_file sem índice ou estado/);
+      const f = gate([]); writeFileSync(f, "garbage\n");
+      const q = new GeminiAdapter({ verified: VERIFIED }).parser(f, 10);
+      q.onLine(step(2, "write_file", "ACTIVE"));
+      assert.match(String(q.gateBreach?.(Date.now())), /linha ilegível no log do gate/);
     });
   });
 

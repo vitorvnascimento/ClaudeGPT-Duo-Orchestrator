@@ -317,8 +317,8 @@ const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
  * `NoDefaultCurrentDirectoryInExePath=1`). Caracteres que o cmd ou o PowerShell interpretariam são recusados.
  */
 /**
- * Resposta do invólucro quando o node do hook não responde nada válido. O agy ≥1.5.25 libera a ferramenta quando o hook
- * sai com erro ou responde lixo; só um JSON com decisão e saída 0 bloqueia. ASCII e sem aspas simples (cmd e sh).
+ * Resposta da linha do hook quando o supervisor (gemini-gate-hook.ts) nem responde. O agy ≥1.5.25 libera a ferramenta
+ * quando o hook sai com erro ou responde lixo; só um JSON com decisão e saída 0 bloqueia. ASCII, sem aspas simples.
  */
 export const HOOK_FALLBACK_DENY = '{"decision":"deny","reason":"duo-gate: o hook falhou sem resposta valida"}';
 
@@ -331,16 +331,23 @@ export function win32HookCommand(nodePath: string, args: string[]): string {
     if (bad) throw new Error(`caractere não suportado na linha do hook: ${JSON.stringify(bad[0])}`);
   }
   // NODE_OPTIONS herdado (um --require relativo, por exemplo) rodaria código da worktree antes do gate: zerado.
-  // Node que nem sobe ou cai sem escrever (saída ≠ 0, stdout vazio): o cmd responde a negação no lugar dele.
+  // Supervisor que nem sobe ou cai antes de responder (saída ≠ 0, stdout vazio): o cmd responde a negação. Depois de
+  // responder o supervisor sempre sai com 0, então as duas respostas nunca se somam.
   return [`set "NODE_OPTIONS="`, "&&", `set "PATH=${win32.dirname(nodePath)}"`, "&&", "node", ...args.map((p) => `"${p}"`), "||", "echo", HOOK_FALLBACK_DENY].join(" ");
 }
 
 /**
- * POSIX: o sh guarda a resposta do node e só a repassa se for uma decisão; queda, lixo, saída vazia ou o SIGKILL do
- * prazo viram negação, sempre com saída 0 (o agy ≥1.5.25 liberaria a ferramenta em qualquer desses casos).
+ * POSIX: o sh guarda a resposta do supervisor e só a repassa se for uma das formas canônicas, inteira: a liberação
+ * exata (com saída 0) ou a negação com motivo sem aspas, barras invertidas nem quebra de linha. Qualquer outra coisa
+ * (queda, lixo, resposta cortada, saída vazia) vira a negação fixa, sempre com saída 0.
  */
 export function posixHookCommand(inner: string): string {
-  return `out=$(${inner}); case "$out" in '{"decision":"allow",'*|'{"decision":"deny",'*) printf '%s' "$out" ;; *) printf '%s' '${HOOK_FALLBACK_DENY}' ;; esac`;
+  return [
+    `out=$(${inner}); st=$?; d='{"decision":"deny","reason":"'; r=\${out#"$d"}; r=\${r%'"}'}; nl='\n'`,
+    `if [ "$st" = 0 ] && [ "$out" = '{"decision":"allow"}' ]; then printf '%s' "$out"`,
+    `elif [ "$out" = "$d$r\\"}" ] && case "$r" in *[\\"\\\\]*|*"$nl"*) false ;; *) true ;; esac; then printf '%s' "$out"`,
+    `else printf '%s' '${HOOK_FALLBACK_DENY}'; fi`,
+  ].join("; ");
 }
 
 export function gateHookScriptPath(): string {
@@ -361,12 +368,14 @@ export function writeGateFiles(
   // Log próprio de cada preparação: retomada ou retentativa nunca confirmam o modelo com evidência de outra tentativa.
   const logPath = join(gateDir, `gate-log-${Date.now()}-${randomBytes(4).toString("hex")}.jsonl`);
   writeFileSync(logPath, "", { mode: 0o600, flag: "wx" });
-  const script = opts.hookScript ?? gateHookScriptPath();
+  // O supervisor sempre roda; hookScript (testes) troca só o processo filho que decide.
+  const script = gateHookScriptPath();
+  const worker = opts.hookScript;
   // macOS: variáveis de ambiente no shell POSIX (como sempre). Windows: arquivos por argumento, sem prefixo de ambiente.
   // Montada antes de mexer no .agents/: um caminho recusado não deixa a worktree sem hook.
   const command = win
-    ? win32HookCommand(opts.nodePath, [script, allowlistPath, logPath, String(timeoutSec)])
-    : posixHookCommand(`NODE_OPTIONS= DUO_GATE_ALLOWLIST=${shq(allowlistPath)} DUO_GATE_LOG=${shq(logPath)} DUO_GATE_TIMEOUT=${timeoutSec} ${shq(opts.nodePath)} ${shq(script)}`);
+    ? win32HookCommand(opts.nodePath, [script, allowlistPath, logPath, String(timeoutSec), ...(worker ? [worker] : [])])
+    : posixHookCommand(`NODE_OPTIONS= DUO_GATE_ALLOWLIST=${shq(allowlistPath)} DUO_GATE_LOG=${shq(logPath)} DUO_GATE_TIMEOUT=${timeoutSec}${worker ? ` DUO_GATE_WORKER=${shq(worker)}` : ""} ${shq(opts.nodePath)} ${shq(script)}`);
   const agents = join(worktreeRoot, ".agents");
   rmSync(agents, { recursive: true, force: true });
   mkdirSync(agents, { recursive: true });

@@ -1,5 +1,7 @@
-// Imagem do executor Gemini (spec 2026-12-10): o agy salva o PNG do subagente image-generator no HOME privado da
+// Imagem do executor Gemini (spec 2026-12-10): o agy salva a imagem do subagente image-generator no HOME privado da
 // cadeia, nunca na worktree; a ponte acha o arquivo novo, coloca-o no alvo autorizado e lembra a cota de imagem.
+// O formato segue a extensão do alvo (.png = PNG, .jpg/.jpeg = JPEG), sem conversão: o generate_image não deixa escolher o
+// formato (agy 1.5.30 no macOS grava JPEG mesmo com ImageName .png, 12/12/2026).
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
@@ -47,10 +49,21 @@ export function geminiWeeklyExhausted(text: string): { reset: string | null } | 
 
 const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
-/** PNG mais novo gerado nesta tentativa em <HOME>/.gemini/antigravity-cli/brain/<id>/; links e hard links nunca contam. */
-export function findGeneratedImage(privateHome: string, sinceMs: number): { path: string; count: number } | null {
+export type GeminiImageFormat = "png" | "jpeg";
+/** Formato exigido pela extensão do alvo; null para extensão não suportada. */
+export function imageFormatForTarget(rel: string): GeminiImageFormat | null {
+  return /\.png$/i.test(rel) ? "png" : /\.jpe?g$/i.test(rel) ? "jpeg" : null;
+}
+const FORMAT_LABEL: Record<GeminiImageFormat, string> = { png: "PNG (.png)", jpeg: "JPEG (.jpg)" };
+
+/**
+ * Imagem mais nova do formato pedido gerada nesta tentativa em <HOME>/.gemini/antigravity-cli/brain/<id>/; links e hard
+ * links nunca contam. Sem imagem do formato pedido, `other` diz o formato da mais nova de outro formato (PNG/JPEG).
+ */
+export function findGeneratedImage(privateHome: string, sinceMs: number, format: GeminiImageFormat = "png"): { path: string; count: number } | { path: null; count: 0; other: GeminiImageFormat } | null {
   const brain = join(privateHome, ".gemini", "antigravity-cli", "brain");
   const found: { path: string; mtimeMs: number }[] = [];
+  let other: { format: GeminiImageFormat; mtimeMs: number } | null = null;
   try {
     if (!lstatSync(brain).isDirectory()) return null;
     for (const id of readdirSync(brain)) {
@@ -60,18 +73,22 @@ export function findGeneratedImage(privateHome: string, sinceMs: number): { path
         const p = join(dir, f);
         const st = lstatSync(p);
         if (!st.isFile() || st.nlink !== 1 || st.size > MAX_IMAGE_BYTES || st.mtimeMs < sinceMs) continue;
-        if (imageInfo(p)?.format !== "png") continue;
+        const kind = imageInfo(p)?.format;
+        if (kind !== format) {
+          if ((kind === "png" || kind === "jpeg") && (!other || st.mtimeMs > other.mtimeMs)) other = { format: kind, mtimeMs: st.mtimeMs };
+          continue;
+        }
         found.push({ path: p, mtimeMs: st.mtimeMs });
       }
     }
   } catch { return null; }
-  if (!found.length) return null;
+  if (!found.length) return other ? { path: null, count: 0, other: other.format } : null;
   found.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return { path: (found[0] as { path: string }).path, count: found.length };
 }
 
 /** Copia a imagem byte a byte para o alvo (novo ou substituído) por arquivo temporário na mesma pasta e rename. */
-export function placeImage(src: string, targetAbs: string): { sha256: string; bytes: number; replacedSha256: string | null } {
+export function placeImage(src: string, targetAbs: string, format: GeminiImageFormat = "png"): { sha256: string; bytes: number; replacedSha256: string | null } {
   let replacedSha256: string | null = null;
   let st: ReturnType<typeof lstatSync> | null = null;
   try { st = lstatSync(targetAbs); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
@@ -82,7 +99,7 @@ export function placeImage(src: string, targetAbs: string): { sha256: string; by
     if (st.size > MAX_IMAGE_BYTES) throw new Error("o alvo existente passa de 64 MiB");
     replacedSha256 = sha256(readFileSync(targetAbs));
   }
-  const bytes = readSource(src);
+  const bytes = readSource(src, format);
   const tmp = join(dirname(targetAbs), `.duo-img-${randomBytes(6).toString("hex")}.tmp`);
   try {
     writeFileSync(tmp, bytes, { flag: "wx" });
@@ -94,8 +111,8 @@ export function placeImage(src: string, targetAbs: string): { sha256: string; by
   return { sha256: sha256(bytes), bytes: bytes.length, replacedSha256 };
 }
 
-/** Lê a origem pelo mesmo descritor que foi conferido: sem seguir link, arquivo comum sem hard link, PNG, até 64 MiB. */
-function readSource(src: string): Buffer {
+/** Lê a origem pelo mesmo descritor que foi conferido: sem seguir link, arquivo comum sem hard link, do formato pedido, até 64 MiB. */
+function readSource(src: string, format: GeminiImageFormat): Buffer {
   // O_NOFOLLOW não existe no Windows; lá o lstat abaixo recusa o link (a corrida que sobra exige o agy vivo, e ele já saiu).
   if (lstatSync(src).isSymbolicLink()) throw new Error("origem da imagem é um link");
   const fd = openSync(src, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -103,7 +120,7 @@ function readSource(src: string): Buffer {
     const st = fstatSync(fd);
     if (!st.isFile() || st.nlink !== 1 || st.size > MAX_IMAGE_BYTES) throw new Error("origem da imagem não é arquivo comum isolado");
     const b = readFileSync(fd);
-    if (imageInfoOf(b)?.format !== "png") throw new Error("origem da imagem não é PNG");
+    if (imageInfoOf(b)?.format !== format) throw new Error(`origem da imagem não é ${format.toUpperCase()}`);
     return b;
   } finally {
     closeSync(fd);
@@ -121,17 +138,24 @@ function regularSha(p: string): string | null {
 export type PlacedImage = { sha256: string; bytes: number; candidates: number; replacedSha256: string | null };
 
 /**
- * Coloca a imagem do Gemini no alvo da worktree. Retomada: sem PNG novo, reusa a imagem pendente da tentativa anterior
+ * Coloca a imagem do Gemini no alvo da worktree. Retomada: sem imagem nova, reusa a imagem pendente da tentativa anterior
  * (só se os bytes forem os mesmos) ou aceita o alvo que já tem a imagem colocada antes. Falha ao colocar não perde a
  * geração (que gastou cota): ela volta como pendente para a próxima tentativa.
  */
 export function placeGeminiImage(o: { privateHome: string; sinceMs: number; worktree: string; targetRel: string; prior?: { pending?: { path: string; sha256: string }; placedSha256?: string } }):
-  { placed: boolean; image?: PlacedImage; pending?: { path: string; sha256: string }; limitations: string[] } {
+  { placed: boolean; image?: PlacedImage; pending?: { path: string; sha256: string }; formatMismatch?: string; limitations: string[] } {
   const limitations: string[] = [];
   const abs = join(o.worktree, ...o.targetRel.split("/"));
-  const found = findGeneratedImage(o.privateHome, o.sinceMs);
+  const format = imageFormatForTarget(o.targetRel);
+  if (!format) return { placed: false, limitations: ["o alvo da imagem precisa terminar em .png, .jpg ou .jpeg"] };
+  const found = findGeneratedImage(o.privateHome, o.sinceMs, format);
   let source = found?.path ?? null;
   const candidates = found?.count ?? 1;
+  // Formato errado nesta tentativa: falha já, sem reusar imagem pendente ou colocada antes (seria resultado velho).
+  if (found?.path === null) {
+    const msg = `o agy gerou ${FORMAT_LABEL[found.other]}, mas o alvo pede ${FORMAT_LABEL[format]}; o agy não deixa escolher o formato: delegue de novo com o alvo em ${found.other === "jpeg" ? ".jpg" : ".png"}`;
+    return { placed: false, formatMismatch: msg, limitations: [msg] };
+  }
   if (found && found.count > 1) limitations.push(`o agy gerou ${found.count} imagens; usada a mais recente`);
   if (!source && o.prior?.pending && regularSha(o.prior.pending.path) === o.prior.pending.sha256) {
     source = o.prior.pending.path;
@@ -139,14 +163,14 @@ export function placeGeminiImage(o: { privateHome: string; sinceMs: number; work
   }
   if (!source) {
     if (o.prior?.placedSha256 && regularSha(abs) === o.prior.placedSha256) return { placed: true, limitations: ["imagem já colocada na tentativa anterior"] };
-    return { placed: false, limitations: [...limitations, "o agy não gerou imagem (nenhum PNG novo no HOME privado)"] };
+    return { placed: false, limitations: [...limitations, `o agy não gerou imagem (nenhum ${format.toUpperCase()} novo no HOME privado)`] };
   }
   const shaNow = regularSha(source);
   const pending = shaNow ? { path: source, sha256: shaNow } : undefined;
   try {
     const parent = relative(realpathSync(o.worktree), realpathSync(dirname(abs)));
     if (parent.startsWith("..") || isAbsolute(parent)) throw new Error("a pasta do alvo saiu da worktree");
-    const r = placeImage(source, abs);
+    const r = placeImage(source, abs, format);
     return { placed: true, image: { ...r, candidates }, limitations };
   } catch (e) {
     return { placed: false, ...(pending ? { pending } : {}), limitations: [...limitations, `não foi possível colocar a imagem: ${(e as Error).message}`] };

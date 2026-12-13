@@ -109,3 +109,4 @@ Para disparar em segundo plano (`duo delegate --request a.json &`), informe `iso
 - Roda sempre em worktree (o resultado volta como patch para `duo apply`), só no macOS, e não executa comandos: os comandos de aceite são da ponte. Não peça ao Gemini para rodar testes.
 - O modelo é um id completo `gemini-*` com o esforço no fim (ex.: `gemini-4-argon-high`); não combine com um `effort` diferente.
 - Enquanto a versão do `agy` não estiver na lista verificada, a delegação é recusada com a mensagem "não verificada".
+- Imagem pelo Gemini: um único alvo `.png` ou `.jpg`. O `agy` escolhe o formato e não deixa pedir outro (o 1.5.30 no macOS grava JPEG), e a extensão do alvo precisa bater com ele. Se não bater, a tarefa falha dizendo qual extensão usar: delegue de novo com ela. Precisa de PNG garantido? Use o Codex.

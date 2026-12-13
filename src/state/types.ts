@@ -193,6 +193,8 @@ export type Task = {
     geminiImage?: { source: "agy generate_image"; sha256: string; bytes: number; candidates: number; replacedSha256: string | null; imageModel: null };
     /** Imagem gerada que a ponte não conseguiu colocar: a retomada reusa (mesmos bytes) em vez de gastar cota de novo. */
     geminiImagePending?: { path: string; sha256: string };
+    /** Esta tentativa gerou imagem em outro formato que o do alvo: a tarefa falha com esta mensagem (sem reusar imagem anterior). */
+    geminiImageFormatMismatch?: string;
   };
   effort?: { requested: string | null };
   native: { sessionId: string | null };

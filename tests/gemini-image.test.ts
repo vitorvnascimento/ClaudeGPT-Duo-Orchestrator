@@ -18,6 +18,7 @@ function png(tag = "a"): Buffer {
   ihdr.writeUInt32BE(13, 0); ihdr.write("IHDR", 4, "latin1"); ihdr.writeUInt32BE(16, 8); ihdr.writeUInt32BE(16, 12);
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ihdr, Buffer.from(tag)]);
 }
+const jpeg = (tag = "a") => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(16), Buffer.from(tag)]);
 const USAGE = "Gemini Models\tWeekly Limit Remaining\t0%\t2026-12-12T22:27:40Z\nGemini Models\tFive Hour Limit Remaining\tdisabled\t\nClaude and GPT models\tWeekly Limit Remaining\t44%\t2026-12-15T22:18:03Z\n";
 
 describe("agy usage", () => {
@@ -74,6 +75,12 @@ describe("findGeneratedImage", () => {
     assert.equal(findGeneratedImage(h, since), null);
   });
   it("no brain folder yields null", () => assert.equal(findGeneratedImage(tmp("duo-img-home-"), since), null));
+  it("finds a JPEG when asked for jpeg, and reports the other format when asked for png", () => {
+    const { h, brain } = home();
+    writeFileSync(join(brain, "robo_1.jpg"), jpeg());
+    assert.deepEqual(findGeneratedImage(h, since, "jpeg"), { path: join(brain, "robo_1.jpg"), count: 1 });
+    assert.deepEqual(findGeneratedImage(h, since, "png"), { path: null, count: 0, other: "jpeg" });
+  });
 });
 
 describe("placeImage", () => {
@@ -192,6 +199,31 @@ describe("placeGeminiImage (colocação e retomada)", () => {
     const r = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: w, targetRel: "assets/logo.png", prior: { pending: { path: join(brain, "a.png"), sha256: sha(png("a")) } } });
     assert.equal(r.placed, false);
     assert.ok(r.limitations.some((l) => l.includes("o agy não gerou imagem")));
+  });
+  it("jpg target places the JPEG; png target with only a JPEG says to use .jpg", () => {
+    const { h, w, brain } = wt();
+    writeFileSync(join(brain, "robo_1.jpg"), jpeg("r"));
+    const ok = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: w, targetRel: "assets/robo.jpg" });
+    assert.equal(ok.placed, true);
+    assert.deepEqual(readFileSync(join(w, "assets", "robo.jpg")), jpeg("r"));
+    const bad = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: w, targetRel: "assets/robo.png" });
+    assert.equal(bad.placed, false);
+    assert.ok(bad.limitations.some((l) => l.includes("delegue de novo com o alvo em .jpg")), JSON.stringify(bad.limitations));
+    assert.ok(!existsSync(join(w, "assets", "robo.png")));
+  });
+  it("format mismatch on resume never reuses the pending or already placed image", () => {
+    const { h, w, brain } = wt();
+    writeFileSync(join(w, "assets", "robo.jpg"), jpeg("old"));
+    writeFileSync(join(brain, "new.png"), png("new"));
+    const r = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: w, targetRel: "assets/robo.jpg",
+      prior: { placedSha256: sha(jpeg("old")), pending: { path: join(w, "assets", "robo.jpg"), sha256: sha(jpeg("old")) } } });
+    assert.equal(r.placed, false);
+    assert.match(String(r.formatMismatch), /delegue de novo com o alvo em \.png/);
+  });
+  it("placeImage refuses a source whose format differs from the requested one", () => {
+    const d = tmp("duo-img-fmt-");
+    writeFileSync(join(d, "src.jpg"), jpeg());
+    assert.throws(() => placeImage(join(d, "src.jpg"), join(d, "out.png")), /origem da imagem não é PNG/);
   });
   it("resume with the image already placed counts it as placed", () => {
     const { h, w } = wt();

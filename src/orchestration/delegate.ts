@@ -342,8 +342,8 @@ function runGates(
 
   if (req.executor === "gemini" && task.needs.includes("image_generation")) {
     const [only, ...more] = scope.entries;
-    if (!only || more.length || only.isDir || !/\.png$/i.test(only.rel)) {
-      return { ok: false, reason: "o executor gemini gera uma imagem por tarefa: declare um único alvo de arquivo .png (para várias imagens, delegue várias tarefas)" };
+    if (!only || more.length || only.isDir || !/\.(png|jpe?g)$/i.test(only.rel)) {
+      return { ok: false, reason: "o executor gemini gera uma imagem por tarefa: declare um único alvo de arquivo .png ou .jpg (para várias imagens, delegue várias tarefas)" };
     }
     if (!isImageVerifiedAgy(caps.rawVersion ?? null, gem.platform ?? process.platform, gem.imageVerified ?? GEMINI_IMAGE_VERIFIED)) {
       return { ok: false, reason: `geração de imagem ainda não verificada no agy ${agyVersionLabel(caps.rawVersion)} desta plataforma; use o executor codex` };
@@ -1415,16 +1415,18 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   gemPrep?.attempt.cleanup();
   settleDrift(); // a remoção da marca pela ponte não é deriva da tentativa
   releaseClaim?.();
-  // Imagem do Gemini: o agy grava o PNG no HOME privado; a ponte coloca o mais novo no único alvo da tarefa.
+  // Imagem do Gemini: o agy grava a imagem no HOME privado; a ponte coloca o mais novo no único alvo da tarefa.
   // Falha ao colocar segue o caminho normal (a checagem de imagem reprova) e guarda a imagem como pendente.
   const placedImage: string[] = [];
   if (gemPrep && task.needs.includes("image_generation") && !outcome.errorKind && outcome.report?.status === "completed") {
-    const target = ctx.entries[0] as ScopeEntry; // gates: exatamente um alvo .png
+    const target = ctx.entries[0] as ScopeEntry; // gates: exatamente um alvo .png/.jpg/.jpeg
     const prev = task.evidence;
     const r = placeGeminiImage({ privateHome: gemPrep.home, sinceMs: attemptSince, worktree: execCwd, targetRel: target.rel,
       prior: { ...(prev?.geminiImagePending ? { pending: prev.geminiImagePending } : {}), ...(prev?.geminiImage ? { placedSha256: prev.geminiImage.sha256 } : {}) } });
     for (const l of r.limitations) if (!task.limitations.includes(l)) task.limitations.push(l);
-    const { geminiImagePending: _old, ...rest } = task.evidence ?? {};
+    const { geminiImagePending: _old, geminiImageFormatMismatch: _oldMismatch, geminiImage: prevImage, ...base } = task.evidence ?? {};
+    // Com formato errado a imagem colocada antes deixa de valer: o alvo não recebe a imagem desta tentativa.
+    const rest = r.formatMismatch ? { ...base, geminiImageFormatMismatch: r.formatMismatch } : { ...base, ...(prevImage ? { geminiImage: prevImage } : {}) };
     task.evidence = { ...rest, ...(r.image ? { geminiImage: { source: "agy generate_image" as const, ...r.image, imageModel: null } } : {}), ...(r.pending ? { geminiImagePending: r.pending } : {}) };
     if (r.placed) placedImage.push(target.rel);
   }
@@ -1788,6 +1790,8 @@ function decide(
   if (rep.status === "blocked" || rep.status === "partial") return ["blocked", `executor reportou ${rep.status}: ${rep.blockedReason ?? rep.summary}`.slice(0, 600)];
   if (rep.status === "failed") return ["failed", `executor reportou falha: ${rep.summary}`.slice(0, 600)];
   if (v.staleBase) return ["failed", "o estado base mudou durante a execução (HEAD ou arquivos do escopo); resultado não integrado"];
+  // Gemini que gerou no outro formato nesta tentativa: falha dizendo qual extensão usar, mesmo com imagem velha no alvo.
+  if (task.needs.includes("image_generation") && task.executor === "gemini" && task.evidence?.geminiImageFormatMismatch) return ["failed", task.evidence.geminiImageFormatMismatch];
   if (task.needs.includes("image_generation") && !(v.images ?? []).length) {
     return ["failed", "nenhuma imagem válida (PNG/JPEG/WebP/GIF) foi gravada no escopo autorizado, apesar do relatório \"completed\""];
   }

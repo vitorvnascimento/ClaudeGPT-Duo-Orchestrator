@@ -2252,7 +2252,7 @@ describe("delegação ao gemini: imagens (Nano Banana)", () => {
     const s = setup();
     // gate contornado (simulado): o executor grava um PNG válido no alvo e o agy não gera imagem nova
     const forged = `base64:${png("forged").toString("base64")}`;
-    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "jpeg", FAKE_AGY_WRITES: JSON.stringify({ "assets/logo.png": forged }) }, IMG);
+    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "none", FAKE_AGY_WRITES: JSON.stringify({ "assets/logo.png": forged }) }, IMG);
     assert.equal(out.summary.state, "failed", JSON.stringify(out.summary));
     assert.match(String(out.summary.outcome), /não colocada pela ponte/);
   });
@@ -2266,9 +2266,25 @@ describe("delegação ao gemini: imagens (Nano Banana)", () => {
     assert.ok(t.limitations.includes("o agy gerou 2 imagens; usada a mais recente"), JSON.stringify(t.limitations));
   });
 
-  it("refuses image task with two targets, a dir target or a non-png target", async () => {
+  it("jpeg target receives the JPEG the agy generated", requiresSymlink, async () => {
     const s = setup();
-    for (const allowedPaths of [["assets/a.png", "assets/b.png"], ["assets/"], ["assets/logo.jpg"]]) {
+    const out = await run(s, imgReq({ scope: { allowedPaths: ["assets/logo.jpg"] } }), { FAKE_AGY_IMAGE: "jpeg" }, IMG);
+    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
+    const t = task(s, out.summary.taskId);
+    assert.equal(t.evidence?.geminiImage?.sha256, sha(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(32)])));
+    assert.deepEqual(t.evidence?.images?.map((i) => [i.path, i.generatedByExecutorTool]), [["assets/logo.jpg", true]]);
+  });
+
+  it("png target with a JPEG generated fails and says to use .jpg", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "jpeg" }, IMG);
+    assert.equal(out.summary.state, "failed", JSON.stringify(out.summary));
+    assert.match(String(out.summary.outcome), /o agy gerou JPEG \(\.jpg\), mas o alvo pede PNG \(\.png\).*alvo em \.jpg/);
+  });
+
+  it("refuses image task with two targets, a dir target or an unsupported extension", async () => {
+    const s = setup();
+    for (const allowedPaths of [["assets/a.png", "assets/b.png"], ["assets/"], ["assets/logo.gif"], ["assets/logo.webp"]]) {
       const out = await run(s, imgReq({ scope: { allowedPaths } }), { FAKE_AGY_IMAGE: "png" }, IMG);
       assert.match(JSON.stringify(out.summary), /uma imagem por tarefa/, JSON.stringify(allowedPaths));
     }

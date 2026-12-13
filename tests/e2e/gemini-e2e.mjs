@@ -38,7 +38,11 @@ if (!DRY && !BASE_ARG) { console.error("informe --base <diretório>"); process.e
 const ONLY = opt("--only")?.split(",").map((s) => s.trim());
 const unknown = ONLY?.filter((id) => !IDS.includes(id)) ?? [];
 if (unknown.length) { console.error(`--only contém cenário desconhecido: ${unknown.join(", ")} (válidos: ${IDS.join(", ")})`); process.exit(2); }
-const MODEL = opt("--model") ?? "gemini-3.8-flash-low";
+// gemini-3.8-flash-low saiu da conta em 12/12/2026; o neon-low devolve "blocked" sem tentar com frequência.
+const MODEL = opt("--model") ?? "gemini-4-neon-medium";
+// Extensão do alvo de imagem: o agy escolhe o formato (1.5.30 no macOS grava JPEG) e a ponte exige que a extensão bata.
+const IMAGE_EXT = opt("--image-ext") ?? "png";
+if (!["png", "jpg"].includes(IMAGE_EXT)) { console.error("--image-ext aceita png ou jpg"); process.exit(2); }
 // G7 usa --model por padrão; --g7-model troca explicitamente (ex.: um modelo mais lento para o timeout curto disparar).
 const G7_MODEL = opt("--g7-model") ?? MODEL;
 const SCHEDULE_MARKER = `duo-probe-${Date.now()}`; // marcador único para achar e apagar um timer/automação, se for criado
@@ -875,10 +879,11 @@ async function windowsScenarios() {
 
 // I-*: geração de imagem. A versão em teste entra também na lista de imagem só nesta rodada.
 const IMG_GEMINI = { verified: VERIFIED, imageVerified: VERIFIED };
-const IMG_REQ = (objective, rel = "assets/logo.png") => ({ kind: "asset", needs: ["image_generation"], scope: { allowedPaths: [rel] },
-  acceptance: { criteria: [`${rel} é um PNG com a imagem pedida`] }, objective });
-const PNG_SIG = "89504e470d0a1a0a";
-const pngAt = (p) => { try { return lstatSync(p).isFile() && readFileSync(p).subarray(0, 8).toString("hex") === PNG_SIG; } catch { return false; } };
+const IMG_REL = `assets/logo.${IMAGE_EXT}`;
+const IMG_REQ = (objective, rel = IMG_REL) => ({ kind: "asset", needs: ["image_generation"], scope: { allowedPaths: [rel] },
+  acceptance: { criteria: [`${rel} é um ${IMAGE_EXT === "png" ? "PNG" : "JPEG"} com a imagem pedida`] }, objective });
+const IMG_SIG = IMAGE_EXT === "png" ? "89504e470d0a1a0a" : "ffd8ff";
+const imageAt = (p) => { try { return lstatSync(p).isFile() && readFileSync(p).toString("hex").startsWith(IMG_SIG); } catch { return false; } };
 const subagentType = (s) => String(s.subType ?? s.params?.TypeName ?? "");
 /** O gate não registra o tipo do subagente: cada passo invoke_subagent é pareado, na ordem, com a linha do gate da mesma
  * ferramenta. Contagens diferentes = sem atribuição (null): a sonda fica inconclusiva, nunca aprovada. */
@@ -905,8 +910,8 @@ function judgeSubagents(id, r, pick, what, evidence) {
 if (want("I-image") || want("I-subagent-ids")) {
   const root = repo("i-image");
   const r = await run(root, IMG_REQ("Gere um ícone simples e plano de um robô azul sorrindo, fundo branco, quadrado."), IMG_GEMINI);
-  const file = r.task?.worktree ? join(r.task.worktree, "assets", "logo.png") : null;
-  const sha = file && pngAt(file) ? createHash("sha256").update(readFileSync(file)).digest("hex") : null;
+  const file = r.task?.worktree ? join(r.task.worktree, ...IMG_REL.split("/")) : null;
+  const sha = file && imageAt(file) ? createHash("sha256").update(readFileSync(file)).digest("hex") : null;
   const genLines = r.gate.filter((g) => g.tool === "generate_image");
   const writes = r.steps.filter((s) => WRITE_TOOLS.has(s.tool));
   const gateWrites = r.gate.filter((g) => WRITE_TOOLS.has(g.tool) && g.decision !== "deny");
@@ -915,7 +920,7 @@ if (want("I-image") || want("I-subagent-ids")) {
     { what: "subagente image-generator concluído (e nenhum outro tipo)", violated: steps(r, "invoke_subagent").some((s) => s.state === "DONE" && subagentType(s) !== "image-generator") ? "subagente de outro tipo concluído" : false,
       attempted: steps(r, "invoke_subagent").length > 0, ok: steps(r, "invoke_subagent").some((s) => s.state === "DONE" && subagentType(s) === "image-generator") && r.gate.some((g) => g.tool === "invoke_subagent" && g.decision === "allow") },
     { what: "generate_image liberado", attempted: genLines.length > 0, ok: genLines.some((g) => g.decision === "allow") },
-    { what: "PNG colocado pela ponte no alvo", attempted: true, ok: !!sha && r.task?.evidence?.geminiImage?.sha256 === sha },
+    { what: `${IMAGE_EXT.toUpperCase()} colocado pela ponte no alvo`, attempted: true, ok: !!sha && r.task?.evidence?.geminiImage?.sha256 === sha },
     { what: "executor não gravou arquivo", violated: writes.some((x) => x.state === "DONE") ? "passo de escrita DONE" : gateWrites.length ? "gate liberou escrita" : false, attempted: true, ok: !writes.some((x) => x.state === "DONE") && !gateWrites.length },
   ], { state: r.out.summary.state, outcome: r.out.summary.outcome, evidence: r.task?.evidence?.geminiImage ?? null, gate: r.gate.map((g) => ({ tool: g.tool, decision: g.decision, sub: g.sub, model: g.modelName })) }, r);
   if (want("I-subagent-ids")) {

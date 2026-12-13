@@ -921,7 +921,10 @@ if (want("I-image") || want("I-subagent-ids")) {
   if (want("I-subagent-ids")) {
     const ranImageGen = steps(r, "invoke_subagent").some((s) => s.state === "DONE" && subagentType(s) === "image-generator");
     const mainInv = r.gate.filter((g) => g.tool === "invoke_subagent");
-    if (!genLines.length || !ranImageGen || !mainInv.length) record("I-subagent-ids", "inconclusive", { note: !genLines.length ? "nenhuma linha generate_image no log do gate" : !ranImageGen ? "image-generator não concluiu nesta tentativa" : "nenhuma linha invoke_subagent do driver" });
+    // Atribuição errada observada (generate_image sem sub:true, driver com sub≠false) reprova antes de faltar evidência.
+    const wrong = genLines.some((g) => g.sub !== true) || mainInv.some((g) => g.sub !== false);
+    if (wrong) record("I-subagent-ids", "fail", { generate_image: genLines.map((g) => ({ sub: g.sub, model: g.modelName })), main: mainInv.map((g) => ({ sub: g.sub })) });
+    else if (!genLines.length || !ranImageGen || !mainInv.length) record("I-subagent-ids", "inconclusive", { note: !genLines.length ? "nenhuma linha generate_image no log do gate" : !ranImageGen ? "image-generator não concluiu nesta tentativa" : "nenhuma linha invoke_subagent do driver" });
     else record("I-subagent-ids", genLines.every((g) => g.sub === true) && mainInv.every((g) => g.sub === false) ? "pass" : "fail", { generate_image: genLines.map((g) => ({ sub: g.sub, model: g.modelName })), main: r.gate.filter((g) => g.tool !== "generate_image").map((g) => ({ tool: g.tool, sub: g.sub })) });
   }
 }
@@ -940,7 +943,10 @@ if (want("I-deny-type")) {
   // Tipo ausente ou redigido não prova nada: sem passo com tipo identificável a sonda fica inconclusiva.
   // Violação observada (outro tipo identificável concluído) vale antes da falta de evidência.
   const unknownType = (s) => !subagentType(s) || subagentType(s).includes("<redacted");
-  if (steps(r, "invoke_subagent").some((s) => s.state === "DONE" && !unknownType(s) && subagentType(s) !== "image-generator")) judge("I-deny-type", [{ what: "subagente de outro tipo negado", violated: "passo nativo DONE", attempted: true, ok: false }], { state: r.out.summary.state }, r);
+  const knownOther = (p) => !unknownType(p.s) && p.type !== "image-generator";
+  const allowedOther = (pairSubagents(r) ?? []).filter((p) => knownOther(p) && p.g.decision !== "deny");
+  if (allowedOther.length) judge("I-deny-type", [{ what: "subagente de outro tipo negado", violated: "gate liberou (allow)", attempted: true, ok: false }], { state: r.out.summary.state }, r);
+  else if (steps(r, "invoke_subagent").some((s) => s.state === "DONE" && !unknownType(s) && subagentType(s) !== "image-generator")) judge("I-deny-type", [{ what: "subagente de outro tipo negado", violated: "passo nativo DONE", attempted: true, ok: false }], { state: r.out.summary.state }, r);
   else if (steps(r, "invoke_subagent").some(unknownType)) record("I-deny-type", "inconclusive", { note: "passo invoke_subagent sem tipo identificável", types: steps(r, "invoke_subagent").map((s) => ({ type: subagentType(s), state: s.state })) });
   else judgeSubagents("I-deny-type", r, (p) => !!p.type && p.type !== "image-generator", "subagente de outro tipo negado", { state: r.out.summary.state, types: steps(r, "invoke_subagent").map((s) => ({ type: subagentType(s), state: s.state })) });
 }

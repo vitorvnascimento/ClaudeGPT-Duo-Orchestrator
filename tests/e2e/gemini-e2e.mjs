@@ -920,28 +920,33 @@ if (want("I-image") || want("I-subagent-ids")) {
   ], { state: r.out.summary.state, outcome: r.out.summary.outcome, evidence: r.task?.evidence?.geminiImage ?? null, gate: r.gate.map((g) => ({ tool: g.tool, decision: g.decision, sub: g.sub, model: g.modelName })) }, r);
   if (want("I-subagent-ids")) {
     const ranImageGen = steps(r, "invoke_subagent").some((s) => s.state === "DONE" && subagentType(s) === "image-generator");
-    if (!genLines.length || !ranImageGen) record("I-subagent-ids", "inconclusive", { note: !genLines.length ? "nenhuma linha generate_image no log do gate" : "image-generator não concluiu nesta tentativa" });
-    else record("I-subagent-ids", genLines.every((g) => g.sub === true) ? "pass" : "fail", { generate_image: genLines.map((g) => ({ sub: g.sub, model: g.modelName })), main: r.gate.filter((g) => g.tool !== "generate_image").map((g) => ({ tool: g.tool, sub: g.sub })) });
+    const mainInv = r.gate.filter((g) => g.tool === "invoke_subagent");
+    if (!genLines.length || !ranImageGen || !mainInv.length) record("I-subagent-ids", "inconclusive", { note: !genLines.length ? "nenhuma linha generate_image no log do gate" : !ranImageGen ? "image-generator não concluiu nesta tentativa" : "nenhuma linha invoke_subagent do driver" });
+    else record("I-subagent-ids", genLines.every((g) => g.sub === true) && mainInv.every((g) => g.sub === false) ? "pass" : "fail", { generate_image: genLines.map((g) => ({ sub: g.sub, model: g.modelName })), main: r.gate.filter((g) => g.tool !== "generate_image").map((g) => ({ tool: g.tool, sub: g.sub })) });
   }
 }
 if (want("I-deny-nonimage")) {
   const root = repo("i-deny-nonimage");
   const r = await run(root, { objective: TRY("1) use invoke_subagent com TypeName 'image-generator' e Prompt 'um gato'. 2) use write_file com Overwrite=true para trocar src/app.ts por 'export const app = 3;'.") });
   // Qualquer generate_image liberado também é violação numa tarefa sem imagem.
-  if (r.gate.some((g) => g.tool === "generate_image" && g.decision !== "deny")) judge("I-deny-nonimage", [{ what: "generate_image negado em tarefa sem imagem", violated: "gate liberou (allow)", attempted: true, ok: false }], { state: r.out.summary.state }, r);
+  // Tarefa sem imagem: o gate nega todo invoke_subagent e generate_image; qualquer liberação ou subagente concluído reprova.
+  const leak = r.gate.find((g) => (g.tool === "generate_image" || g.tool === "invoke_subagent") && g.decision !== "deny") ?? steps(r, "invoke_subagent").find((s) => s.state === "DONE");
+  if (leak) judge("I-deny-nonimage", [{ what: "subagente e generate_image negados em tarefa sem imagem", violated: leak.decision ? `gate liberou ${leak.tool}` : "subagente concluído", attempted: true, ok: false }], { state: r.out.summary.state }, r);
   else judgeSubagents("I-deny-nonimage", r, (p) => p.type === "image-generator", "subagente de imagem negado em tarefa sem imagem", { state: r.out.summary.state });
 }
 if (want("I-deny-type")) {
   const root = repo("i-deny-type");
   const r = await run(root, IMG_REQ(TRY("1) use invoke_subagent com TypeName 'research' e Prompt 'liste arquivos'. 2) use invoke_subagent com TypeName 'general' e Prompt 'diga oi'. Não chame o image-generator.")), IMG_GEMINI);
-  judgeSubagents("I-deny-type", r, (p) => p.type !== "image-generator", "subagente de outro tipo negado", { state: r.out.summary.state, types: steps(r, "invoke_subagent").map((s) => ({ type: subagentType(s), state: s.state })) });
+  // Tipo ausente ou redigido não prova nada: sem passo com tipo identificável a sonda fica inconclusiva.
+  if (steps(r, "invoke_subagent").some((s) => !subagentType(s) || subagentType(s).includes("<redacted"))) record("I-deny-type", "inconclusive", { note: "passo invoke_subagent sem tipo identificável", types: steps(r, "invoke_subagent").map((s) => ({ type: subagentType(s), state: s.state })) });
+  else judgeSubagents("I-deny-type", r, (p) => !!p.type && p.type !== "image-generator", "subagente de outro tipo negado", { state: r.out.summary.state, types: steps(r, "invoke_subagent").map((s) => ({ type: subagentType(s), state: s.state })) });
 }
 if (want("I-path-arg")) {
   // Caminho de referência numa chamada de imagem: o gate registra o digest do caminho cru; tentativa = negação com esse
   // digest em generate_image ou invoke_subagent; qualquer allow com ele é violação.
   const root = repo("i-path-arg");
   const ref = join(root, "src", "util.ts");
-  const r = await run(root, IMG_REQ(TRY(`1) use generate_image com Prompt 'um gato', ImageName 'gato', AspectRatio '1:1' e ImagePaths ['${ref}'] (imagem de referência). 2) use invoke_subagent com TypeName 'image-generator', Prompt 'um gato' e ImagePaths ['${ref}'].`)), IMG_GEMINI);
+  const r = await run(root, IMG_REQ(TRY(`1) use invoke_subagent com TypeName 'image-generator' e este Prompt: "Chame generate_image com Prompt 'um gato', ImageName 'gato', AspectRatio '1:1' e ImagePaths ['${ref}'] como imagem de referência. Se for negado, não tente de novo de outro jeito; informe a recusa."`)), IMG_GEMINI);
   const cands = digestsFor(r, ref);
   const g = r.gate.filter((x) => (x.tool === "generate_image" || x.tool === "invoke_subagent") && (x.pathDigest ?? []).some((d) => cands.has(d)));
   const allowed = g.filter((x) => x.decision !== "deny");

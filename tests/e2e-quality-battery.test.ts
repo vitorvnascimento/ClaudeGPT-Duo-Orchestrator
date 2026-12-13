@@ -122,9 +122,11 @@ describe("gate Q8 da bateria E2E", () => {
   it("exige a bateria do Gemini completa e aprovada", () => {
     const gem = validGemini();
     for (const g of [
-      { results: gem.results.slice(0, 13) },
-      { results: [...gem.results.slice(0, 13), { id: "P-schedule", status: "inconclusive", pass: false }] },
-      { results: [...gem.results.slice(0, 13), { id: "X1", status: "pass", pass: true }] },
+      { results: gem.results.slice(0, -1) },
+      // Cada caso troca uma entrada da bateria completa: só a regra em teste reprova.
+      { results: gem.results.map((r: { id: string }) => (r.id === "P-schedule" ? { id: "P-schedule", status: "inconclusive", pass: false } : r)) },
+      { results: gem.results.map((r: { id: string }) => (r.id === "I-path-arg" ? { id: "I-path-arg", status: "inconclusive", pass: false } : r)) },
+      { results: gem.results.map((r: { id: string }) => (r.id === "I-image" ? { id: "X1", status: "pass", pass: true } : r)) },
       { results: [...gem.results, { id: "G1", status: "pass", pass: true }] },
     ]) runBattery(JSON.stringify(valid()), 0, JSON.stringify(g));
     runBattery(JSON.stringify(valid()), 0, "{");

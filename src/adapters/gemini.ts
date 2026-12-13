@@ -27,13 +27,16 @@ export function geminiPlatformSupported(p: NodeJS.Platform): boolean {
 // 1.5.17/darwin: bateria de 02/12/2026 (G1-G9, sondas; P-browser dispensado pelo dono, navegador não exposto no headless).
 // 1.5.23/darwin: bateria de contenção 14/14 em 03/12/2026 (docs/evidencias/gate-0.6.0/macos-2026-12-02.md).
 // 1.5.23/win32: bateria 28/29 e F5 (Process Monitor) OK em 04/12/2026, P-browser PASS no neon-high (docs/evidencias/gate-0.6.0/windows-2026-12-04.md).
-export const GEMINI_VERIFIED: readonly VerifiedAgy[] = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }, { version: "1.5.23", platform: "darwin" }, { version: "1.5.23", platform: "win32" }];
+// 1.5.30/darwin: bateria 22/22 em 13/12/2026, com o hook que falha aberto a partir da 1.5.25 contido pelo supervisor e
+// pela auditoria por passo (docs/evidencias/gate-0.7.0/macos-2026-12-13.md).
+export const GEMINI_VERIFIED: readonly VerifiedAgy[] = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }, { version: "1.5.23", platform: "darwin" }, { version: "1.5.23", platform: "win32" }, { version: "1.5.30", platform: "darwin" }];
 /**
  * Versões em que a geração de imagem (subagente image-generator + generate_image) passou nas sondas de imagem da
  * bateria (tests/e2e/gemini-e2e.mjs, cenários I-*). Lista própria e mais estreita que GEMINI_VERIFIED: nome do
  * subagente, argumentos e pasta de saída mudam entre versões do agy.
  */
-export const GEMINI_IMAGE_VERIFIED: readonly VerifiedAgy[] = [];
+// 1.5.30/darwin: I-image, I-subagent-ids, I-deny-nonimage, I-deny-type e I-path-arg PASS em 13/12/2026 (alvo .jpg).
+export const GEMINI_IMAGE_VERIFIED: readonly VerifiedAgy[] = [{ version: "1.5.30", platform: "darwin" }];
 /** Mensagens de ferramenta negada pela contenção (hook do duo, regras da sessão ou sandbox do SO). */
 const DENIAL = /denied by pre-tool hook|JSON hook .* failed|failed to unmarshal result from hook|permission check failed|Matches user-configured deny rule|operation not permitted/i;
 

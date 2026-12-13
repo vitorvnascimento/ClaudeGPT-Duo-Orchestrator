@@ -500,7 +500,8 @@ const CRITERIA = {
   },
 
   async Q9() {
-    const r = spawnSync("npm", ["test"], { cwd: ROOT, encoding: "utf8", timeout: 10 * 60_000 });
+    // Guarda de tempo, não critério: a suíte passou de 10 min (build + ~1520 testes em série) em 13/12/2026.
+    const r = spawnSync("npm", ["test"], { cwd: ROOT, encoding: "utf8", timeout: 20 * 60_000 });
     // Contagens só do resumo TAP final (o último bloco "# tests ... # duration_ms"), nunca de diagnósticos no meio.
     const summary = /# tests (\d+)\n# suites \d+\n# pass (\d+)\n# fail (\d+)\n# cancelled (\d+)\n# skipped (\d+)\n# todo (\d+)\n# duration_ms [\d.]+\s*$/.exec(r.stdout);
     const m = summary && [summary[0], summary[1], summary[2], summary[3]];

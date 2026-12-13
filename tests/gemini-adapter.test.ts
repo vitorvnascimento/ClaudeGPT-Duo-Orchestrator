@@ -324,8 +324,8 @@ describe("GeminiAdapter: modelos do subagente de imagem", () => {
     const out = finishWith([{ tool: "write_file", decision: "allow", modelName: "gemini-4-argon-high" }]);
     assert.equal(out.imageDriverModels, undefined);
   });
-  it("image-verified list starts empty and matches exactly", () => {
-    assert.deepEqual(GEMINI_IMAGE_VERIFIED, []);
+  it("image-verified list names exact version+platform pairs and matches exactly", () => {
+    assert.deepEqual(GEMINI_IMAGE_VERIFIED, [{ version: "1.5.30", platform: "darwin" }]);
     const list = [{ version: "1.5.28", platform: "darwin" as const }];
     assert.equal(isImageVerifiedAgy("1.5.28", "darwin", list), true);
     assert.equal(isImageVerifiedAgy("1.5.28", "win32", list), false);

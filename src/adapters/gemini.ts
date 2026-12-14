@@ -150,11 +150,11 @@ export class GeminiAdapter implements ExecutorAdapter {
     let result: Record<string, unknown> | null = null;
     // Chamadas paralelas: os hooks rodam um de cada vez, então a folga cobre dois prazos do hook.
     const audit = gateLogPath ? new GateAudit(gateLogPath, (hookTimeoutSec * 2 + 5) * 1000) : null;
-    const gateBreach = (now: number, final = false): string | null => {
+    const gateBreach = (now: number, final = false, cut = false): string | null => {
       if (!audit) return null;
       // Ao fim (também em execução cortada, que pode ser retomada na mesma worktree): nada pode ficar sem decisão.
       if (final && events.malformed > 0) return audit.breach ?? "contenção do Gemini quebrada: evento ilegível no stream (auditoria do gate incompleta); resultado não integrado";
-      return audit.check(now, final);
+      return audit.check(now, final, cut);
     };
     return {
       gateBreach,

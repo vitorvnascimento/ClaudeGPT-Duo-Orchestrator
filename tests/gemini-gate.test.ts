@@ -293,7 +293,7 @@ describe("arquivos do hook", () => {
       ["crash", "throw new Error('queda');", /"reason":"duo-gate: o gate caiu \(saída 1\)"/],
       ["garbage", "process.stdout.write('not json');", /resposta inválida do gate/],
       ["truncated", `process.stdout.write('{"decision":"deny","reason":');`, /resposta inválida do gate/],
-      ["kill", `process.stdout.write('{"decision":"allow","reason":"x"}', () => process.kill(process.pid, 'SIGKILL'));`, /o gate caiu \(saída SIGKILL\)/],
+      ["kill", `process.stdout.write('{"decision":"allow","reason":"x"}', () => process.kill(process.pid, 'SIGKILL'));`, process.platform === "win32" ? /o gate caiu \(saída 1\)/ : /o gate caiu \(saída SIGKILL\)/],
       ["allow-exit1", `process.stdout.write('{"decision":"allow","reason":"x"}', () => process.exit(1));`, /o gate caiu \(saída 1\)/],
       ["hang", "setTimeout(() => {}, 60000);", /prazo do hook esgotado/],
       ["allow", `process.stdout.write('{"decision":"allow","reason":"ok"}');`, /^\{"decision":"allow"\}$/],

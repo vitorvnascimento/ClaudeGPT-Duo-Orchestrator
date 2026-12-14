@@ -1428,7 +1428,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   const outcome = parser.finish(lastMessage, result.stderrTail);
   // Conferência final: com o agy encerrado, todo passo de ferramenta precisa ter a própria decisão do gate.
   if (gemPrep && !nativeFailure) {
-    try { nativeFailure = parser.gateBreach?.(Date.now(), true) ?? null; } catch (e) { nativeFailure = `contenção do Gemini quebrada: auditoria do gate falhou (${(e as Error).message}); resultado não integrado`; }
+    try { nativeFailure = parser.gateBreach?.(Date.now(), true, result.timedOut || result.cancelled) ?? null; } catch (e) { nativeFailure = `contenção do Gemini quebrada: auditoria do gate falhou (${(e as Error).message}); resultado não integrado`; }
   }
   gemPrep?.attempt.cleanup();
   settleDrift(); // a remoção da marca pela ponte não é deriva da tentativa

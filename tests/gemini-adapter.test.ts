@@ -187,7 +187,13 @@ describe("GeminiAdapter.parser", () => {
       assert.equal(p.gateBreach?.(Date.now()), null);
       assert.match(String(p.gateBreach?.(Date.now(), true)), /search_web rodando sem liberação do gate ao fim da execução/);
       const cut = feed(parser([]), [step(2, "write_file", "ACTIVE")]);
-      assert.match(String(cut.gateBreach?.(Date.now(), true)), /ao fim da execução/, "a cut run is resumable in the same worktree: it must be reconciled too");
+      assert.match(String(cut.gateBreach?.(Date.now(), true)), /ao fim da execução/, "agy exiting on its own with a step left undecided is a breach");
+      // Cut by the bridge (timeout, cancel): a step still within the grace may be waiting on a hook that died with agy.
+      assert.equal(feed(parser([]), [step(2, "read_file", "ACTIVE")]).gateBreach?.(Date.now(), true, true), null);
+      assert.equal(feed(parser([line(2, "read_file", "deny")]), [step(2, "read_file", "ACTIVE")]).gateBreach?.(Date.now(), true, true), null);
+      // ...but past the grace the hook should have answered: still a breach, and a DONE without allow always is.
+      assert.match(String(feed(parser([]), [step(2, "write_file", "ACTIVE")]).gateBreach?.(Date.now() + 3_600_000, true, true)), /rodando sem liberação do gate/);
+      assert.match(String(feed(parser([]), [step(2, "write_file", "ACTIVE"), step(2, "write_file", "DONE")]).gateBreach?.(Date.now(), true, true)), /concluiu sem decisão do gate/);
       assert.match(String(feed(parser([]), ["{not json", result]).gateBreach?.(Date.now(), true)), /evento ilegível no stream/);
       assert.equal(feed(parser([line(2, "write_file", "allow")]), [step(2, "write_file", "ACTIVE")]).gateBreach?.(Date.now(), true), null);
     });

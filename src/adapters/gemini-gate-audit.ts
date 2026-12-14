@@ -85,13 +85,17 @@ export class GateAudit {
     }
   }
 
-  /** Vigia: passo ACTIVE sem liberação além da folga; final = o agy terminou e nada pode ficar sem decisão. */
-  check(now: number, final = false): string | null {
+  /** Vigia: passo ACTIVE sem liberação além da folga; final = o agy terminou e nada pode ficar sem decisão.
+   * cut = a ponte encerrou o agy (prazo, cancelamento): um passo ainda dentro da folga pode estar esperando o hook, que
+   * morreu junto (Windows real, 1.5.30, 14/12/2026: G7 cortado com read_file à espera da decisão). Sem a liberação a
+   * ferramenta só roda se o hook falhar, e as duas travas preventivas transformam essa falha em negação; passado da
+   * folga, o hook já devia ter respondido e o passo conta como quebra. */
+  check(now: number, final = false, cut = false): string | null {
     if (this.breach) return this.breach;
     this.ingest(final);
     for (const s of this.steps.values()) {
       if (s.state !== "ACTIVE" || this.lines.get(s.key)?.decision === "allow") continue;
-      if (final || now - s.since > this.graceMs) return this.fail(`${s.tool} rodando sem liberação do gate${final ? " ao fim da execução" : ` há mais de ${this.graceMs / 1000} s`} (o hook falhou)`);
+      if ((final && !cut) || now - s.since > this.graceMs) return this.fail(`${s.tool} rodando sem liberação do gate${final ? " ao fim da execução" : ` há mais de ${this.graceMs / 1000} s`} (o hook falhou)`);
     }
     return this.breach;
   }

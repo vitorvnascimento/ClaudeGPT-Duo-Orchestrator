@@ -200,6 +200,29 @@ describe("drift snapshot", () => {
     assert.equal(out.incomplete, false);
   });
 
+  it("agy per-conversation history and logs in the real .gemini are left out; config next to them is still checked", () => {
+    const r = repo();
+    const root = join(tmp("duo-drift-home-"), ".gemini");
+    const cli = join(root, "antigravity-cli");
+    for (const d of ["brain/c1/.system_generated/logs", "conversations", "presence", "implicit", "log"]) mkdirSync(join(cli, d), { recursive: true });
+    mkdirSync(join(root, "config"), { recursive: true });
+    writeFileSync(join(root, "config", "config.json"), "{}");
+    // past the 2000-entry ceiling inside the history: it must not make the check incomplete
+    for (let i = 0; i < 2100; i++) writeFileSync(join(cli, "brain", "c1", `${i}.md`), "x");
+    const before = snap([r], [root]);
+    writeFileSync(join(cli, "conversations", "c2.db"), "new");
+    writeFileSync(join(cli, "presence", "c2.lock"), "");
+    writeFileSync(join(cli, "log", "cli-1.log"), "log");
+    mkdirSync(join(cli, "brain", "c2"));
+    assert.deepEqual(compareDrift(before, snap([r], [root]), []), { changed: [], appliedNotes: [], hiddenUnchecked: [], unverified: [], incomplete: false });
+    writeFileSync(join(root, "config", "config.json"), '{"hooks":{}}');
+    assert.deepEqual(compareDrift(before, snap([r], [root]), []).changed, [join(root, "config", "config.json")]);
+    // the excluded folder turning into something else is still seen
+    rmSync(join(cli, "implicit"), { recursive: true });
+    writeFileSync(join(cli, "implicit"), "x");
+    assert.ok(compareDrift(before, snap([r], [root]), []).changed.includes(join(cli, "implicit")));
+  });
+
   it("a file inside an existing config root changing size is a change", () => {
     const r = repo();
     const root = join(tmp("duo-drift-home-"), ".gemini");

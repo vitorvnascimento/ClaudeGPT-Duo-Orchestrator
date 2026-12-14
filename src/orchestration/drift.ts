@@ -3,7 +3,7 @@
 // reais do agy. Só detecta, não contém. Qualquer falha de leitura ou do git deixa a conferência incompleta, nunca limpa.
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, opendirSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path";
 import { gitBin, gitEnv, hashPathStrict, HookPreflightError, noHooks } from "../git.js";
 
 type Dict = Record<string, string>;
@@ -85,6 +85,10 @@ const fileId = (p: string) => { const st = statSync(p, { bigint: true }); return
 // (conferência incompleta), nunca uma varredura do disco; os pontos de entrada seguem conferidos à parte
 const ROOT_ENTRIES = 2000;
 const ROOT_HASH_BYTES = 16 * 1024 * 1024;
+// Histórico por conversa e logs do agy no ~/.gemini real: crescem a cada conversa (Windows real, 14/12/2026: 194
+// conversas, 4.345 entradas e 629 MB, quase tudo aqui) e deixavam toda conferência incompleta. Não decidem o próximo
+// lançamento da ponte, que sempre usa um HOME privado: ficam fora, só o tipo da pasta é conferido ("dx").
+const VOLATILE_GEMINI = new Set(["antigravity-cli/brain", "antigravity-cli/conversations", "antigravity-cli/presence", "antigravity-cli/implicit", "antigravity-cli/log"]);
 
 function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): void {
   const err = (what: string, r: { stderr: string; error?: string }) => out.errors.push(`${co}: git ${what}: ${(r.error ?? r.stderr).trim() || "falhou"}`);
@@ -250,12 +254,14 @@ function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string
   const manifest = dict();
   const budget = opts.configBudget ?? { entries: ROOT_ENTRIES, hashBytes: ROOT_HASH_BYTES };
   let limitError = "", hashLimited = false;
+  const volatile = !!opts.configBudget && basename(root).toLowerCase() === ".gemini";
   const walk = (abs: string, rel: string) => {
     let st;
     // listado mas sem metadados legíveis: desconhecido ("?"), nunca removido
     try { st = lstatSync(abs); }
     catch (error) { out.errors.push(`${abs}: ${code(error)}`); manifest[rel] = "?"; return; }
     if (st.isDirectory()) {
+      if (volatile && VOLATILE_GEMINI.has(rel.toLowerCase())) { manifest[rel] = "dx"; return; }
       manifest[rel] = "d";
       // pasta acima de um checkout (ex.: hooksPath=$HOME): não desce nele, o status cobre o que é rastreado
       if (opts.skipIds?.size) { try { if (opts.skipIds.has(fileId(abs))) return; } catch { /* lstat já passou; segue */ } }
@@ -420,7 +426,7 @@ export function compareDrift(before: DriftSnapshot, after: DriftSnapshot, applie
         const i = p.lastIndexOf("/");
         p = i < 0 ? "." : p.slice(0, i);
         const v = m[p];
-        if (v !== undefined) return v === "d?" || v === "?";
+        if (v !== undefined) return v === "d?" || v === "dx" || v === "?";
       }
       return false;
     };

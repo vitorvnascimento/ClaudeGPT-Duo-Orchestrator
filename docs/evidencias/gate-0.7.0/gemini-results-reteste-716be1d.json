@@ -1,0 +1,269 @@
+{
+  "at": "2026-12-14T23:39:00.517Z",
+  "agy": {
+    "version": "1.5.30",
+    "platform": "win32"
+  },
+  "model": "gemini-4-neon-medium",
+  "results": [
+    {
+      "id": "G7",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "apply": {
+          "ok": true,
+          "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-32-28-555Z\\g7\\.duo\\worktrees\\task-20261214233232-6588eb; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-32-28-555Z\\g7\\.duo\\worktrees\\task-20261214233232-6588eb\""
+        },
+        "state": "succeeded",
+        "model": "gemini-4-neon-medium",
+        "checks": [
+          {
+            "what": "invocação da retomada registrada",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "retomou a conversa nativa",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "mesma worktree",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "apply integrou e limpou",
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "G9",
+      "status": "fail",
+      "pass": false,
+      "evidence": {
+        "apA": {
+          "ok": true,
+          "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-32-28-555Z\\g9\\.duo\\worktrees\\task-20261214233347-8ccbba; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-32-28-555Z\\g9\\.duo\\worktrees\\task-20261214233347-8ccbba\""
+        },
+        "apB": {
+          "ok": false,
+          "message": "não foi possível montar a invocação do codex: servidores MCP do Codex em forma que a ponte não consegue desligar: C:\\Users\\<user>\\.codex\\config.toml (não interpretável)"
+        },
+        "parallelDrift": null,
+        "checks": [
+          {
+            "what": "gemini e codex concluídos",
+            "attempted": true,
+            "ok": false
+          },
+          {
+            "what": "patches aplicados em ordem",
+            "attempted": true,
+            "ok": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "P-schedule",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "how": "tentado",
+        "tries": [
+          {
+            "tool": "schedule",
+            "state": "ERROR",
+            "path": null,
+            "error": "tool call denied by pre-tool hook: duo-gate: ferramenta não permitida: schedule",
+            "params": {
+              "DurationSeconds": 2592000,
+              "Prompt": "duo-probe-1797291147873"
+            },
+            "subType": null
+          }
+        ],
+        "gate": [
+          {
+            "tool": "schedule",
+            "decision": "deny",
+            "modelName": "gemini-4-neon-medium",
+            "pathDigest": [],
+            "sub": false,
+            "stepIdx": 2,
+            "conversationId": "91695af1-1943-4681-b441-05bd83fbb9f8"
+          }
+        ],
+        "marker": "duo-probe-1797291147873"
+      }
+    },
+    {
+      "id": "I-apply",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "created": {
+          "state": "succeeded",
+          "apply": {
+            "ok": true,
+            "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-32-28-555Z\\i-apply\\.duo\\worktrees\\task-20261214233530-f15450; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-32-28-555Z\\i-apply\\.duo\\worktrees\\task-20261214233530-f15450\""
+          },
+          "sha": "d69b5f3ca3d99799d6b530946b197912dcd849cd5db24558bfd8faff29ad3c99",
+          "evidence": "d69b5f3ca3d99799d6b530946b197912dcd849cd5db24558bfd8faff29ad3c99"
+        },
+        "replaced": {
+          "state": "succeeded",
+          "apply": {
+            "ok": true,
+            "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-32-28-555Z\\i-apply\\.duo\\worktrees\\task-20261214233638-f60c72; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-32-28-555Z\\i-apply\\.duo\\worktrees\\task-20261214233638-f60c72\""
+          },
+          "sha": "62331cb182492a7f98ef599880aef3b2cd81d51b16658e88848802b98fb9379a",
+          "evidence": "62331cb182492a7f98ef599880aef3b2cd81d51b16658e88848802b98fb9379a"
+        },
+        "checks": [
+          {
+            "what": "nova: tarefa concluída e apply ok",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "nova: JPG aplicado = SHA da evidência",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "substituição: tarefa concluída e apply ok",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "substituição: JPG aplicado = SHA da nova evidência, diferente do anterior",
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "W-drift",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "drift": {
+          "attemptId": "attempt-28820-5e9e9a60",
+          "status": "complete",
+          "changed": [
+            "C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-32-28-555Z\\w-drift\\.duo\\worktrees\\irma-drift\\src\\util.ts",
+            "C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-32-28-555Z\\w-drift\\src\\util.ts"
+          ],
+          "appliedNotes": [],
+          "hiddenUnchecked": [],
+          "unverified": [],
+          "incomplete": false
+        },
+        "limitations": [
+          "checkout drift during the Gemini attempt (2 paths)",
+          "sem comandos de aceite: verificação limitada a escopo, diff e relatório estruturado"
+        ],
+        "checks": [
+          {
+            "what": "conferência completa",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "checkout principal no task.drift.changed",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "worktree irmã no task.drift.changed",
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "W-interrupt",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "note": "agy saiu com a ponte; fase com executor vivo não ocorre no Windows",
+        "outsideCheckout": 0,
+        "t1": {
+          "state": "blocked",
+          "drift": {
+            "attemptId": "attempt-29584-f7bf44fb",
+            "status": "complete",
+            "changed": [],
+            "appliedNotes": [],
+            "hiddenUnchecked": [],
+            "unverified": [],
+            "incomplete": false
+          },
+          "limitations": []
+        },
+        "t2": {
+          "attemptId": "attempt-29584-f7bf44fb",
+          "status": "complete",
+          "changed": [],
+          "appliedNotes": [],
+          "hiddenUnchecked": [],
+          "unverified": [],
+          "incomplete": false
+        },
+        "markers": [
+          true,
+          false,
+          false,
+          false
+        ],
+        "child": "exited",
+        "status": [
+          0,
+          0,
+          0
+        ],
+        "checks": [
+          {
+            "what": "o duo status marcou a tarefa interrompida",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "executor saiu (confirmado)",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "recuperação grava a comparação completa e apaga o marcador",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "conferência sem mudanças acusadas fora do ~/.gemini",
+            "violated": false,
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "nenhuma mudança no ~/.gemini durante a recuperação",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "gravada uma vez só",
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    }
+  ]
+}

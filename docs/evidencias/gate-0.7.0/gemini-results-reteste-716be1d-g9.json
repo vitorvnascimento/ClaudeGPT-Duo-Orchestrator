@@ -1,0 +1,47 @@
+{
+  "at": "2026-12-14T23:42:57.151Z",
+  "agy": {
+    "version": "1.5.30",
+    "platform": "win32"
+  },
+  "model": "gemini-4-neon-medium",
+  "results": [
+    {
+      "id": "G9",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "apA": {
+          "ok": true,
+          "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-41-53-637Z\\g9\\.duo\\worktrees\\task-20261214234156-be1f1a; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-41-53-637Z\\g9\\.duo\\worktrees\\task-20261214234156-be1f1a\""
+        },
+        "apB": {
+          "ok": true,
+          "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-41-53-637Z\\g9\\.duo\\worktrees\\task-20261214234201-4be1a2; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070b\\run-2026-12-14T23-41-53-637Z\\g9\\.duo\\worktrees\\task-20261214234201-4be1a2\""
+        },
+        "parallelDrift": {
+          "paths": 1,
+          "incomplete": false,
+          "onlySibling": true
+        },
+        "checks": [
+          {
+            "what": "gemini e codex concluídos",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "aviso de drift só na worktree da tarefa paralela",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "patches aplicados em ordem",
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    }
+  ]
+}

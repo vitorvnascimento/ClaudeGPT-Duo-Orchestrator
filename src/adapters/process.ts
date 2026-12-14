@@ -178,20 +178,21 @@ export function taskkillPath(env: NodeJS.ProcessEnv = process.env): string {
   return win32.join(win32.normalize(root), "System32", "taskkill.exe");
 }
 
-function signalTree(child: ChildProcess, sig: NodeJS.Signals): void {
-  if (!live.has(child) || child.pid === undefined) return;
-  if (IS_WINDOWS && (child.exitCode !== null || child.signalCode !== null)) return;
-  if (!IS_WINDOWS && !groupIsAlive(child)) return;
+/** No Windows, true quando o taskkill encerrou o líder (ele ainda existia); no POSIX, sempre false. */
+function signalTree(child: ChildProcess, sig: NodeJS.Signals): boolean {
+  if (!live.has(child) || child.pid === undefined) return false;
+  if (IS_WINDOWS && (child.exitCode !== null || child.signalCode !== null)) return false;
+  if (!IS_WINDOWS && !groupIsAlive(child)) return false;
   try {
     if (IS_WINDOWS) {
-      spawnSync(taskkillPath(), ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      return spawnSync(taskkillPath(), ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).status === 0;
     } else {
       process.kill(-child.pid, sig);
     }
   } catch (error) {
     if (!IS_WINDOWS && (error as NodeJS.ErrnoException).code === "ESRCH") {
       forgetTree(child);
-      return;
+      return false;
     }
     try {
       child.kill(sig);
@@ -199,6 +200,7 @@ function signalTree(child: ChildProcess, sig: NodeJS.Signals): void {
       /* processo já terminou */
     }
   }
+  return false;
 }
 
 /** Encerra a árvore de um PID registrado em estado (usado por `duo cancel` a partir de outro processo). */
@@ -284,7 +286,10 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
     let stdoutBytes = 0;
     let timedOut = false;
     let cancelled = false;
-    let interruptedLeader = false;
+    // Pedido ao encerrar com o líder ainda não visto saindo; confirmado depois pelo desfecho (o evento de saída pode
+    // estar atrasado na fila: líder que saiu sozinho não conta).
+    let interruptRequested = false;
+    let killedLeaderWin = false;
     const leaderRunning = () => child.exitCode === null && child.signalCode === null;
     let outputLimitExceeded = false;
     let spawnError: string | undefined;
@@ -343,7 +348,8 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
         signal: sig,
         timedOut,
         cancelled,
-        interruptedLeader,
+        // POSIX: o líder morreu por um sinal da ponte. Windows: o taskkill achou e encerrou o líder.
+        interruptedLeader: interruptRequested && (IS_WINDOWS ? killedLeaderWin : sig === (opts.firstSignal ?? "SIGTERM") || sig === "SIGKILL"),
         outputLimitExceeded,
         ...(spawnError ? { spawnError } : {}),
         stdoutHead: Buffer.concat(head).toString("utf8"),
@@ -374,7 +380,7 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
       clearTimeout(timer);
       const state = live.get(child);
       if (!state) return;
-      signalTree(child, opts.firstSignal ?? "SIGTERM");
+      killedLeaderWin = signalTree(child, opts.firstSignal ?? "SIGTERM");
       if (!live.has(child)) return;
       state.killTimer = setTimeout(() => {
         signalTree(child, "SIGKILL");
@@ -402,7 +408,7 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
     const timer = setTimeout(() => {
       if (stopping) return;
       timedOut = true;
-      interruptedLeader = leaderRunning();
+      interruptRequested = leaderRunning();
       stop();
     }, opts.timeoutMs);
     timer.unref();
@@ -410,7 +416,7 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
     const onAbort = (): void => {
       if (stopping) return;
       cancelled = true;
-      interruptedLeader = leaderRunning();
+      interruptRequested = leaderRunning();
       stop();
     };
     if (opts.signal) {

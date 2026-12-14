@@ -163,6 +163,23 @@ describe("encerramento de grupos POSIX", { skip: IS_WINDOWS }, () => {
     }
   });
 
+  it("timeout com o evento de saída atrasado na fila: líder que saiu sozinho não conta como interrompido", { timeout: 5000 }, async () => {
+    const result = await runProcess({
+      command: process.execPath,
+      args: ["-e", "console.log('x'); setTimeout(() => process.exit(0), 40);"],
+      cwd: process.cwd(),
+      env: process.env,
+      timeoutMs: 130,
+      killGraceMs: KILL_GRACE_MS,
+      maxOutputBytes: 1024,
+      // trava o laço de eventos: o prazo vence antes de a ponte processar a saída do líder
+      onLine: () => { const until = Date.now() + 270; while (Date.now() < until) { /* ocupado */ } },
+    });
+    assert.equal(result.timedOut, true, "o prazo precisa vencer com a saída ainda na fila");
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.interruptedLeader, false);
+  });
+
   for (const reason of ["timeout", "cancelamento"] as const) {
     for (const closeOutput of [false, true]) {
       it(`${reason}: elimina descendente que ignora TERM${closeOutput ? " e fecha os pipes" : ""}`, { timeout: 5000 }, async () => {

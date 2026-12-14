@@ -154,6 +154,7 @@ describe("encerramento de grupos POSIX", { skip: IS_WINDOWS }, () => {
     try {
       const result = await pending;
       assert.equal(result.timedOut, true);
+      assert.equal(result.interruptedLeader, false, "o líder saiu sozinho antes do prazo: não foi interrompido");
       assert.ok(Date.now() - started < 1500, "runProcess ficou pendurado no descendente");
       assert.ok(pgid !== undefined);
       await waitForEmptyGroup(pgid);
@@ -196,6 +197,7 @@ describe("encerramento de grupos POSIX", { skip: IS_WINDOWS }, () => {
           assert.ok(ready, "descendente deve instalar o trap antes do encerramento");
           assert.equal(result.timedOut, reason === "timeout");
           assert.equal(result.cancelled, reason === "cancelamento");
+          assert.equal(result.interruptedLeader, true, "o líder ainda rodava quando o encerramento começou");
           assert.equal(result.signal, "SIGTERM", "líder deve sair antes do SIGKILL");
           assert.ok(pgid !== undefined);
           assert.equal(groupExists(pgid), false, "grupo deve estar vazio antes do retorno");

@@ -128,6 +128,9 @@ export type RunResult = {
   signal: string | null;
   timedOut: boolean;
   cancelled: boolean;
+  /** O prazo ou o cancelamento encerrou o líder ainda vivo (timedOut/cancelled também valem quando só descendentes
+   * seguravam os pipes depois de o líder sair sozinho). */
+  interruptedLeader: boolean;
   outputLimitExceeded: boolean;
   spawnError?: string;
   stdoutHead: string;
@@ -281,6 +284,8 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
     let stdoutBytes = 0;
     let timedOut = false;
     let cancelled = false;
+    let interruptedLeader = false;
+    const leaderRunning = () => child.exitCode === null && child.signalCode === null;
     let outputLimitExceeded = false;
     let spawnError: string | undefined;
     let stopping = false;
@@ -338,6 +343,7 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
         signal: sig,
         timedOut,
         cancelled,
+        interruptedLeader,
         outputLimitExceeded,
         ...(spawnError ? { spawnError } : {}),
         stdoutHead: Buffer.concat(head).toString("utf8"),
@@ -396,6 +402,7 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
     const timer = setTimeout(() => {
       if (stopping) return;
       timedOut = true;
+      interruptedLeader = leaderRunning();
       stop();
     }, opts.timeoutMs);
     timer.unref();
@@ -403,6 +410,7 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
     const onAbort = (): void => {
       if (stopping) return;
       cancelled = true;
+      interruptedLeader = leaderRunning();
       stop();
     };
     if (opts.signal) {
@@ -473,6 +481,7 @@ function emptyResult(started: number, extra: Partial<RunResult>): RunResult {
     signal: null,
     timedOut: false,
     cancelled: false,
+    interruptedLeader: false,
     outputLimitExceeded: false,
     stdoutHead: "",
     stdoutTail: "",

@@ -3,7 +3,7 @@
 // reais do agy. Só detecta, não contém. Qualquer falha de leitura ou do git deixa a conferência incompleta, nunca limpa.
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, opendirSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path";
 import { gitBin, gitEnv, hashPathStrict, HookPreflightError, noHooks } from "../git.js";
 
 type Dict = Record<string, string>;
@@ -85,10 +85,14 @@ const fileId = (p: string) => { const st = statSync(p, { bigint: true }); return
 // (conferência incompleta), nunca uma varredura do disco; os pontos de entrada seguem conferidos à parte
 const ROOT_ENTRIES = 2000;
 const ROOT_HASH_BYTES = 16 * 1024 * 1024;
-// Histórico por conversa e logs do agy no ~/.gemini real: crescem a cada conversa (Windows real, 14/12/2026: 194
-// conversas, 4.345 entradas e 629 MB, quase tudo aqui) e deixavam toda conferência incompleta. Não decidem o próximo
-// lançamento da ponte, que sempre usa um HOME privado: ficam fora, só o tipo da pasta é conferido ("dx").
-const VOLATILE_GEMINI = new Set(["antigravity-cli/brain", "antigravity-cli/conversations", "antigravity-cli/presence", "antigravity-cli/implicit", "antigravity-cli/log"]);
+// Histórico por conversa do agy, só no ~/.gemini real do perfil: cresce a cada conversa (Windows real, 14/12/2026: 194
+// conversas, 4.345 entradas e 629 MB, quase tudo aqui) e estourava o teto de entradas e o de bytes de hash, deixando toda
+// conferência incompleta. O que o agy lê de volta numa conversa (brain, conversations, implicit) é conferido só pelos
+// metadados (tipo, tamanho, mtime, ctime), com teto próprio: arquivo novo, apagado ou reescrito aparece. Logs e travas de
+// presença não voltam para sessão nenhuma: só o tipo da pasta ("dx"). Nomes exatos (o agy grava em minúsculas).
+const GEMINI_HISTORY_META = new Set(["antigravity-cli/brain", "antigravity-cli/conversations", "antigravity-cli/implicit"]);
+const GEMINI_HISTORY_SKIP = new Set(["antigravity-cli/presence", "antigravity-cli/log"]);
+const HISTORY_ENTRIES = 50_000;
 
 function snapCheckout(co: string, out: DriftSnapshot, checkouts: Checkouts): void {
   const err = (what: string, r: { stderr: string; error?: string }) => out.errors.push(`${co}: git ${what}: ${(r.error ?? r.stderr).trim() || "falhou"}`);
@@ -234,7 +238,7 @@ function listUpTo(dir: string, max: number): string[] {
   return names;
 }
 
-function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string>; configBudget?: { entries: number; hashBytes: number } } = {}): void {
+function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string>; configBudget?: { entries: number; hashBytes: number }; profileGemini?: string } = {}): void {
   const code = (error: unknown) => (error as NodeJS.ErrnoException).code ?? (error as Error).message;
   let real: string;
   try {
@@ -254,14 +258,16 @@ function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string
   const manifest = dict();
   const budget = opts.configBudget ?? { entries: ROOT_ENTRIES, hashBytes: ROOT_HASH_BYTES };
   let limitError = "", hashLimited = false;
-  const volatile = !!opts.configBudget && basename(root).toLowerCase() === ".gemini";
-  const walk = (abs: string, rel: string) => {
+  const profile = !!opts.configBudget && opts.profileGemini !== undefined && root === opts.profileGemini;
+  const history = { entries: HISTORY_ENTRIES };
+  const walk = (abs: string, rel: string, meta = false) => {
     let st;
     // listado mas sem metadados legíveis: desconhecido ("?"), nunca removido
     try { st = lstatSync(abs); }
     catch (error) { out.errors.push(`${abs}: ${code(error)}`); manifest[rel] = "?"; return; }
     if (st.isDirectory()) {
-      if (volatile && VOLATILE_GEMINI.has(rel.toLowerCase())) { manifest[rel] = "dx"; return; }
+      if (profile && GEMINI_HISTORY_SKIP.has(rel)) { manifest[rel] = "dx"; return; }
+      meta ||= profile && GEMINI_HISTORY_META.has(rel);
       manifest[rel] = "d";
       // pasta acima de um checkout (ex.: hooksPath=$HOME): não desce nele, o status cobre o que é rastreado
       if (opts.skipIds?.size) { try { if (opts.skipIds.has(fileId(abs))) return; } catch { /* lstat já passou; segue */ } }
@@ -271,15 +277,16 @@ function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string
       // O orçamento é de nomes guardados (cada um vira uma entrada do manifesto): a listagem desconta o que guarda.
       // Uma entrada a mais que o orçamento prova o corte: a pasta vira "d?" e os nomes não guardados ficam de fora,
       // sem contar como apagados; listagem inteira (mesmo do tamanho exato do orçamento) prova adição e remoção.
-      try { names = listUpTo(abs, budget.entries + 1); }
+      const pool = meta ? history : budget;
+      try { names = listUpTo(abs, pool.entries + 1); }
       catch (error) { out.errors.push(`${abs}: ${code(error)}`); manifest[rel] = "d?"; return; }
-      if (names.length > budget.entries) {
-        names = names.slice(0, budget.entries);
+      if (names.length > pool.entries) {
+        names = names.slice(0, pool.entries);
         manifest[rel] = "d?";
-        limitError = `mais de ${ROOT_ENTRIES} entradas no manifesto`;
+        limitError = `mais de ${meta ? HISTORY_ENTRIES : ROOT_ENTRIES} entradas no manifesto${meta ? " (histórico do agy)" : ""}`;
       }
-      budget.entries -= names.length;
-      for (const n of names) walk(join(abs, n), rel === "." ? n : `${rel}/${n}`);
+      pool.entries -= names.length;
+      for (const n of names) walk(join(abs, n), rel === "." ? n : `${rel}/${n}`, meta);
       return;
     }
     let sig = `${st.isFile() ? "f" : st.isSymbolicLink() ? "l" : "o"}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
@@ -302,7 +309,8 @@ function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string
       }
       sig += `:${dest}`;
     }
-    if (st.isFile() && st.size <= SMALL_FILE) {
+    if (meta && st.isFile()) sig += ":m"; // histórico: só metadados, por escolha (não é conteúdo não lido)
+    else if (st.isFile() && st.size <= SMALL_FILE) {
       // sem orçamento de hash: só metadados (":?"), manifesto preservado e conferência incompleta
       if (st.size > budget.hashBytes) {
         if (!hashLimited) out.errors.push(`${root}: limite de bytes de hash no manifesto`);
@@ -325,7 +333,8 @@ function snapRoot(root: string, out: DriftSnapshot, opts: { skipIds?: Set<string
 
 /** recheck: raízes já vistas num retrato anterior (ex.: o .git de uma irmã cuja junção sumiu) observadas de novo
  * mesmo sem o checkout que as revelou; sem isso, ausentes no "depois" contariam como apagadas. */
-export function takeDriftSnapshot(opts: { checkouts: string[]; configRoots: string[]; recheck?: string[] }): DriftSnapshot {
+/** profileGemini: o ~/.gemini real do perfil (USERPROFILE), o único com o histórico do agy tratado à parte. */
+export function takeDriftSnapshot(opts: { checkouts: string[]; configRoots: string[]; recheck?: string[]; profileGemini?: string }): DriftSnapshot {
   const out: DriftSnapshot = { checkouts: Object.create(null), roots: Object.create(null), failed: [], blind: false, errors: [] };
   const checkouts: Checkouts = { reals: [], ids: new Set() };
   for (const co of opts.checkouts) { try { checkouts.reals.push(realpathSync(co)); checkouts.ids.add(fileId(co)); } catch { /* o snapCheckout registra a falha */ } }
@@ -333,7 +342,7 @@ export function takeDriftSnapshot(opts: { checkouts: string[]; configRoots: stri
   const configBudget = { entries: ROOT_ENTRIES, hashBytes: ROOT_HASH_BYTES };
   const failed = new Set(out.failed);
   for (const root of new Set(opts.configRoots)) {
-    if (!(root in out.roots) && !failed.has(root)) snapRoot(root, out, { configBudget });
+    if (!(root in out.roots) && !failed.has(root)) snapRoot(root, out, { configBudget, profileGemini: opts.profileGemini });
   }
   // Só raiz de arquivo é observada de novo (config, config.worktree, sparse-checkout, ponto de entrada de hook). Pasta
   // que a regra de escopo de agora não percorreu (ex.: hooks dentro do checkout) fica sem comparação, nunca percorrida.

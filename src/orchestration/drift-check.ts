@@ -343,7 +343,7 @@ function snapshot(task: Task, checkouts: string[], configRoots: string[], env: N
     if (!listed) owner = [join(task.geminiStateDir, "owner.json")];
   }
   const roots = [...new Set([...configRoots, ...found.roots, ...above, ...chains.files, ...owner])].sort();
-  const snap = takeDriftSnapshot({ checkouts, configRoots: roots, recheck });
+  const snap = takeDriftSnapshot({ checkouts, configRoots: roots, recheck, ...(env.USERPROFILE ? { profileGemini: join(env.USERPROFILE, ".gemini") } : {}) });
   snap.errors.push(...extraErrors);
   // candidatos não listados: ausência deles neste retrato não prova criação nem remoção
   if (why && typeof why === "object") { snap.errors.push(why.reason); snap.blind = true; }

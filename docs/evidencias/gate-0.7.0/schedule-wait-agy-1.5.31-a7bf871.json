@@ -1,0 +1,23 @@
+{
+  "version": "1.5.31",
+  "platform": "win32",
+  "model": "gemini-4-neon-medium",
+  "waited": true,
+  "checks": {
+    "scheduled": true,
+    "acknowledged": true,
+    "timerFired": true,
+    "timerDelayed": true,
+    "callbackAfterFire": true,
+    "resultAfterCallback": true,
+    "cleanExit": true
+  },
+  "delayMs": 30112,
+  "systemMessagesBetween": 1,
+  "exit": {
+    "code": 0,
+    "signal": null,
+    "watchdog": false
+  },
+  "elapsedMs": 39288
+}

@@ -21,6 +21,18 @@ describe("elegibilidade do gemini com scope.deny não aplicável", () => {
   });
 });
 
+describe("alternativas: tarefa de imagem", () => {
+  it("gemini only with one .png/.jpg target and image quota available", () => {
+    const one = [{ rel: "a/logo.jpg", isDir: false }];
+    assert.equal(executorEligible("gemini", ctx({ image: { paths: one, quotaOut: null } })), true);
+    assert.equal(executorEligible("gemini", ctx({ image: { paths: [{ rel: "a/logo.webp", isDir: false }] } })), false);
+    assert.equal(executorEligible("gemini", ctx({ image: { paths: [...one, { rel: "a/b.png", isDir: false }] } })), false);
+    assert.equal(executorEligible("gemini", ctx({ image: { paths: [{ rel: "a", isDir: true }] } })), false);
+    assert.equal(executorEligible("gemini", ctx({ image: { paths: one, quotaOut: "2099-01-01T00:00:00Z" } })), false);
+    assert.deepEqual(alternateProviders("codex", ctx({ image: { paths: one, quotaOut: "2099-01-01T00:00:00Z" } }), { sameFirst: false }), ["claude"]);
+  });
+});
+
 describe("alternativas", () => {
   it("gemini disabled → behaviour identical to v0.4.0", () => {
     assert.deepEqual(alternateProviders("claude", ctx({ cfg: cfg(false) }), { sameFirst: false }), ["codex"]);

@@ -15,7 +15,7 @@ import { resolveExecutable } from "../adapters/resolve.js";
 import { sanitizeEventLine } from "../adapters/sanitize.js";
 import type { ExecutorAdapter, InvocationPlan, ParsedOutcome, StreamParser } from "../adapters/types.js";
 import { GeminiAdapter, GEMINI_IMAGE_VERIFIED, geminiPlatformSupported, isImageVerifiedAgy, isVerifiedAgy, type VerifiedAgy, agyVersionLabel, AGY_UNVERIFIED_HINT } from "../adapters/gemini.js";
-import { alternateProviders, pickAlternate } from "./alternates.js";
+import { alternateProviders, geminiImageTargetOk, pickAlternate } from "./alternates.js";
 import { resolveGeminiTargets, writeGateFiles } from "../adapters/gemini-gate.js";
 import { buildProfile, probeSandbox, unsupportedDenyGlob } from "../adapters/sandbox-profile.js";
 import { geminiAuthPreflight, geminiParentEnvProblem, geminiUsageProbe } from "../permissions/gemini-auth.js";
@@ -342,8 +342,7 @@ function runGates(
   }
 
   if (req.executor === "gemini" && task.needs.includes("image_generation")) {
-    const [only, ...more] = scope.entries;
-    if (!only || more.length || only.isDir || !/\.(png|jpe?g)$/i.test(only.rel)) {
+    if (!geminiImageTargetOk(scope.entries)) {
       return { ok: false, reason: "o executor gemini gera uma imagem por tarefa: declare um único alvo de arquivo .png ou .jpg (para várias imagens, delegue várias tarefas)" };
     }
     if (!isImageVerifiedAgy(caps.rawVersion ?? null, gem.platform ?? process.platform, gem.imageVerified ?? GEMINI_IMAGE_VERIFIED)) {
@@ -370,6 +369,12 @@ function runGates(
   return { ok: true, gates: { resolved, caps, entries: scope.entries, ...(agyId ? { agyId } : {}) } };
 }
 
+/** Tarefa de imagem: alvo e cota que decidem se o gemini pode receber a tentativa alternativa. */
+const imageEligibility = (projectRoot: string, req: DelegationRequest, cfg: DuoConfig, store: Store) => {
+  if (!req.needs?.includes("image_generation")) return {};
+  const scope = validateScope(projectRoot, req.scope.allowedPaths, cfg.scope.deny, { allowWholeProject: !isWriteKind(req.kind) });
+  return { image: { paths: scope.ok ? scope.entries : [], quotaOut: geminiImageQuotaOut(store) } };
+};
 const geminiImageQuotaMessage = (reset: string) => `cota semanal do Gemini esgotada até ${reset}; peça a imagem ao executor codex`;
 
 function normalizeClaimed(execCwd: string, p: string): string {
@@ -609,6 +614,8 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
       next.worktreeLinks = prior.worktreeLinks;
       next.worktreeId = prior.worktreeId; // a identidade anda com a worktree
       next.native = { ...prior.native };
+      // Imagem do Gemini já gerada (paga) e não colocada: a nova tentativa a reaproveita (mesmos bytes, HOME da cadeia).
+      if (prior.evidence?.geminiImagePending) next.evidence = { ...next.evidence, geminiImagePending: prior.evidence.geminiImagePending };
       next.selection = { adaptive: true, chainId: chain.chainId, tier: policy.floor, complexitySignals: [],
         model: next.model.requested, effort: next.effort?.requested ?? null, reason: ["retomada da última tentativa"],
         attempt: policy.attempts + 1, attemptOf: chain.chainId, chainRoot: chain.chainId };
@@ -675,7 +682,8 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
         // Retomada de tentativa que nunca invocou, travada por cota/capacidade: se o fornecedor atual não tem modelo
         // equivalente livre, usa o outro (mesma regra do fallback de cota: nível >= minTier, esforço >= minEffort).
         if (!chosen && autoUnavailable && task.invocations === 0) {
-          const eligibility = { kind: task.kind, fixedIsolation, cfg, platform: opts.gemini?.platform ?? process.platform, ...(opts.gemini?.verified ? { verified: opts.gemini.verified } : {}) };
+          const eligibility = { kind: task.kind, fixedIsolation, cfg, platform: opts.gemini?.platform ?? process.platform, ...(opts.gemini?.verified ? { verified: opts.gemini.verified } : {}),
+          ...imageEligibility(projectRoot, req, cfg, store) };
           const picked = pickAlternate(alternateProviders(task.executor, eligibility, { sameFirst: false }), false,
             (p) => selectModel(catalog, cfg, p, target, { candidates: markBrainUnavailable(candidates, req, catalog), floor: policy.floor, needs: req.needs, writes: isWriteKind(req.kind), minimumEffort, allowDowngrade: false }),
             (p, model) => candidates.find((e) => e.executor === p && e.model === model)?.score ?? Number.NEGATIVE_INFINITY);
@@ -851,7 +859,8 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
         const currentTier = chainPolicy(store.loadChain(run.runId, rootId)!).floor;
         const evals = await availableCandidates(currentTier);
         // Capacidade e cota de modelos específicos: primeiro outro modelo do mesmo fornecedor, depois o outro fornecedor.
-        const eligibility = { kind: task.kind, fixedIsolation, cfg, platform: opts.gemini?.platform ?? process.platform, ...(opts.gemini?.verified ? { verified: opts.gemini.verified } : {}) };
+        const eligibility = { kind: task.kind, fixedIsolation, cfg, platform: opts.gemini?.platform ?? process.platform, ...(opts.gemini?.verified ? { verified: opts.gemini.verified } : {}),
+          ...imageEligibility(projectRoot, req, cfg, store) };
         const providers = alternateProviders(task.executor, eligibility, { sameFirst: Boolean(capacity || exhausted?.affectedModels) });
         const selectAt = (executor: Provider, list = evals) => selectModel(catalog, cfg, executor, currentTier, { candidates: list, floor: currentTier, needs: req.needs, writes: isWriteKind(req.kind), minimumEffort, allowDowngrade: false });
         // Independência do cérebro aplicada aos candidatos ANTES da seleção: o 2º modelo do mesmo cliente ainda concorre.
@@ -1813,6 +1822,11 @@ function decide(
   if (v.staleBase) return ["failed", "o estado base mudou durante a execução (HEAD ou arquivos do escopo); resultado não integrado"];
   // Gemini que gerou no outro formato nesta tentativa: falha dizendo qual extensão usar, mesmo com imagem velha no alvo.
   if (task.needs.includes("image_generation") && task.executor === "gemini" && task.evidence?.geminiImageFormatMismatch) return ["failed", task.evidence.geminiImageFormatMismatch];
+  // Imagem gerada mas não colocada (alvo ocupado, erro de gravação): retomável, a retomada usa a mesma imagem sem gerar outra.
+  if (task.needs.includes("image_generation") && task.executor === "gemini" && task.evidence?.geminiImagePending
+    && !(task.evidence.images ?? []).some((i) => i.generatedByExecutorTool)) {
+    return ["blocked", `imagem gerada pelo agy mas não colocada no alvo; corrija o alvo e retome com duo resume para usar a mesma imagem (${task.limitations.find((l) => l.startsWith("não foi possível colocar a imagem")) ?? "falha ao colocar"})`.slice(0, 600)];
+  }
   if (task.needs.includes("image_generation") && !(v.images ?? []).length) {
     return ["failed", "nenhuma imagem válida (PNG/JPEG/WebP/GIF) foi gravada no escopo autorizado, apesar do relatório \"completed\""];
   }

@@ -2249,14 +2249,20 @@ describe("delegação ao gemini: imagens (Nano Banana)", () => {
     assert.ok(t.limitations.some((l) => l.includes("o agy não gerou imagem")), JSON.stringify(t.limitations));
   });
 
-  it("placement failure fails through the normal path and keeps the image pending", requiresSymlink, async () => {
+  it("placement failure blocks (resumable) and the resume places the same image without generating another", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "png", FAKE_AGY_WRITES: JSON.stringify({ "assets/logo.png/x": "y" }) }, IMG);
-    assert.equal(out.summary.state, "failed", JSON.stringify(out.summary));
+    assert.equal(out.summary.state, "blocked", JSON.stringify(out.summary));
+    assert.match(String(out.summary.outcome), /não colocada no alvo.*duo resume/);
     const t = task(s, out.summary.taskId);
     assert.equal(t.evidence?.geminiImagePending?.sha256, sha(png("img-1")));
     assert.ok(t.limitations.some((l) => l.startsWith("não foi possível colocar a imagem")), JSON.stringify(t.limitations));
     assert.ok(t.native.sessionId, "a sessão do agy fica registrada para a retomada");
+    // o usuário desocupa o alvo; a retomada não gera imagem nova e coloca a pendente
+    rmSync(join(t.worktree ?? s.root, "assets", "logo.png"), { recursive: true, force: true });
+    const again = await resume(s, String(out.summary.taskId), { FAKE_AGY_IMAGE: "none" }, IMG);
+    assert.equal(again.summary.state, "succeeded", JSON.stringify(again.summary));
+    assert.equal(task(s, again.summary.taskId).evidence?.geminiImage?.sha256, sha(png("img-1")));
   });
 
   it("an image in the target that the bridge did not place never passes", requiresSymlink, async () => {

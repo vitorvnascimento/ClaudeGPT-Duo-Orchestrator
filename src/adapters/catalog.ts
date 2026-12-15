@@ -7,7 +7,7 @@
 // Se todas as fontes de uma conta falharem, vale o último catálogo bom (marcado como desatualizado) e, por fim,
 // `routing.candidates` da config. A resposta de cada fonte é validada: formato inesperado cai para a próxima.
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -83,7 +83,7 @@ const DEGRADED_TTL_MS = 60 * 60 * 1000;
 /** Último catálogo bom é aceito por até 30 dias; depois disso, só routing.candidates. */
 const MAX_STALE_MS = 30 * 24 * 60 * 60 * 1000;
 const LEGACY = /\b(older|legacy|deprecated)\b/i;
-const CLIENT_INFO = { name: "duo-orchestrator", title: "ClaudeGPT - Duo Orchestrator by Fusic", version: "0.6.4" };
+const CLIENT_INFO = { name: "duo-orchestrator", title: "ClaudeGPT - Duo Orchestrator by Fusic", version: "0.7.0" };
 
 /** Processo rodando dentro do sandbox do Codex (ex.: `duo recommend` chamado pelo cérebro Codex). */
 export function inCodexSandbox(env: NodeJS.ProcessEnv): boolean {
@@ -494,9 +494,10 @@ function saveCodexQuota(store: Store, quota: QuotaState): void {
 }
 
 const QUOTA_RECHECK_MS = 10 * 60_000;
-const RECHECK_WAIT_MS = 30_000;
+// Cobre a descoberta inteira do codex (config/read e app-server, features, debug models: até ~70 s).
+const RECHECK_WAIT_MS = 120_000;
 const recheckPath = (store: Store) => join(store.base, "codex-quota-recheck.json");
-type Recheck = { at: string; pending?: boolean };
+type Recheck = { at: string; pending?: boolean; owner?: string };
 
 /**
  * Cota do Codex salva como esgotada: relê, no máximo a cada 10 min (contando as tentativas que falharam), sem gravar
@@ -507,12 +508,13 @@ export async function recheckCodexQuota(store: Store, cfg: DuoConfig, baseEnv: N
   if (saved?.status !== "exhausted") return false;
   let mine = false, other = false;
   const now = Date.now();
+  const owner = randomUUID();
   updateJsonLocked<Recheck>(recheckPath(store), (prev) => {
     if (prev?.pending && now - (Date.parse(prev.at) || 0) < RECHECK_WAIT_MS) { other = true; return prev; }
     const last = Math.max(Date.parse(saved.observedAt) || 0, prev && !prev.pending ? Date.parse(prev.at) || 0 : 0);
     if (now - last <= QUOTA_RECHECK_MS) return prev ?? { at: saved.observedAt };
     mine = true;
-    return { at: new Date(now).toISOString(), pending: true };
+    return { at: new Date(now).toISOString(), pending: true, owner };
   });
   if (other) {
     while (readJson<Recheck>(recheckPath(store))?.pending && Date.now() - now < RECHECK_WAIT_MS) await new Promise((r) => setTimeout(r, 200));
@@ -524,7 +526,8 @@ export async function recheckCodexQuota(store: Store, cfg: DuoConfig, baseEnv: N
     const codex = await discoverCodex(cfg, store.projectRoot, baseEnv, env).catch(() => null);
     if (codex?.ok && codex.quota) saveCodexQuota(store, codex.quota);
   } finally {
-    updateJsonLocked<Recheck>(recheckPath(store), () => ({ at: new Date(now).toISOString() }));
+    // Só a própria reserva: uma que outro processo tomou depois do prazo continua dele.
+    updateJsonLocked<Recheck>(recheckPath(store), (prev) => (prev?.owner && prev.owner !== owner ? prev : { at: new Date(now).toISOString() }));
   }
   return true;
 }

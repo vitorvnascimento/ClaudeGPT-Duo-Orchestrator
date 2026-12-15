@@ -78,8 +78,23 @@ describe("findGeneratedImage", () => {
   it("finds a JPEG when asked for jpeg, and reports the other format when asked for png", () => {
     const { h, brain } = home();
     writeFileSync(join(brain, "robo_1.jpg"), jpeg());
-    assert.deepEqual(findGeneratedImage(h, since, "jpeg"), { path: join(brain, "robo_1.jpg"), count: 1 });
-    assert.deepEqual(findGeneratedImage(h, since, "png"), { path: null, count: 0, other: "jpeg" });
+    assert.deepEqual(findGeneratedImage(h, since, "jpeg"), { path: join(brain, "robo_1.jpg"), count: 1, total: 1 });
+    assert.deepEqual(findGeneratedImage(h, since, "png"), { path: null, count: 0, total: 1, other: "jpeg" });
+  });
+  it("total counts new images of every format; a PNG plus a JPEG with one gate allow is a breach", () => {
+    const { h, brain } = home();
+    writeFileSync(join(brain, "a.png"), png("a"));
+    writeFileSync(join(brain, "b.jpg"), jpeg());
+    const r = findGeneratedImage(h, since, "jpeg");
+    assert.equal(r?.count, 1);
+    assert.equal(r?.total, 2);
+    const wt = tmp("duo-img-wt-");
+    const out = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: wt, targetRel: "logo.jpg", authorized: 1 });
+    assert.equal(out.placed, false);
+    assert.match(String(out.unauthorized), /2 imagem\(ns\) nova\(s\) para 1 liberação/);
+    // nem o formato errado esconde a geração sem liberação
+    const png2 = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: wt, targetRel: "logo.gif.png", authorized: 1 });
+    assert.match(String(png2.unauthorized), /2 imagem/);
   });
 });
 

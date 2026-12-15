@@ -11,7 +11,13 @@ export type EligibilityCtx = {
   cfg: DuoConfig;
   platform: NodeJS.Platform;
   verified?: readonly VerifiedAgy[];
+  /** Tarefa de imagem: o gemini só entra com um único alvo .png/.jpg e com a cota semanal de imagem disponível. */
+  image?: { paths?: readonly { rel: string; isDir: boolean }[]; quotaOut?: string | null };
 };
+
+/** Alvo que o gemini aceita numa tarefa de imagem (mesma regra dos portões da delegação). */
+export const geminiImageTargetOk = (paths: readonly { rel: string; isDir: boolean }[]) =>
+  paths.length === 1 && !paths[0]!.isDir && /\.(png|jpe?g)$/i.test(paths[0]!.rel);
 
 /** Filtra antes de ordenar: uma conta que seria recusada pelos portões nunca ganha a vaga de outra. */
 export function executorEligible(p: Provider, ctx: EligibilityCtx): boolean {
@@ -22,6 +28,7 @@ export function executorEligible(p: Provider, ctx: EligibilityCtx): boolean {
   if (ctx.fixedIsolation === "in-place") return false;
   // scope.deny que a trava do SO não aplica: toda delegação ao gemini bloquearia ao montar o perfil.
   if (unsupportedDenyGlob(ctx.cfg.scope.deny)) return false;
+  if (ctx.image?.quotaOut || (ctx.image?.paths && !geminiImageTargetOk(ctx.image.paths))) return false;
   return true;
 }
 

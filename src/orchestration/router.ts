@@ -14,7 +14,7 @@ import { capacityBlock } from "./capacity.js";
 import { confirmFloor, selectModel, supportsNeed } from "./select.js";
 import { resolveExecutable } from "../adapters/resolve.js";
 import { EXECUTORS, type DuoConfig, type Provider } from "../config.js";
-import { executorEligible } from "./alternates.js";
+import { executorEligible, geminiImageTargetOk } from "./alternates.js";
 import { isVerifiedAgy, agyVersionLabel, type VerifiedAgy } from "../adapters/gemini.js";
 import { runQuick } from "../adapters/process.js";
 import { geminiLoginProbe, geminiParentEnvProblem } from "../permissions/gemini-auth.js";
@@ -313,7 +313,10 @@ export function evaluateCandidates(
   // Cota semanal de imagem do Gemini esgotada: sai só das tarefas de imagem (as demais seguem com o gemini).
   const imageQuota = needs.includes("image_generation") ? geminiImageQuotaOut(store) : null;
   if (imageQuota && found.cands.some((c) => c.executor === "gemini")) filteredOut.push(`gemini (cota semanal do Gemini esgotada até ${imageQuota})`);
-  const cands = imageQuota ? found.cands.filter((c) => c.executor !== "gemini") : found.cands;
+  // Alvo conhecido que o gemini recusaria numa tarefa de imagem (vários, pasta, extensão fora de .png/.jpg): fora também.
+  const badTarget = needs.includes("image_generation") && !!q.paths && !geminiImageTargetOk(q.paths);
+  if (!imageQuota && badTarget && found.cands.some((c) => c.executor === "gemini")) filteredOut.push("gemini (imagem pede um único alvo .png ou .jpg)");
+  const cands = imageQuota || badTarget ? found.cands.filter((c) => c.executor !== "gemini") : found.cands;
   const quotas = quotaStates(store);
   const tier = assessComplexity(q, q.paths ?? [], q.tags, cfg.routing.adaptive.lightMaxFiles).tier;
   const evals: CandidateEval[] = cands.map((cand) => {

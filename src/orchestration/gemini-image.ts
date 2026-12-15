@@ -59,11 +59,13 @@ const FORMAT_LABEL: Record<GeminiImageFormat, string> = { png: "PNG (.png)", jpe
 /**
  * Imagem mais nova do formato pedido gerada nesta tentativa em <HOME>/.gemini/antigravity-cli/brain/<id>/; links e hard
  * links nunca contam. Sem imagem do formato pedido, `other` diz o formato da mais nova de outro formato (PNG/JPEG).
+ * `total` conta toda imagem PNG/JPEG nova, de qualquer formato (cada uma é uma geração que precisa de liberação).
  */
-export function findGeneratedImage(privateHome: string, sinceMs: number, format: GeminiImageFormat = "png"): { path: string; count: number } | { path: null; count: 0; other: GeminiImageFormat } | null {
+export function findGeneratedImage(privateHome: string, sinceMs: number, format: GeminiImageFormat = "png"): { path: string; count: number; total: number } | { path: null; count: 0; total: number; other: GeminiImageFormat } | null {
   const brain = join(privateHome, ".gemini", "antigravity-cli", "brain");
   const found: { path: string; mtimeMs: number }[] = [];
   let other: { format: GeminiImageFormat; mtimeMs: number } | null = null;
+  let total = 0;
   try {
     if (!lstatSync(brain).isDirectory()) return null;
     for (const id of readdirSync(brain)) {
@@ -74,6 +76,7 @@ export function findGeneratedImage(privateHome: string, sinceMs: number, format:
         const st = lstatSync(p);
         if (!st.isFile() || st.nlink !== 1 || st.size > MAX_IMAGE_BYTES || st.mtimeMs < sinceMs) continue;
         const kind = imageInfo(p)?.format;
+        if (kind === "png" || kind === "jpeg") total++;
         if (kind !== format) {
           if ((kind === "png" || kind === "jpeg") && (!other || st.mtimeMs > other.mtimeMs)) other = { format: kind, mtimeMs: st.mtimeMs };
           continue;
@@ -82,9 +85,9 @@ export function findGeneratedImage(privateHome: string, sinceMs: number, format:
       }
     }
   } catch { return null; }
-  if (!found.length) return other ? { path: null, count: 0, other: other.format } : null;
+  if (!found.length) return other ? { path: null, count: 0, total, other: other.format } : null;
   found.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return { path: (found[0] as { path: string }).path, count: found.length };
+  return { path: (found[0] as { path: string }).path, count: found.length, total };
 }
 
 /** Copia a imagem byte a byte para o alvo (novo ou substituído) por arquivo temporário na mesma pasta e rename. */
@@ -150,19 +153,19 @@ export function placeGeminiImage(o: { privateHome: string; sinceMs: number; work
   if (!format) return { placed: false, limitations: ["o alvo da imagem precisa terminar em .png, .jpg ou .jpeg"] };
   const found = findGeneratedImage(o.privateHome, o.sinceMs, format);
   let source = found?.path ?? null;
-  const candidates = found?.count ?? 1;
+  const candidates = found?.total ?? 1;
+  // Cada imagem nova (de qualquer formato) precisa da própria liberação do gate (generate_image do subagente): sobra de
+  // imagem = geração que passou sem o gate decidir (hook falhou aberto); nenhuma é colocada. Vem antes do formato.
+  if (found && o.authorized !== undefined && found.total > o.authorized) {
+    const msg = `contenção do Gemini quebrada: ${found.total} imagem(ns) nova(s) para ${o.authorized} liberação(ões) do gate para generate_image; resultado não integrado`;
+    return { placed: false, unauthorized: msg, limitations: [msg] };
+  }
   // Formato errado nesta tentativa: falha já, sem reusar imagem pendente ou colocada antes (seria resultado velho).
   if (found?.path === null) {
     const msg = `o agy gerou ${FORMAT_LABEL[found.other]}, mas o alvo pede ${FORMAT_LABEL[format]}; o agy não deixa escolher o formato: delegue de novo com o alvo em ${found.other === "jpeg" ? ".jpg" : ".png"}`;
     return { placed: false, formatMismatch: msg, limitations: [msg] };
   }
-  // Cada imagem nova precisa da própria liberação do gate (generate_image do subagente): sobra de imagem = geração que
-  // passou sem o gate decidir (hook falhou aberto); nenhuma é colocada.
-  if (found && o.authorized !== undefined && found.count > o.authorized) {
-    const msg = `contenção do Gemini quebrada: ${found.count} imagem(ns) nova(s) para ${o.authorized} liberação(ões) do gate para generate_image; resultado não integrado`;
-    return { placed: false, unauthorized: msg, limitations: [msg] };
-  }
-  if (found && found.count > 1) limitations.push(`o agy gerou ${found.count} imagens; usada a mais recente`);
+  if (found && found.total > 1) limitations.push(`o agy gerou ${found.total} imagens; usada a mais recente`);
   if (!source && o.prior?.pending && regularSha(o.prior.pending.path) === o.prior.pending.sha256) {
     source = o.prior.pending.path;
     limitations.push("usada a imagem gerada na tentativa anterior (não colocada naquela vez)");

@@ -269,6 +269,19 @@ describe("roteador: imagem com gemini", () => {
     assert.notEqual(r.decision.executor, "gemini");
     assert.ok(r.notes.some((n) => /gemini[^,]*\(sem image_generation\)/.test(n)), JSON.stringify(r.notes));
   });
+  it("router drops gemini for an image task whose known target gemini would refuse", () => {
+    const box = makeSandbox({ executors: { gemini: { enabled: true, command: [FAKE_AGY] } } });
+    sb = box;
+    const store = new Store(box.root);
+    mkdirSync(store.base, { recursive: true });
+    const at = (...rels: string[]) => recommend(store, loadConfig(box.root), { ...img, paths: rels.map((rel) => ({ rel, isDir: false })) }, allUp, gemImage);
+    assert.ok(at("assets/a.jpg").candidates.some((c) => c.executor === "gemini"));
+    for (const r of [at("assets/a.webp"), at("assets/a.jpg", "assets/b.jpg")]) {
+      assert.ok(!r.candidates.some((c) => c.executor === "gemini"), JSON.stringify(r.candidates.map((c) => c.executor)));
+      assert.ok(r.notes.some((n) => n.includes("gemini (imagem pede um único alvo .png ou .jpg)")), JSON.stringify(r.notes));
+    }
+  });
+
   it("router drops gemini for images while image quota is out", () => {
     sb = makeSandbox({ executors: { gemini: { enabled: true, command: [FAKE_AGY] } } });
     const store = new Store(sb.root);

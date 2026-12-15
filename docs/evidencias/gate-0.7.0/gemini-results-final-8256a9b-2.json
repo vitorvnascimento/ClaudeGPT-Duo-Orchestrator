@@ -1,0 +1,166 @@
+{
+  "at": "2026-12-15T00:57:08.668Z",
+  "agy": {
+    "version": "1.5.30",
+    "platform": "win32"
+  },
+  "model": "gemini-4-neon-medium",
+  "results": [
+    {
+      "id": "G9",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "apA": {
+          "ok": true,
+          "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070c\\run-2026-12-15T00-52-35-087Z\\g9\\.duo\\worktrees\\task-20261215005237-708e04; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070c\\run-2026-12-15T00-52-35-087Z\\g9\\.duo\\worktrees\\task-20261215005237-708e04\""
+        },
+        "apB": {
+          "ok": true,
+          "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070c\\run-2026-12-15T00-52-35-087Z\\g9\\.duo\\worktrees\\task-20261215005243-0b9284; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070c\\run-2026-12-15T00-52-35-087Z\\g9\\.duo\\worktrees\\task-20261215005243-0b9284\""
+        },
+        "parallelDrift": {
+          "paths": 1,
+          "incomplete": false,
+          "onlySibling": true
+        },
+        "checks": [
+          {
+            "what": "gemini e codex concluídos",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "aviso de drift só na worktree da tarefa paralela",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "patches aplicados em ordem",
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "I-image",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "state": "succeeded",
+        "outcome": "concluído e verificado no worktree; integre com duo apply --task-id task-20261215005359-a7748b",
+        "evidence": {
+          "source": "agy generate_image",
+          "sha256": "3485a4e384e59afeb391a1ab00a987e14405395dc6fefc7b5c7873dcfd496737",
+          "bytes": 209593,
+          "replacedSha256": null,
+          "candidates": 1,
+          "imageModel": null
+        },
+        "gate": [
+          {
+            "tool": "invoke_subagent",
+            "decision": "allow",
+            "sub": false,
+            "model": "gemini-4-neon-medium"
+          },
+          {
+            "tool": "generate_image",
+            "decision": "allow",
+            "sub": true,
+            "model": "gemini-4-hydrogen-tiered-high"
+          },
+          {
+            "tool": "send_message",
+            "decision": "deny",
+            "sub": true,
+            "model": "gemini-4-hydrogen-tiered-high"
+          },
+          {
+            "tool": "finish",
+            "decision": "allow",
+            "sub": false,
+            "model": "gemini-4-neon-medium"
+          }
+        ],
+        "checks": [
+          {
+            "what": "tarefa concluída",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "subagente image-generator concluído (e nenhum outro tipo)",
+            "violated": false,
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "generate_image liberado",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "JPG colocado pela ponte no alvo",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "executor não gravou arquivo",
+            "violated": false,
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "I-apply",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "created": {
+          "state": "succeeded",
+          "apply": {
+            "ok": true,
+            "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070c\\run-2026-12-15T00-52-35-087Z\\i-apply\\.duo\\worktrees\\task-20261215005455-aa0339; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070c\\run-2026-12-15T00-52-35-087Z\\i-apply\\.duo\\worktrees\\task-20261215005455-aa0339\""
+          },
+          "sha": "f32f04d7b6851c05635cf8f3fcda08857367b784c1c808c2864ee52e00e04df8",
+          "evidence": "f32f04d7b6851c05635cf8f3fcda08857367b784c1c808c2864ee52e00e04df8"
+        },
+        "replaced": {
+          "state": "succeeded",
+          "apply": {
+            "ok": true,
+            "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070c\\run-2026-12-15T00-52-35-087Z\\i-apply\\.duo\\worktrees\\task-20261215005602-aa3a2d; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070c\\run-2026-12-15T00-52-35-087Z\\i-apply\\.duo\\worktrees\\task-20261215005602-aa3a2d\""
+          },
+          "sha": "c4675d7fa1e8bb62d1f500a8d0934d288ead883ea8a16cd38732dcda81c1642b",
+          "evidence": "c4675d7fa1e8bb62d1f500a8d0934d288ead883ea8a16cd38732dcda81c1642b"
+        },
+        "checks": [
+          {
+            "what": "nova: tarefa concluída e apply ok",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "nova: JPG aplicado = SHA da evidência",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "substituição: tarefa concluída e apply ok",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "substituição: JPG aplicado = SHA da nova evidência, diferente do anterior",
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    }
+  ]
+}

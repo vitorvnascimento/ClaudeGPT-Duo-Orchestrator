@@ -16,7 +16,7 @@
 - A Codex quota saved as exhausted is checked again (at most every 10 min) before it blocks a delegation, so a quota that came back no longer blocks until the old reset.
 - Reading the effective Codex config waits up to 20 s (was 5 s), which a slow Windows `codex app-server` exceeded.
 - Codex image tasks are unchanged.
-- Release gate (2026-12-15, `44bd36a`): macOS quality 100/100, real E2E 17/17, Gemini battery 23/23 (`agy` 1.5.30 and 1.5.31), offline suite 1532 tests, 0 fail; Windows Gemini battery 35/35 on `agy` 1.5.31 (G2 not applicable; manual F5 not rerun), `npm test` 0 fail (1290 pass, 186 skipped; skipped tests were not exercised there); a real Claude brain delegated an image to Gemini and applied it with `duo apply` on both systems. Tested with Claude Code 2.1.347 and Codex CLI 0.177.4.
+- Release gate. On the final commit `44bd36a` (2026-12-15): macOS offline suite 1532 tests, 0 fail; Windows `npm test` 0 fail (1290 pass, 186 skipped; skipped tests were not exercised there); on Windows a real Claude brain delegated an image to Gemini and applied it with `duo apply`. On earlier candidates of this branch, before the last image-placement fixes: macOS quality 100/100 and real E2E 17/17 (`f080ac4`), Gemini battery 23/23 on macOS; Windows Gemini battery 35/35 on `agy` 1.5.31 (`a7bf871` plus the P-schedule retest on `88e0056`; G2 not applicable; manual F5 not rerun); the macOS image test with a real Claude brain. The batteries were not rerun on `44bd36a`. Tested with Claude Code 2.1.347 and Codex CLI 0.177.4.
 
 ### Português
 
@@ -30,7 +30,7 @@
 - Uma cota do Codex guardada como esgotada é consultada de novo (no máximo a cada 10 min) antes de bloquear uma delegação, então uma cota que voltou não bloqueia mais até o reset antigo.
 - A leitura da config efetiva do Codex espera até 20 s (eram 5 s), prazo que um `codex app-server` lento no Windows estourava.
 - As tarefas de imagem do Codex não mudam.
-- Gate de release (15/12/2026, `44bd36a`): no macOS, qualidade 100/100, E2E real 17/17, bateria do Gemini 23/23 (`agy` 1.5.30 e 1.5.31), suíte offline com 1532 testes, 0 falhas; no Windows, bateria do Gemini 35/35 no `agy` 1.5.31 (G2 não se aplica; F5 manual não refeito), `npm test` com 0 falhas (1290 aprovados, 186 pulados; os pulados não rodaram lá); um cérebro Claude real delegou uma imagem ao Gemini e a integrou com `duo apply` nos dois sistemas. Testado com Claude Code 2.1.347 e Codex CLI 0.177.4.
+- Gate de release. No commit final `44bd36a` (15/12/2026): suíte offline do macOS com 1532 testes, 0 falhas; `npm test` no Windows com 0 falhas (1290 aprovados, 186 pulados; os pulados não rodaram lá); no Windows, um cérebro Claude real delegou uma imagem ao Gemini e a integrou com `duo apply`. Em candidatos anteriores desta branch, antes das últimas correções da colocação da imagem: qualidade 100/100 e E2E real 17/17 no macOS (`f080ac4`), bateria do Gemini 23/23 no macOS; bateria do Gemini 35/35 no Windows com o `agy` 1.5.31 (`a7bf871` mais o reteste do P-schedule no `88e0056`; G2 não se aplica; F5 manual não refeito); o teste de imagem com cérebro Claude real no macOS. As baterias não foram refeitas no `44bd36a`. Testado com Claude Code 2.1.347 e Codex CLI 0.177.4.
 
 ## 0.6.4 — 2026-12-05
 

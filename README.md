@@ -17,7 +17,7 @@ Claude (Opus 5.5, brain)  ── writes the HTML/CSS
                                   effective model gpt-6-astra (from Codex's own session log)
 ```
 
-> **Status (December 15, 2026):** **v0.7.0 is the latest public release.** New in 0.7.0: **Gemini generates images** (Nano Banana through `agy`), and the Claude brain can send image work to Codex (GPT Image) or Gemini. Tested on macOS and Windows with Claude Code 2.1.347, Codex CLI 0.177.4 and `agy` 1.5.31; Gemini images need `agy` 1.5.30 or 1.5.31, which v0.6.4 refuses (`agy` updates itself, so update the duo with `duo update --apply`). Release gate: macOS quality 100/100, real E2E 17/17 and Gemini battery 23/23; Windows Gemini battery 35/35 (the manual F5 Process Monitor trace last ran on 1.5.23); offline suite with 0 failures on both (macOS 1532 tests; Windows 1477, 1290 pass, 186 skipped); a real Claude brain delegated an image to Gemini and applied it on both systems ([CHANGELOG.md](CHANGELOG.md), [docs/evidencias/](docs/evidencias/)). Linux remains untested.
+> **Status (December 15, 2026):** **v0.7.0 is the latest public release.** New in 0.7.0: **Gemini generates images** (Nano Banana through `agy`), and the Claude brain can send image work to Codex (GPT Image) or Gemini. Tested on macOS and Windows with Claude Code 2.1.347, Codex CLI 0.177.4 and `agy` 1.5.31; Gemini images need `agy` 1.5.30 or 1.5.31, which v0.6.4 refuses (`agy` updates itself, so update the duo with `duo update --apply`). Release gate: on the final commit, offline suite with 0 failures on both (macOS 1532 tests; Windows 1477, 1290 pass, 186 skipped) and a real Claude brain delegated an image to Gemini and applied it on Windows; on earlier candidates of the branch, macOS quality 100/100, real E2E 17/17 and Gemini battery 23/23, Windows Gemini battery 35/35 (the manual F5 Process Monitor trace last ran on 1.5.23) and the same image test on macOS ([CHANGELOG.md](CHANGELOG.md), [docs/evidencias/](docs/evidencias/)). Linux remains untested.
 
 ## What the project is and is not
 
@@ -414,7 +414,7 @@ Every persisted file undergoes secret redaction. Reasoning text (`reasoning` in 
 | Item | Status |
 | --- | --- |
 | Public release | **v0.7.0**, latest published package; download links above point to it |
-| v0.7.0 | **Published (2026-12-15)**: Gemini images; macOS gate: quality 100/100, real E2E 17/17, Gemini 23/23, offline suite 1532 tests, 0 fail; Windows gate: Gemini 35/35, `npm test` 0 fail (1290 pass, 186 skipped); real Claude brain -> Gemini image applied on both; tested with Claude Code 2.1.347, Codex CLI 0.177.4, `agy` 1.5.31 |
+| v0.7.0 | **Published (2026-12-15)**: Gemini images; final commit: macOS offline suite 1532 tests, 0 fail, Windows `npm test` 0 fail (1290 pass, 186 skipped), real Claude brain -> Gemini image applied on Windows; earlier branch candidates: macOS quality 100/100, real E2E 17/17, Gemini 23/23, Windows Gemini 35/35, the image test on macOS; tested with Claude Code 2.1.347, Codex CLI 0.177.4, `agy` 1.5.31 |
 | v0.6.4 | Published (2026-12-05): Claude executor on Windows; macOS offline suite 1442 tests, 0 fail; Windows `npm test` 0 fail (1219 pass, 168 skipped); real Codex -> Claude on Windows `succeeded` |
 | v0.6.2 and v0.6.3 | Published (2026-12-04): `duo update --apply` on Windows, checked with a real update on win32 |
 | v0.6.1 | Published (2026-12-04): Gemini executor on Windows; macOS gate: quality 100/100, real E2E 17/17, Gemini 13/14 (browser not exposed); Windows gate: Gemini containment 29/29, clean F5 Process Monitor trace |
@@ -426,7 +426,7 @@ Every persisted file undergoes secret redaction. Reasoning text (`reasoning` in 
 | Historical native brain using the skill | **Validated in headless mode**: `claude -p "/duo-delegate …"` → Codex and `codex exec "$duo-delegate …"` → Claude, both `succeeded`; also covered by the v0.4.0 gate (T10, T11, Q7) |
 | Historical v0.3.1 real-executor quota/scope-violation scenarios | **Not exercised in that validation**: real executors respected scope and quota did not run out; both cases had offline coverage |
 | VS Code extensions (interactive panel) | **Not exercised**: brains ran through CLIs in headless mode; skills and commands are the same, but interactive approvals were not tested |
-| Windows | Gemini 35/35 and `npm test` 0 fail (1290 pass, 186 skipped) on 0.7.0 (2026-12-15); real delegations in all three directions `succeeded` (2026-12-05); `npm test` 0 fail (1219 pass, 168 skipped); Gemini containment 29/29 (2026-12-04); the full real E2E battery has not run there |
+| Windows | `npm test` 0 fail (1290 pass, 186 skipped) on the final 0.7.0 commit and Gemini 35/35 on an earlier candidate (2026-12-15); real delegations in all three directions `succeeded` (2026-12-05); `npm test` 0 fail (1219 pass, 168 skipped); Gemini containment 29/29 (2026-12-04); the full real E2E battery has not run there |
 | Linux | **Not tested** |
 
 Details in [docs/compatibilidade.md](docs/compatibilidade.md).
@@ -508,7 +508,7 @@ Claude (Opus 5.5, cérebro)  ── faz o HTML/CSS
                                   modelo efetivo gpt-6-astra (registro do próprio Codex)
 ```
 
-> **Estado (15 de dezembro de 2026):** **v0.7.0 é a última release pública.** Novo na 0.7.0: **o Gemini gera imagens** (Nano Banana pelo `agy`), e o cérebro Claude pode mandar trabalho de imagem para o Codex (GPT Image) ou para o Gemini. Testado no macOS e no Windows com Claude Code 2.1.347, Codex CLI 0.177.4 e `agy` 1.5.31; imagem do Gemini exige o `agy` 1.5.30 ou 1.5.31, que a v0.6.4 recusa (o `agy` se atualiza sozinho, então atualize o duo com `duo update --apply`). Gate de release: no macOS, qualidade 100/100, E2E real 17/17 e bateria do Gemini 23/23; no Windows, bateria do Gemini 35/35 (o rastreio manual F5 do Process Monitor rodou pela última vez na 1.5.23); suíte offline com 0 falhas nos dois (macOS 1532 testes; Windows 1477, 1290 aprovados, 186 pulados); um cérebro Claude real delegou uma imagem ao Gemini e a integrou nos dois sistemas ([CHANGELOG.md](CHANGELOG.md), [docs/evidencias/](docs/evidencias/)). O Linux segue sem teste.
+> **Estado (15 de dezembro de 2026):** **v0.7.0 é a última release pública.** Novo na 0.7.0: **o Gemini gera imagens** (Nano Banana pelo `agy`), e o cérebro Claude pode mandar trabalho de imagem para o Codex (GPT Image) ou para o Gemini. Testado no macOS e no Windows com Claude Code 2.1.347, Codex CLI 0.177.4 e `agy` 1.5.31; imagem do Gemini exige o `agy` 1.5.30 ou 1.5.31, que a v0.6.4 recusa (o `agy` se atualiza sozinho, então atualize o duo com `duo update --apply`). Gate de release: no commit final, suíte offline com 0 falhas nos dois (macOS 1532 testes; Windows 1477, 1290 aprovados, 186 pulados) e um cérebro Claude real delegou uma imagem ao Gemini e a integrou no Windows; em candidatos anteriores da branch, qualidade 100/100, E2E real 17/17 e bateria do Gemini 23/23 no macOS, bateria do Gemini 35/35 no Windows (o rastreio manual F5 do Process Monitor rodou pela última vez na 1.5.23) e o mesmo teste de imagem no macOS ([CHANGELOG.md](CHANGELOG.md), [docs/evidencias/](docs/evidencias/)). O Linux segue sem teste.
 
 
 ## O que o projeto é e o que não é
@@ -908,7 +908,7 @@ Todo arquivo persistido passa por redação de segredos. O texto de raciocínio 
 | Item | Situação |
 | --- | --- |
 | Release pública | **v0.7.0**, último pacote publicado; os links de download acima apontam para ele |
-| v0.7.0 | **Publicada (15/12/2026)**: imagem do Gemini; gate no macOS: qualidade 100/100, E2E real 17/17, Gemini 23/23, suíte offline com 1532 testes, 0 falhas; gate no Windows: Gemini 35/35, `npm test` com 0 falhas (1290 aprovados, 186 pulados); cérebro Claude real -> imagem do Gemini integrada nos dois; testado com Claude Code 2.1.347, Codex CLI 0.177.4, `agy` 1.5.31 |
+| v0.7.0 | **Publicada (15/12/2026)**: imagem do Gemini; commit final: suíte offline do macOS com 1532 testes, 0 falhas, `npm test` no Windows com 0 falhas (1290 aprovados, 186 pulados), cérebro Claude real -> imagem do Gemini integrada no Windows; candidatos anteriores da branch: qualidade 100/100, E2E real 17/17 e Gemini 23/23 no macOS, Gemini 35/35 no Windows, o teste de imagem no macOS; testado com Claude Code 2.1.347, Codex CLI 0.177.4, `agy` 1.5.31 |
 | v0.6.4 | Publicada (05/12/2026): executor Claude no Windows; suíte offline do macOS com 1442 testes, 0 falhas; `npm test` no Windows com 0 falhas (1219 aprovados, 168 pulados); Codex -> Claude real no Windows `succeeded` |
 | v0.6.2 e v0.6.3 | Publicadas (04/12/2026): `duo update --apply` no Windows, conferido com uma atualização real no win32 |
 | v0.6.1 | Publicada (04/12/2026): executor Gemini no Windows; gate no macOS: qualidade 100/100, E2E real 17/17, Gemini 13/14 (navegador não exposto); gate no Windows: contenção do Gemini 29/29, rastreio F5 do Process Monitor limpo |
@@ -920,7 +920,7 @@ Todo arquivo persistido passa por redação de segredos. O texto de raciocínio 
 | Cérebro nativo usando a skill, histórico | **Validado em modo headless**: `claude -p "/duo-delegate …"` → Codex e `codex exec "$duo-delegate …"` → Claude, ambos `succeeded`; também coberto pelo gate da v0.4.0 (T10, T11, Q7) |
 | Cenários históricos da v0.3.1 de cota esgotada/violação de escopo com executor real | **Não exercitados naquela validação**: os executores reais respeitaram o escopo e não houve cota esgotada; os dois casos tinham cobertura offline |
 | Extensões do VS Code (painel interativo) | **Não exercitado**: os cérebros rodaram pelas CLIs em modo headless; as skills e os comandos são os mesmos, mas as aprovações interativas não foram testadas |
-| Windows | Gemini 35/35 e `npm test` com 0 falhas (1290 aprovados, 186 pulados) na 0.7.0 (15/12/2026); delegações reais nas três direções `succeeded` (05/12/2026); `npm test` com 0 falhas (1219 aprovados, 168 pulados); contenção do Gemini 29/29 (04/12/2026); a bateria E2E real completa não rodou lá |
+| Windows | `npm test` com 0 falhas (1290 aprovados, 186 pulados) no commit final da 0.7.0 e Gemini 35/35 num candidato anterior (15/12/2026); delegações reais nas três direções `succeeded` (05/12/2026); `npm test` com 0 falhas (1219 aprovados, 168 pulados); contenção do Gemini 29/29 (04/12/2026); a bateria E2E real completa não rodou lá |
 | Linux | **Não testado** |
 
 Detalhes em [docs/compatibilidade.md](docs/compatibilidade.md).

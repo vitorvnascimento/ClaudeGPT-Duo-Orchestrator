@@ -91,7 +91,7 @@ export function findGeneratedImage(privateHome: string, sinceMs: number, format:
 }
 
 /** Copia a imagem byte a byte para o alvo (novo ou substituído) por arquivo temporário na mesma pasta e rename. */
-export function placeImage(src: string, targetAbs: string, format: GeminiImageFormat = "png"): { sha256: string; bytes: number; replacedSha256: string | null } {
+export function placeImage(src: string, targetAbs: string, format: GeminiImageFormat = "png", expectedSha256?: string): { sha256: string; bytes: number; replacedSha256: string | null } {
   let replacedSha256: string | null = null;
   let st: ReturnType<typeof lstatSync> | null = null;
   try { st = lstatSync(targetAbs); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
@@ -103,6 +103,9 @@ export function placeImage(src: string, targetAbs: string, format: GeminiImageFo
     replacedSha256 = sha256(readFileSync(targetAbs));
   }
   const bytes = readSource(src, format);
+  const digest = sha256(bytes);
+  // Imagem pendente: confere os bytes que vão de fato para o alvo, não só a leitura anterior.
+  if (expectedSha256 && digest !== expectedSha256) throw new Error("a imagem pendente mudou antes da colocação");
   const tmp = join(dirname(targetAbs), `.duo-img-${randomBytes(6).toString("hex")}.tmp`);
   try {
     writeFileSync(tmp, bytes, { flag: "wx" });
@@ -111,7 +114,7 @@ export function placeImage(src: string, targetAbs: string, format: GeminiImageFo
     rmSync(tmp, { force: true });
     throw e;
   }
-  return { sha256: sha256(bytes), bytes: bytes.length, replacedSha256 };
+  return { sha256: digest, bytes: bytes.length, replacedSha256 };
 }
 
 /** Lê a origem pelo mesmo descritor que foi conferido: sem seguir link, arquivo comum sem hard link, do formato pedido, até 64 MiB. */
@@ -166,20 +169,23 @@ export function placeGeminiImage(o: { privateHome: string; sinceMs: number; work
     return { placed: false, formatMismatch: msg, limitations: [msg] };
   }
   if (found && found.total > 1) limitations.push(`o agy gerou ${found.total} imagens; usada a mais recente em ${format.toUpperCase()}`);
+  let expectedSha: string | undefined;
   if (!source && o.prior?.pending && regularSha(o.prior.pending.path) === o.prior.pending.sha256) {
     source = o.prior.pending.path;
+    expectedSha = o.prior.pending.sha256;
     limitations.push("usada a imagem gerada na tentativa anterior (não colocada naquela vez)");
   }
   if (!source) {
     if (o.prior?.placedSha256 && regularSha(abs) === o.prior.placedSha256) return { placed: true, limitations: ["imagem já colocada na tentativa anterior"] };
     return { placed: false, limitations: [...limitations, `o agy não gerou imagem (nenhum ${format.toUpperCase()} novo no HOME privado)`] };
   }
-  const shaNow = regularSha(source);
+  // Pendente reusada guarda o hash conferido antes, nunca o de uma releitura.
+  const shaNow = expectedSha ?? regularSha(source);
   const pending = shaNow ? { path: source, sha256: shaNow } : undefined;
   try {
     const parent = relative(realpathSync(o.worktree), realpathSync(dirname(abs)));
     if (parent.startsWith("..") || isAbsolute(parent)) throw new Error("a pasta do alvo saiu da worktree");
-    const r = placeImage(source, abs, format);
+    const r = placeImage(source, abs, format, expectedSha);
     return { placed: true, image: { ...r, candidates }, limitations };
   } catch (e) {
     return { placed: false, ...(pending ? { pending } : {}), limitations: [...limitations, `não foi possível colocar a imagem: ${(e as Error).message}`] };

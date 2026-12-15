@@ -2251,7 +2251,7 @@ describe("delegação ao gemini: imagens (Nano Banana)", () => {
     assert.ok(t.limitations.some((l) => l.includes("o agy não gerou imagem")), JSON.stringify(t.limitations));
   });
 
-  it("placement failure blocks (resumable) and the resume places the same image without generating another", requiresSymlink, async () => {
+  it("placement failure blocks (resumable) and a resume without a new image places the pending one", requiresSymlink, async () => {
     const s = setup();
     const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "png", FAKE_AGY_WRITES: JSON.stringify({ "assets/logo.png/x": "y" }) }, IMG);
     assert.equal(out.summary.state, "blocked", JSON.stringify(out.summary));

@@ -618,6 +618,8 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
       // se não sair imagem nova. shortcut: pode gerar uma imagem extra; colocar sem rodar o agy exige carregar as checagens
       // terminais da tentativa original (modelo, declarações, evidência), adiado da 0.7.0.
       if (prior.evidence?.geminiImagePending) next.evidence = { ...next.evidence, geminiImagePending: prior.evidence.geminiImagePending };
+      // Imagem já colocada (a verificação falhou depois): sem imagem nova, a retomada aceita o alvo com os mesmos bytes.
+      if (prior.evidence?.geminiImage) next.evidence = { ...next.evidence, geminiImage: prior.evidence.geminiImage };
       next.selection = { adaptive: true, chainId: chain.chainId, tier: policy.floor, complexitySignals: [],
         model: next.model.requested, effort: next.effort?.requested ?? null, reason: ["retomada da última tentativa"],
         attempt: policy.attempts + 1, attemptOf: chain.chainId, chainRoot: chain.chainId };
@@ -1457,8 +1459,8 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     if (r.unauthorized) nativeFailure = r.unauthorized;
     for (const l of r.limitations) if (!task.limitations.includes(l)) task.limitations.push(l);
     const { geminiImagePending: _old, geminiImageFormatMismatch: _oldMismatch, geminiImage: prevImage, ...base } = task.evidence ?? {};
-    // Com formato errado a imagem colocada antes deixa de valer: o alvo não recebe a imagem desta tentativa.
-    const rest = r.formatMismatch ? { ...base, geminiImageFormatMismatch: r.formatMismatch } : { ...base, ...(prevImage ? { geminiImage: prevImage } : {}) };
+    // Com formato errado ou imagem nova pendente, a imagem colocada antes deixa de valer: o alvo não recebe a desta tentativa.
+    const rest = r.formatMismatch ? { ...base, geminiImageFormatMismatch: r.formatMismatch } : { ...base, ...(prevImage && !r.pending ? { geminiImage: prevImage } : {}) };
     task.evidence = { ...rest, ...(r.image ? { geminiImage: { source: "agy generate_image" as const, ...r.image, imageModel: null } } : {}), ...(r.pending ? { geminiImagePending: r.pending } : {}) };
     if (r.placed) placedImage.push(target.rel);
   }

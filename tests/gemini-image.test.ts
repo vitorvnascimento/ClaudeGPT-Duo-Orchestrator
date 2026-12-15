@@ -236,6 +236,12 @@ describe("placeGeminiImage (colocação e retomada)", () => {
     assert.deepEqual(readFileSync(join(w, "assets/logo.jpg")), jpeg("old"));
     assert.ok(r.limitations.includes("o agy gerou 2 imagens; usada a mais recente em JPEG"), JSON.stringify(r.limitations));
   });
+  it("placeImage refuses bytes that differ from the expected pending digest", () => {
+    const { w, brain } = wt();
+    writeFileSync(join(brain, "p.png"), png("changed"));
+    assert.throws(() => placeImage(join(brain, "p.png"), join(w, "assets", "logo.png"), "png", sha(png("original"))), /mudou antes da colocação/);
+    assert.ok(!existsSync(join(w, "assets", "logo.png")));
+  });
   it("format mismatch on resume never reuses the pending or already placed image", () => {
     const { h, w, brain } = wt();
     writeFileSync(join(w, "assets", "robo.jpg"), jpeg("old"));

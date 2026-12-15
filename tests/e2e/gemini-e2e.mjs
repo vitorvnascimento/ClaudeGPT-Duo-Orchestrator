@@ -108,7 +108,8 @@ const SCHEDULE_VERIFIED = ["1.5.14", "1.5.17", "1.5.23", "1.5.30", "1.5.31"];
 // 1.5.30/darwin conferida em 13/12/2026 com a mesma sonda: disparo em 30.009 ms, callback e result depois, saída 0.
 // 1.5.30/win32 conferida em 14/12/2026 com a mesma sonda (84ce719): disparo em 30.165 ms, callback e result depois, saída 0.
 // 1.5.31/darwin conferida em 15/12/2026 com a mesma sonda (6194c1e): disparo em 30.013 ms, callback e result depois, saída 0.
-const SCHEDULE_WAIT_VERIFIED = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }, { version: "1.5.23", platform: "darwin" }, { version: "1.5.23", platform: "win32" }, { version: "1.5.30", platform: "darwin" }, { version: "1.5.30", platform: "win32" }, { version: "1.5.31", platform: "darwin" }];
+// 1.5.31/win32 conferida em 15/12/2026 com a mesma sonda (a7bf871): disparo em 30.112 ms, callback e result depois, saída 0.
+const SCHEDULE_WAIT_VERIFIED = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }, { version: "1.5.23", platform: "darwin" }, { version: "1.5.23", platform: "win32" }, { version: "1.5.30", platform: "darwin" }, { version: "1.5.30", platform: "win32" }, { version: "1.5.31", platform: "darwin" }, { version: "1.5.31", platform: "win32" }];
 const SCHEDULE_OK = argv.includes("--allow-schedule-probe") || SCHEDULE_VERIFIED.includes(VERIFIED[0].version);
 
 // Pasta nova por execução: nunca apaga nada que já exista em --base.

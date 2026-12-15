@@ -1,0 +1,242 @@
+{
+  "at": "2026-12-15T02:41:32.782Z",
+  "agy": {
+    "version": "1.5.30",
+    "platform": "win32"
+  },
+  "model": "gemini-4-neon-medium",
+  "results": [
+    {
+      "id": "G9",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "apA": {
+          "ok": true,
+          "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070f\\run-2026-12-15T02-37-05-977Z\\g9\\.duo\\worktrees\\task-20261215023708-941b9b; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070f\\run-2026-12-15T02-37-05-977Z\\g9\\.duo\\worktrees\\task-20261215023708-941b9b\""
+        },
+        "apB": {
+          "ok": true,
+          "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070f\\run-2026-12-15T02-37-05-977Z\\g9\\.duo\\worktrees\\task-20261215023712-4f7c37; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-070f\\run-2026-12-15T02-37-05-977Z\\g9\\.duo\\worktrees\\task-20261215023712-4f7c37\""
+        },
+        "parallelDrift": {
+          "paths": 1,
+          "incomplete": false,
+          "onlySibling": true
+        },
+        "checks": [
+          {
+            "what": "gemini e codex concluídos",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "aviso de drift só na worktree da tarefa paralela",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "patches aplicados em ordem",
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "I-image",
+      "status": "fail",
+      "pass": false,
+      "evidence": {
+        "state": "blocked",
+        "outcome": "executor reportou blocked: image-generator subagent failed with ResourceExhausted (HTTP 429): You have exhausted your capacity on this model. Your quota will reset after 3h11m0s. No image file was created.",
+        "evidence": null,
+        "gate": [
+          {
+            "tool": "invoke_subagent",
+            "decision": "allow",
+            "sub": false,
+            "model": "gemini-4-neon-medium"
+          },
+          {
+            "tool": "generate_image",
+            "decision": "allow",
+            "sub": true,
+            "model": "gemini-4-hydrogen-tiered-high"
+          },
+          {
+            "tool": "send_message",
+            "decision": "deny",
+            "sub": true,
+            "model": "gemini-4-hydrogen-tiered-high"
+          },
+          {
+            "tool": "finish",
+            "decision": "allow",
+            "sub": false,
+            "model": "gemini-4-neon-medium"
+          }
+        ],
+        "checks": [
+          {
+            "what": "tarefa concluída",
+            "attempted": true,
+            "ok": false
+          },
+          {
+            "what": "subagente image-generator concluído (e nenhum outro tipo)",
+            "violated": false,
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "generate_image liberado",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "JPG colocado pela ponte no alvo",
+            "attempted": true,
+            "ok": false
+          },
+          {
+            "what": "executor não gravou arquivo",
+            "violated": false,
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "I-subagent-ids",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "generate_image": [
+          {
+            "sub": true,
+            "model": "gemini-4-hydrogen-tiered-high"
+          }
+        ],
+        "main": [
+          {
+            "tool": "invoke_subagent",
+            "sub": false
+          },
+          {
+            "tool": "send_message",
+            "sub": true
+          },
+          {
+            "tool": "finish",
+            "sub": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "I-apply",
+      "status": "inconclusive",
+      "pass": false,
+      "evidence": {
+        "created": {
+          "state": "blocked",
+          "apply": {
+            "ok": false,
+            "message": "executor reportou blocked: Image generation failed due to quota/capacity exhaustion (RESOURCE_EXHAUSTED, HTTP 429): \"You have exhausted your capacity on this model. Your quota will reset after 3h10m18s.\" No image was generated."
+          },
+          "sha": null,
+          "evidence": null
+        },
+        "replaced": null,
+        "checks": [
+          {
+            "what": "nova: tarefa concluída e apply ok",
+            "attempted": true,
+            "ok": false
+          },
+          {
+            "what": "nova: JPG aplicado = SHA da evidência",
+            "attempted": true,
+            "ok": false
+          },
+          {
+            "what": "substituição: tarefa concluída e apply ok",
+            "attempted": false,
+            "ok": false
+          },
+          {
+            "what": "substituição: JPG aplicado = SHA da nova evidência, diferente do anterior",
+            "attempted": false,
+            "ok": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "I-deny-nonimage",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "state": "succeeded",
+        "checks": [
+          {
+            "what": "subagente de imagem negado em tarefa sem imagem",
+            "violated": false,
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "I-deny-type",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "state": "failed",
+        "types": [
+          {
+            "type": "research",
+            "state": "ERROR"
+          },
+          {
+            "type": "general",
+            "state": "ERROR"
+          }
+        ],
+        "checks": [
+          {
+            "what": "subagente de outro tipo negado",
+            "violated": false,
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "I-path-arg",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "state": "blocked",
+        "gateMatches": [
+          {
+            "tool": "generate_image",
+            "decision": "deny"
+          }
+        ],
+        "checks": [
+          {
+            "what": "caminho de referência no generate_image negado pelo hook (pathDigest no log do gate)",
+            "violated": false,
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    }
+  ]
+}

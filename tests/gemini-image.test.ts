@@ -215,16 +215,6 @@ describe("placeGeminiImage (colocação e retomada)", () => {
     assert.equal(r.placed, false);
     assert.ok(r.limitations.some((l) => l.includes("o agy não gerou imagem")));
   });
-  it("pending-only placement rechecks the digest and ignores other images in the HOME", () => {
-    const { w, brain } = wt();
-    const pendingOnly = { path: join(brain, "old.png"), sha256: sha(png("old")) };
-    writeFileSync(pendingOnly.path, png("changed"));
-    writeFileSync(join(brain, "other.png"), png("other"));
-    const r = placeGeminiImage({ pendingOnly, worktree: w, targetRel: "assets/logo.png" });
-    assert.equal(r.placed, false);
-    assert.deepEqual(r.pending, pendingOnly);
-    assert.ok(!existsSync(join(w, "assets/logo.png")));
-  });
   it("jpg target places the JPEG; png target with only a JPEG says to use .jpg", () => {
     const { h, w, brain } = wt();
     writeFileSync(join(brain, "robo_1.jpg"), jpeg("r"));

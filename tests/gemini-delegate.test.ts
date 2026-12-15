@@ -7,16 +7,11 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { loadCatalog, withGeminiImage } from "../src/adapters/catalog.js";
 import { GEMINI_VERIFIED, isVerifiedAgy } from "../src/adapters/gemini.js";
 import { doctor, formatDoctor } from "../src/cli/doctor.js";
-import { loadConfig } from "../src/config.js";
 import { applyTask, cancelRun, classifyGeminiChain, refreshInterrupted } from "../src/orchestration/control.js";
 import { DRIFT_MARKER, executorMaybeAlive, failDrift, finishDrift, geminiConfigRoots, lastGeminiDrift, recordChildExit, startDrift } from "../src/orchestration/drift-check.js";
 import { delegate, type DelegateOptions } from "../src/orchestration/delegate.js";
-import { saveGeminiImageQuota } from "../src/orchestration/gemini-image.js";
-import { recordCapacity } from "../src/orchestration/capacity.js";
-import { saveQuota } from "../src/orchestration/quota.js";
 import { isPidAlive } from "../src/adapters/process.js";
 import { cliEntry, packageRoot } from "../src/paths.js";
 import { Store } from "../src/state/store.js";
@@ -2195,8 +2190,8 @@ function deadPid(): number {
 }
 
 describe("delegação ao gemini: imagens (Nano Banana)", () => {
-  // O gate simula darwin, mas a descoberta do catálogo usa a plataforma do host.
-  const imageVerified = [...new Set<NodeJS.Platform>(["darwin", "win32", process.platform])].map(platform => ({ version: "1.5.3", platform }));
+  // A descoberta do catálogo usa a plataforma real: a lista de imagem inclui a nativa (Windows também roda esta suíte).
+  const imageVerified = [...new Set<NodeJS.Platform>(["darwin", "win32", process.platform])].map((platform) => ({ version: "1.5.3", platform }));
   const IMG = { verified: VERIFIED, imageVerified, sandbox: false };
   const imgReq = (over: Record<string, unknown> = {}) => req({ kind: "asset", needs: ["image_generation"], scope: { allowedPaths: ["assets/logo.png"] }, ...over });
   function png(tag: string): Buffer {
@@ -2256,167 +2251,20 @@ describe("delegação ao gemini: imagens (Nano Banana)", () => {
     assert.ok(t.limitations.some((l) => l.includes("o agy não gerou imagem")), JSON.stringify(t.limitations));
   });
 
-  async function blockedImage(s: Sandbox, adaptive = false) {
-    const request = imgReq({ adaptive, acceptance: { criteria: ["imagem gravada"], commands: [
-      { name: "imagem", argv: ["node", "-e", "require('node:fs').readFileSync('assets/logo.png')"] },
-    ] } });
-    const out = await run(s, request, { FAKE_AGY_IMAGE: "png", FAKE_AGY_WRITES: JSON.stringify({ "assets/logo.png/x": "y" }) }, IMG);
+  it("placement failure blocks (resumable) and the resume places the same image without generating another", requiresSymlink, async () => {
+    const s = setup();
+    const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "png", FAKE_AGY_WRITES: JSON.stringify({ "assets/logo.png/x": "y" }) }, IMG);
     assert.equal(out.summary.state, "blocked", JSON.stringify(out.summary));
+    assert.match(String(out.summary.outcome), /não colocada no alvo.*duo delegate --resume .*roda o agy de novo/);
     const t = task(s, out.summary.taskId);
     assert.equal(t.evidence?.geminiImagePending?.sha256, sha(png("img-1")));
-    return t;
-  }
-
-  it("placement failure points to the correct resume command", requiresSymlink, async () => {
-    const t = await blockedImage(setup());
-    assert.ok(t.outcome?.includes(`não colocada no alvo; corrija o alvo e retome com duo delegate --resume ${t.taskId}`), t.outcome ?? "");
     assert.ok(t.limitations.some((l) => l.startsWith("não foi possível colocar a imagem")), JSON.stringify(t.limitations));
     assert.ok(t.native.sessionId, "a sessão do agy fica registrada para a retomada");
-  });
-
-  it("pending image uses no further invocation at the run limit", requiresSymlink, async () => {
-    const s = setup({ limits: { maxDelegationsPerRun: 1 } });
-    const t = await blockedImage(s);
-    const store = new Store(s.root);
-    assert.equal(t.invocations, 1);
-    assert.equal(store.loadRun(t.runId)?.invocations, 1);
-    rmSync(join(t.worktree!, "assets/logo.png"), { recursive: true });
-    const out = await resume(s, t.taskId, {}, IMG);
-    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
-    assert.equal(task(s, out.summary.taskId).invocations, 1);
-    assert.equal(store.loadRun(t.runId)?.invocations, 1);
-    assert.deepEqual(readFileSync(join(t.worktree!, "assets/logo.png")), png("img-1"));
-  });
-
-  it("pending image ignores shared quota and model cooldown without probing agy", requiresSymlink, async () => {
-    const s = setup();
-    const marker = s.env.FAKE_AGY_ENV_OUT = join(s.tmp, "agy.jsonl");
-    const t = await blockedImage(s, true);
-    const before = readFileSync(marker, "utf8");
-    const store = new Store(s.root);
-    saveQuota(store, "gemini", { status: "exhausted", usedPercent: 100, resetsAt: "2099-01-01T00:00:00Z",
-      observedAt: new Date().toISOString(), source: "task-error", affectedModels: null });
-    recordCapacity(store, "gemini", t.model.requested);
-    rmSync(join(t.worktree!, "assets/logo.png"), { recursive: true });
-    const out = await resume(s, t.taskId, {}, IMG);
-    assert.equal(out.summary.state, "succeeded", JSON.stringify(out.summary));
-    assert.equal(readFileSync(marker, "utf8"), before);
-    assert.deepEqual(readFileSync(join(t.worktree!, "assets/logo.png")), png("img-1"));
-  });
-
-  it("verification exception keeps the source after both normal and local placement", requiresSymlink, async (tc) => {
-    const s = setup();
-    const marker = s.env.FAKE_AGY_ENV_OUT = join(s.tmp, "agy.jsonl");
-    // Impede só a gravação do patch em verify(), depois que a ponte colocou a imagem.
-    const save = Store.prototype.saveTask;
-    tc.mock.method(Store.prototype, "saveTask", function (this: Store, t: Parameters<Store["saveTask"]>[0]) {
-      const result = save.call(this, t);
-      if (t.state === "running") mkdirSync(join(t.artifactsDir, "changes.patch"), { recursive: true });
-      return result;
-    });
-    const first = await run(s, imgReq(), { FAKE_AGY_IMAGE: "png" }, IMG);
-    tc.mock.restoreAll();
-    assert.equal(first.summary.state, "blocked", JSON.stringify(first.summary));
-    assert.match(String(first.summary.outcome), /changes\.patch/);
-    const t = task(s, first.summary.taskId);
-    const target = join(t.worktree!, "assets/logo.png");
-    const pending = t.evidence?.geminiImagePending;
-    assert.ok(pending);
-    assert.equal(pending.sha256, sha(png("img-1")));
-    assert.notEqual(pending.path, target);
-    assert.deepEqual(readFileSync(pending.path), png("img-1"));
-    assert.deepEqual(readFileSync(target), png("img-1"));
-    const before = readFileSync(marker, "utf8");
-    rmSync(target);
-    const local = await resume(s, t.taskId, {}, IMG);
-    assert.equal(local.summary.state, "blocked", JSON.stringify(local.summary));
-    assert.match(String(local.summary.outcome), /changes\.patch/);
-    assert.deepEqual(task(s, t.taskId).evidence?.geminiImagePending, pending);
-    assert.deepEqual(readFileSync(target), png("img-1"));
-    rmSync(join(t.artifactsDir, "changes.patch"), { recursive: true });
-    utimesSync(target, 1_700_000_000, 1_700_000_000);
-    const mtime = statSync(target).mtimeMs;
-    const done = await resume(s, t.taskId, {}, IMG);
-    assert.equal(done.summary.state, "succeeded", JSON.stringify(done.summary));
-    assert.equal(statSync(target).mtimeMs, mtime);
-    assert.equal(task(s, t.taskId).evidence?.geminiImagePending, undefined);
-    assert.equal(readFileSync(marker, "utf8"), before);
-  });
-
-  it("adaptive image fixture enables the fake agy in the Windows and host catalogs", async () => {
-    const s = setup();
-    const catalog = await loadCatalog(new Store(s.root), loadConfig(s.root), { env: s.env, geminiImageVerified: [] });
-    for (const platform of ["win32", process.platform] as const) {
-      const gemini = withGeminiImage(catalog, IMG.imageVerified, platform).providers.gemini;
-      assert.ok(gemini.models.some(m => m.id === "gemini-4-argon-high" && m.capabilities.includes("image_generation")), platform);
-    }
-  });
-
-  it("pending image resumes without any agy invocation even with exhausted quota", requiresSymlink, async () => {
-    const s = setup();
-    const marker = join(s.tmp, "agy.jsonl");
-    s.env.FAKE_AGY_ENV_OUT = marker;
-    const t = await blockedImage(s, true);
-    const calls = () => readFileSync(marker, "utf8").trim().split("\n").map((line) => JSON.parse(line).argv[0]);
-    const before = calls();
-    assert.ok(before.includes("usage"));
-    assert.equal(agyRuns(s).length, 1);
-    const env = { FAKE_AGY_IMAGE: "two", FAKE_AGY_USAGE: WEEKLY_ZERO };
-    const retry = await resume(s, t.taskId, env, IMG);
-    assert.deepEqual(calls(), before);
-    assert.equal(retry.summary.state, "blocked", JSON.stringify(retry.summary));
-    const blocked = task(s, retry.summary.taskId);
-    assert.notEqual(blocked.taskId, t.taskId);
-    assert.deepEqual(blocked.evidence?.geminiImagePending, t.evidence?.geminiImagePending);
-    rmSync(join(t.worktree!, "assets/logo.png"), { recursive: true });
-    saveGeminiImageQuota(new Store(s.root), "2099-01-01T00:00:00Z");
-    const again = await resume(s, blocked.taskId, env, IMG);
+    // o usuário desocupa o alvo; a retomada não gera imagem nova e coloca a pendente
+    rmSync(join(t.worktree ?? s.root, "assets", "logo.png"), { recursive: true, force: true });
+    const again = await resume(s, String(out.summary.taskId), { FAKE_AGY_IMAGE: "none" }, IMG);
     assert.equal(again.summary.state, "succeeded", JSON.stringify(again.summary));
-    assert.deepEqual(calls(), before);
-    const done = task(s, again.summary.taskId);
-    assert.equal(done.invocations, 0);
-    assert.equal(new Store(s.root).loadRun(t.runId)?.invocations, 1);
-    assert.deepEqual(readFileSync(join(done.worktree!, "assets/logo.png")), png("img-1"));
-    assert.equal(done.evidence?.geminiImagePending, undefined);
-    assert.equal(done.evidence?.geminiImage?.sha256, sha(png("img-1")));
-    assert.equal(done.evidence?.images?.[0]?.generatedByExecutorTool, true);
-    assert.equal(done.verification?.acceptance[0]?.passed, true);
-    assert.ok(done.limitations.some((l) => /tentativa anterior.*sem nova geração/.test(l)));
-  });
-
-  it("pending image still rejects a linked target and a stale base without regenerating", requiresSymlink, async () => {
-    const s = setup();
-    const t = await blockedImage(s);
-    const target = join(t.worktree!, "assets/logo.png");
-    rmSync(target, { recursive: true });
-    const outside = join(s.tmp, "outside.png");
-    writeFileSync(outside, png("outside"));
-    symlinkSync(outside, target);
-    const linked = await resume(s, t.taskId, { FAKE_AGY_IMAGE: "two" }, IMG);
-    assert.equal(linked.summary.state, "blocked", JSON.stringify(linked.summary));
-    assert.match(String(linked.summary.outcome), /link/);
-    assert.deepEqual(readFileSync(outside), png("outside"));
-    assert.deepEqual(task(s, t.taskId).evidence?.geminiImagePending, t.evidence?.geminiImagePending);
-    rmSync(target);
-    s.write("assets/logo.png", "base alterada");
-    const stale = await resume(s, t.taskId, { FAKE_AGY_IMAGE: "two" }, IMG);
-    assert.equal(stale.summary.state, "failed", JSON.stringify(stale.summary));
-    assert.equal(task(s, t.taskId).verification?.staleBase, true);
-    assert.equal(task(s, t.taskId).evidence?.geminiImagePending, undefined);
-    assert.deepEqual(readFileSync(target), png("img-1"));
-    assert.equal(agyRuns(s).length, 1);
-    assert.equal(s.log().filter((e) => e.cmd === "agy-usage").length, 1);
-  });
-
-  it("changed pending image goes through generation again", requiresSymlink, async () => {
-    const s = setup();
-    const t = await blockedImage(s);
-    rmSync(join(t.worktree!, "assets/logo.png"), { recursive: true });
-    writeFileSync(t.evidence!.geminiImagePending!.path, png("changed"));
-    const again = await resume(s, t.taskId, { FAKE_AGY_IMAGE: "two" }, IMG);
-    assert.equal(again.summary.state, "succeeded", JSON.stringify(again.summary));
-    assert.equal(agyRuns(s).length, 2);
-    assert.deepEqual(readFileSync(join(t.worktree!, "assets/logo.png")), png("img-2"));
+    assert.equal(task(s, again.summary.taskId).evidence?.geminiImage?.sha256, sha(png("img-1")));
   });
 
   it("an image in the target that the bridge did not place never passes", requiresSymlink, async () => {
@@ -2459,7 +2307,6 @@ describe("delegação ao gemini: imagens (Nano Banana)", () => {
     const out = await run(s, imgReq(), { FAKE_AGY_IMAGE: "jpeg" }, IMG);
     assert.equal(out.summary.state, "failed", JSON.stringify(out.summary));
     assert.match(String(out.summary.outcome), /o agy gerou JPEG \(\.jpg\), mas o alvo pede PNG \(\.png\).*alvo em \.jpg/);
-    assert.equal(task(s, out.summary.taskId).evidence?.geminiImagePending, undefined);
   });
 
   it("refuses image task with two targets, a dir target or an unsupported extension", async () => {

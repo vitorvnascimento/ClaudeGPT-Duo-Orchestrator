@@ -1,7 +1,7 @@
 // Imagem do executor Gemini: leitura do agy usage, busca do PNG gerado, colocação no alvo e memória da cota de imagem.
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
-import { existsSync, linkSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -241,6 +241,30 @@ describe("placeGeminiImage (colocação e retomada)", () => {
     writeFileSync(join(brain, "p.png"), png("changed"));
     assert.throws(() => placeImage(join(brain, "p.png"), join(w, "assets", "logo.png"), "png", sha(png("original"))), /mudou antes da colocação/);
     assert.ok(!existsSync(join(w, "assets", "logo.png")));
+  });
+  it("a failed scan of the private HOME fails closed and reuses nothing", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+    const { h, w, brain } = wt();
+    writeFileSync(join(w, "assets", "logo.png"), png("old"));
+    const locked = join(brain, "..", "locked");
+    mkdirSync(locked);
+    chmodSync(locked, 0o000);
+    try {
+      const r = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: w, targetRel: "assets/logo.png", prior: { placedSha256: sha(png("old")) }, authorized: 1 });
+      assert.equal(r.placed, false);
+      assert.match(r.unauthorized ?? "", /falha ao procurar imagens novas/);
+    } finally { chmodSync(locked, 0o700); }
+  });
+  it("an unreadable new file fails closed and reuses nothing", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+    const { h, w, brain } = wt();
+    writeFileSync(join(w, "assets", "logo.png"), png("old"));
+    const f = join(brain, "new.jpg");
+    writeFileSync(f, jpeg("new"));
+    chmodSync(f, 0o000);
+    try {
+      const r = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: w, targetRel: "assets/logo.png", prior: { placedSha256: sha(png("old")) }, authorized: 1 });
+      assert.equal(r.placed, false);
+      assert.match(r.unauthorized ?? "", /falha ao procurar imagens novas/);
+    } finally { chmodSync(f, 0o600); }
   });
   it("format mismatch on resume never reuses the pending or already placed image", () => {
     const { h, w, brain } = wt();

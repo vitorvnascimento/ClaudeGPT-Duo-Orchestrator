@@ -66,8 +66,11 @@ export function findGeneratedImage(privateHome: string, sinceMs: number, format:
   const found: { path: string; mtimeMs: number }[] = [];
   let other: { format: GeminiImageFormat; mtimeMs: number } | null = null;
   let total = 0;
-  try {
-    if (!lstatSync(brain).isDirectory()) return null;
+  // Só a falta da pasta conta como "nenhuma imagem"; outro erro sobe: busca incompleta não pode esconder imagem nova.
+  let root: ReturnType<typeof lstatSync>;
+  try { root = lstatSync(brain); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; }
+  if (!root.isDirectory()) return null;
+  {
     for (const id of readdirSync(brain)) {
       const dir = join(brain, id);
       if (!lstatSync(dir).isDirectory()) continue;
@@ -75,7 +78,7 @@ export function findGeneratedImage(privateHome: string, sinceMs: number, format:
         const p = join(dir, f);
         const st = lstatSync(p);
         if (!st.isFile() || st.nlink !== 1 || st.size > MAX_IMAGE_BYTES || st.mtimeMs < sinceMs) continue;
-        const kind = imageInfo(p)?.format;
+        const kind = imageInfoOf(readFileSync(p))?.format; // leitura estrita: erro sobe, não vira "não é imagem"
         if (kind === "png" || kind === "jpeg") total++;
         if (kind !== format) {
           if ((kind === "png" || kind === "jpeg") && (!other || st.mtimeMs > other.mtimeMs)) other = { format: kind, mtimeMs: st.mtimeMs };
@@ -84,7 +87,7 @@ export function findGeneratedImage(privateHome: string, sinceMs: number, format:
         found.push({ path: p, mtimeMs: st.mtimeMs });
       }
     }
-  } catch { return null; }
+  }
   if (!found.length) return other ? { path: null, count: 0, total, other: other.format } : null;
   found.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return { path: (found[0] as { path: string }).path, count: found.length, total };
@@ -154,7 +157,11 @@ export function placeGeminiImage(o: { privateHome: string; sinceMs: number; work
   const abs = join(o.worktree, ...o.targetRel.split("/"));
   const format = imageFormatForTarget(o.targetRel);
   if (!format) return { placed: false, limitations: ["o alvo da imagem precisa terminar em .png, .jpg ou .jpeg"] };
-  const found = findGeneratedImage(o.privateHome, o.sinceMs, format);
+  let found: ReturnType<typeof findGeneratedImage>;
+  try { found = findGeneratedImage(o.privateHome, o.sinceMs, format); } catch (e) {
+    const msg = `contenção do Gemini não conferida: falha ao procurar imagens novas no HOME privado (${(e as Error).message}); resultado não integrado`;
+    return { placed: false, unauthorized: msg, limitations: [msg] };
+  }
   let source = found?.path ?? null;
   const candidates = found?.total ?? 1;
   // Cada imagem nova (de qualquer formato) precisa da própria liberação do gate (generate_image do subagente): sobra de

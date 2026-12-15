@@ -1459,8 +1459,8 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     if (r.unauthorized) nativeFailure = r.unauthorized;
     for (const l of r.limitations) if (!task.limitations.includes(l)) task.limitations.push(l);
     const { geminiImagePending: _old, geminiImageFormatMismatch: _oldMismatch, geminiImage: prevImage, ...base } = task.evidence ?? {};
-    // Com formato errado ou imagem nova pendente, a imagem colocada antes deixa de valer: o alvo não recebe a desta tentativa.
-    const rest = r.formatMismatch ? { ...base, geminiImageFormatMismatch: r.formatMismatch } : { ...base, ...(prevImage && !r.pending ? { geminiImage: prevImage } : {}) };
+    // A imagem colocada antes só vale se esta colocação a confirmou (alvo com os mesmos bytes); senão deixa de valer.
+    const rest = r.formatMismatch ? { ...base, geminiImageFormatMismatch: r.formatMismatch } : { ...base, ...(prevImage && r.placed ? { geminiImage: prevImage } : {}) };
     task.evidence = { ...rest, ...(r.image ? { geminiImage: { source: "agy generate_image" as const, ...r.image, imageModel: null } } : {}), ...(r.pending ? { geminiImagePending: r.pending } : {}) };
     if (r.placed) placedImage.push(target.rel);
   }

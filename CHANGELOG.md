@@ -2,20 +2,32 @@
 
 **English** · [Português](#português)
 
-## 0.7.0 — unreleased
+## 0.7.0 — 2026-12-14
 
 ### English
 
-- Gemini can generate images (Nano Banana through `agy`). In a Gemini image task the hook gate opens only the `image-generator` subagent and `generate_image`, with an exact list of text arguments (no paths), and denies every write tool; the bridge finds the new PNG in the chain's private HOME and places it at the single `.png` target (new or replacing an existing image). The model check ignores the image subagent's own model, which `agy` fixes.
+- Gemini can generate images (Nano Banana through `agy`). In a Gemini image task the hook gate opens only the `image-generator` subagent and `generate_image`, with an exact list of text arguments (no paths), and denies every write tool. The bridge finds the new image in the chain's private HOME and places it at the single target, new or replacing an existing image; `duo apply` brings it into the checkout like any other change. The target may be `.png` or `.jpg`: the image format must match the extension (`agy` 1.5.30 writes JPEG), the bridge never converts and, on a mismatch, fails naming the extension to use.
+- The Claude brain can send image work to either executor: Codex (GPT Image) or Gemini (Nano Banana), chosen by routing like any other task.
 - Before a Gemini image task the bridge reads `agy usage`. With the weekly Gemini limit at 0% the task is refused before any call and the reset is remembered for image routing only; Gemini stays available for other tasks.
 - Image support has its own list of verified `agy` versions, separate from the containment list; `duo doctor` shows whether Gemini image generation is ready and why not.
+- `agy` 1.5.25 and later run a tool when the `PreToolUse` hook crashes, times out, exits non-zero or prints anything but a decision. The gate hook is now a supervisor that always answers with exactly one decision before the deadline, and the bridge audits every tool call against its own gate decision, bound to the conversation and step, before accepting a result. A call that ran without an allow fails the task; each new image needs its own allow.
+- Verified `agy` 1.5.30 on macOS and Windows, for containment and images (automated battery). On Windows the manual F5 Process Monitor trace, which confirms the real profile stays untouched, was not rerun on 1.5.30; its last run was on 1.5.23. Ordinary Gemini tasks still accept the earlier verified versions (1.5.14 on macOS; 1.5.17 and 1.5.23 on both); images need 1.5.30. Any version outside these lists is refused until the battery passes on it.
+- Windows drift check: `agy`'s per-conversation history in the real `~/.gemini` no longer makes every check incomplete. Files the agent reads back (`brain`, `conversations`, `implicit`) are checked by metadata; logs and presence locks are left out. Other config roots keep the full check.
+- A Codex quota saved as exhausted is checked again (at most every 10 min) before it blocks a delegation, so a quota that came back no longer blocks until the old reset.
+- Reading the effective Codex config waits up to 20 s (was 5 s), which a slow Windows `codex app-server` exceeded.
 - Codex image tasks are unchanged.
 
 ### Português
 
-- O Gemini pode gerar imagens (Nano Banana pelo `agy`). Numa tarefa de imagem do Gemini a trava do hook libera só o subagente `image-generator` e o `generate_image`, com uma lista exata de argumentos de texto (sem caminhos), e nega toda ferramenta de escrita; a ponte acha o PNG novo no HOME privado da cadeia e o coloca no único alvo `.png` (novo ou substituindo uma imagem existente). A conferência de modelo ignora o modelo do próprio subagente de imagem, que o `agy` fixa.
+- O Gemini pode gerar imagens (Nano Banana pelo `agy`). Numa tarefa de imagem do Gemini a trava do hook libera só o subagente `image-generator` e o `generate_image`, com uma lista exata de argumentos de texto (sem caminhos), e nega toda ferramenta de escrita. A ponte acha a imagem nova no HOME privado da cadeia e a coloca no único alvo, novo ou substituindo uma imagem existente; o `duo apply` a traz para o checkout como qualquer outra mudança. O alvo pode ser `.png` ou `.jpg`: o formato da imagem precisa bater com a extensão (o `agy` 1.5.30 grava JPEG), a ponte nunca converte e, se não bater, falha dizendo qual extensão usar.
+- O cérebro Claude pode mandar trabalho de imagem para qualquer um dos executores: Codex (GPT Image) ou Gemini (Nano Banana), escolhido pelo roteamento como qualquer outra tarefa.
 - Antes de uma tarefa de imagem do Gemini a ponte lê o `agy usage`. Com o limite semanal do Gemini em 0%, a tarefa é recusada antes de qualquer chamada, e o reset fica guardado só para o roteamento de imagem; o Gemini segue disponível para as outras tarefas.
 - O suporte a imagem tem sua própria lista de versões verificadas do `agy`, separada da lista de contenção; o `duo doctor` mostra se a geração de imagem do Gemini está pronta e, se não, por quê.
+- O `agy` 1.5.25 em diante roda a ferramenta quando o hook `PreToolUse` cai, estoura o prazo, sai com código diferente de zero ou escreve algo que não é uma decisão. O hook da trava agora é um supervisor que sempre responde com exatamente uma decisão dentro do prazo, e a ponte confere cada chamada de ferramenta contra a decisão da trava, ligada à conversa e ao passo, antes de aceitar um resultado. Chamada que rodou sem liberação reprova a tarefa; cada imagem nova precisa da sua própria liberação.
+- `agy` 1.5.30 verificado no macOS e no Windows, para contenção e imagem (bateria automática). No Windows, o rastreio manual do Process Monitor do F5, que confirma que o perfil real fica intocado, não foi refeito na 1.5.30; o último foi na 1.5.23. As tarefas comuns do Gemini continuam aceitando as versões verificadas antes (1.5.14 no macOS; 1.5.17 e 1.5.23 nos dois); imagem exige a 1.5.30. Versão fora dessas listas é recusada até a bateria passar nela.
+- Conferência de drift no Windows: o histórico por conversa do `agy` no `~/.gemini` real não deixa mais toda conferência incompleta. Os arquivos que o agente relê (`brain`, `conversations`, `implicit`) são conferidos pelos metadados; logs e travas de presença ficam de fora. As outras raízes de config seguem com a conferência completa.
+- Uma cota do Codex guardada como esgotada é consultada de novo (no máximo a cada 10 min) antes de bloquear uma delegação, então uma cota que voltou não bloqueia mais até o reset antigo.
+- A leitura da config efetiva do Codex espera até 20 s (eram 5 s), prazo que um `codex app-server` lento no Windows estourava.
 - As tarefas de imagem do Codex não mudam.
 
 ## 0.6.4 — 2026-12-05

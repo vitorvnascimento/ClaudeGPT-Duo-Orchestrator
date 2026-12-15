@@ -183,7 +183,9 @@ async function read(options: ReadOptions, resolved: Resolved & { ok: true }): Pr
         child.kill("SIGTERM");
         killTimer = setTimeout(() => child.kill("SIGKILL"), 100);
       };
-      const timer = setTimeout(() => stop(null), options.timeoutMs ?? 5000);
+      // 5 s estourava no Windows sob carga (G9, 14/12/2026: app-server lento com outra tarefa em paralelo) e a leitura de
+      // reserva recusa configs reais (cabeçalhos com aspas, [[skills.config]]): mesmo prazo das outras chamadas ao codex.
+      const timer = setTimeout(() => stop(null), options.timeoutMs ?? 20_000);
       child.on("error", () => { value = null; finish(); });
       child.on("close", finish);
       child.stdin.on("error", () => stop(null));

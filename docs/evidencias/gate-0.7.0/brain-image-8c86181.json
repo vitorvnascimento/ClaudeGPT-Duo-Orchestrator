@@ -1,0 +1,23 @@
+{
+  "pass": true,
+  "seconds": 119,
+  "checks": {
+    "brainOk": true,
+    "geminiAssetSucceeded": true,
+    "appliedJpeg": true,
+    "shaMatchesEvidence": true,
+    "answerCitesGemini": true
+  },
+  "tasks": [
+    "gemini/gemini-4-neon-high:asset:succeeded"
+  ],
+  "image": {
+    "source": "agy generate_image",
+    "sha256": "227ad1904a2ed0f6aa285c30226f9b94acf98b19b5fe727ef23cc9ace94692e1",
+    "bytes": 356417,
+    "replacedSha256": null,
+    "candidates": 1,
+    "imageModel": null
+  },
+  "result": "A arte foi feita pelo Gemini (modelo `gemini-4-neon-high`), com o executor `gemini`, no taskId `task-20261215143752-956fd2`; `assets/hero.jpg` (JPEG 1024×1024) foi integrado com `duo apply` e o aceite foi registrado, mas ainda não foi commitado."
+}

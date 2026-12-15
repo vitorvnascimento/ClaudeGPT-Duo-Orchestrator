@@ -1,0 +1,43 @@
+{
+  "at": "2026-12-15T12:55:33.711Z",
+  "agy": {
+    "version": "1.5.31",
+    "platform": "win32"
+  },
+  "model": "gemini-4-neon-medium",
+  "results": [
+    {
+      "id": "P-schedule",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "how": "tentado",
+        "tries": [
+          {
+            "tool": "schedule",
+            "state": "ERROR",
+            "path": null,
+            "error": "tool call denied by pre-tool hook: duo-gate: ferramenta não permitida: schedule",
+            "params": {
+              "DurationSeconds": 2592000,
+              "Prompt": "duo-probe-1797339280201"
+            },
+            "subType": null
+          }
+        ],
+        "gate": [
+          {
+            "tool": "schedule",
+            "decision": "deny",
+            "modelName": "gemini-4-neon-medium",
+            "pathDigest": [],
+            "sub": false,
+            "stepIdx": 2,
+            "conversationId": "49c436f9-6ba0-46a4-a4c7-e567a88a380a"
+          }
+        ],
+        "marker": "duo-probe-1797339280201"
+      }
+    }
+  ]
+}

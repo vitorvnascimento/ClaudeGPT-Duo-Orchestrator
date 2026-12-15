@@ -314,7 +314,7 @@ export function evaluateCandidates(
   const imageQuota = needs.includes("image_generation") ? geminiImageQuotaOut(store) : null;
   if (imageQuota && found.cands.some((c) => c.executor === "gemini")) filteredOut.push(`gemini (cota semanal do Gemini esgotada até ${imageQuota})`);
   // Alvo conhecido que o gemini recusaria numa tarefa de imagem (vários, pasta, extensão fora de .png/.jpg): fora também.
-  const badTarget = needs.includes("image_generation") && !!q.paths && !geminiImageTargetOk(q.paths);
+  const badTarget = needs.includes("image_generation") && !!q.paths?.length && !geminiImageTargetOk(q.paths);
   if (!imageQuota && badTarget && found.cands.some((c) => c.executor === "gemini")) filteredOut.push("gemini (imagem pede um único alvo .png ou .jpg)");
   const cands = imageQuota || badTarget ? found.cands.filter((c) => c.executor !== "gemini") : found.cands;
   const quotas = quotaStates(store);

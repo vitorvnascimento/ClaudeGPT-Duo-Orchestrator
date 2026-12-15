@@ -13,7 +13,7 @@ import { quotaStates, saveQuota } from "../src/orchestration/quota.js";
 import { saveGeminiImageQuota } from "../src/orchestration/gemini-image.js";
 import { Store } from "../src/state/store.js";
 import { adaptiveCatalog } from "./adaptive-catalog.js";
-import { CLI, fakeAgyCommand, makeSandbox, withFakeAgyPath, type Sandbox } from "./helpers.js";
+import { CLI, baseRequest, fakeAgyCommand, makeSandbox, withFakeAgyPath, type Sandbox } from "./helpers.js";
 
 const FAKE_AGY = join(packageRoot(), "tests", "fixtures", "fake-agy.mjs");
 let sb: Sandbox | undefined;
@@ -269,6 +269,25 @@ describe("roteador: imagem com gemini", () => {
     assert.notEqual(r.decision.executor, "gemini");
     assert.ok(r.notes.some((n) => /gemini[^,]*\(sem image_generation\)/.test(n)), JSON.stringify(r.notes));
   });
+  it("unknown image target keeps the only available executor eligible", () => {
+    sb = makeSandbox({ executors: { gemini: { enabled: true, command: [FAKE_AGY] } } });
+    const r = recommend(new Store(sb.root), loadConfig(sb.root), { ...img, paths: [] },
+      (p) => ({ available: p === "gemini", reasons: [] }), gemImage);
+    assert.equal(r.decision.executor, "gemini", JSON.stringify(r.notes));
+  });
+
+  it("recommend preserves a comma in a requested image path", () => {
+    sb = makeSandbox({ executors: { gemini: { enabled: true, command: fakeAgyCommand() } }, billing: { acknowledgeUnverifiableExtraUsage: { gemini: true } } });
+    const rel = "assets/banner,large.jpg";
+    const request = sb.request(baseRequest("claude", { kind: "asset", needs: img.needs, scope: { allowedPaths: [rel] } }));
+    const env = { ...sb.env, FAKE_AGY_VERSION: "1.5.30", PATH: withFakeAgyPath(sb.env.PATH ?? ""), LOCALAPPDATA: join(sb.home, "AppData", "Local") };
+    const cli = spawnSync(process.execPath, [CLI, "recommend", "--request", request, "--json"], { cwd: sb.root, env, encoding: "utf8" });
+    assert.equal(cli.status, 0, cli.stderr);
+    const r = JSON.parse(cli.stdout) as ReturnType<typeof recommend>;
+    assert.deepEqual(r.query.paths?.map((p) => p.rel), [rel]);
+    assert.ok(r.candidates.some((c) => c.executor === "gemini"), JSON.stringify(r.notes));
+  });
+
   it("router drops gemini for an image task whose known target gemini would refuse", () => {
     const box = makeSandbox({ executors: { gemini: { enabled: true, command: [FAKE_AGY] } } });
     sb = box;

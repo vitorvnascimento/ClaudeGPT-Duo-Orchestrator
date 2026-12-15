@@ -91,7 +91,7 @@ export function findGeneratedImage(privateHome: string, sinceMs: number, format:
 }
 
 /** Copia a imagem byte a byte para o alvo (novo ou substituído) por arquivo temporário na mesma pasta e rename. */
-export function placeImage(src: string, targetAbs: string, format: GeminiImageFormat = "png"): { sha256: string; bytes: number; replacedSha256: string | null } {
+export function placeImage(src: string, targetAbs: string, format: GeminiImageFormat = "png", expectedSha256?: string): { sha256: string; bytes: number; replacedSha256: string | null } {
   let replacedSha256: string | null = null;
   let st: ReturnType<typeof lstatSync> | null = null;
   try { st = lstatSync(targetAbs); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
@@ -103,6 +103,10 @@ export function placeImage(src: string, targetAbs: string, format: GeminiImageFo
     replacedSha256 = sha256(readFileSync(targetAbs));
   }
   const bytes = readSource(src, format);
+  const digest = sha256(bytes);
+  if (expectedSha256 && digest !== expectedSha256) throw new Error("a imagem pendente mudou antes da colocação");
+  // A verificação anterior pode ter falhado depois do rename. Não regravar o alvo já conferido.
+  if (expectedSha256 && replacedSha256 === digest) return { sha256: digest, bytes: bytes.length, replacedSha256: null };
   const tmp = join(dirname(targetAbs), `.duo-img-${randomBytes(6).toString("hex")}.tmp`);
   try {
     writeFileSync(tmp, bytes, { flag: "wx" });
@@ -111,19 +115,21 @@ export function placeImage(src: string, targetAbs: string, format: GeminiImageFo
     rmSync(tmp, { force: true });
     throw e;
   }
-  return { sha256: sha256(bytes), bytes: bytes.length, replacedSha256 };
+  return { sha256: digest, bytes: bytes.length, replacedSha256 };
 }
 
 /** Lê a origem pelo mesmo descritor que foi conferido: sem seguir link, arquivo comum sem hard link, do formato pedido, até 64 MiB. */
-function readSource(src: string, format: GeminiImageFormat): Buffer {
+function readSource(src: string, format?: GeminiImageFormat): Buffer {
   // O_NOFOLLOW não existe no Windows; lá o lstat abaixo recusa o link (a corrida que sobra exige o agy vivo, e ele já saiu).
-  if (lstatSync(src).isSymbolicLink()) throw new Error("origem da imagem é um link");
-  const fd = openSync(src, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  const entry = lstatSync(src);
+  if (entry.isSymbolicLink()) throw new Error("origem da imagem é um link");
+  if (!entry.isFile()) throw new Error("origem da imagem não é arquivo comum isolado");
+  const fd = openSync(src, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const st = fstatSync(fd);
     if (!st.isFile() || st.nlink !== 1 || st.size > MAX_IMAGE_BYTES) throw new Error("origem da imagem não é arquivo comum isolado");
     const b = readFileSync(fd);
-    if (imageInfoOf(b)?.format !== format) throw new Error(`origem da imagem não é ${format.toUpperCase()}`);
+    if (format && imageInfoOf(b)?.format !== format) throw new Error(`origem da imagem não é ${format.toUpperCase()}`);
     return b;
   } finally {
     closeSync(fd);
@@ -132,10 +138,12 @@ function readSource(src: string, format: GeminiImageFormat): Buffer {
 
 /** SHA-256 de um arquivo comum de até 64 MiB (sem seguir link); null em qualquer outro caso. */
 function regularSha(p: string): string | null {
-  try {
-    const st = lstatSync(p);
-    return st.isFile() && st.size <= MAX_IMAGE_BYTES ? sha256(readFileSync(p)) : null;
-  } catch { return null; }
+  try { return sha256(readSource(p)); } catch { return null; }
+}
+
+export type PendingImage = { path: string; sha256: string };
+export function validPendingImage(pending: PendingImage): boolean {
+  return !!pending.sha256 && regularSha(pending.path) === pending.sha256;
 }
 
 export type PlacedImage = { sha256: string; bytes: number; candidates: number; replacedSha256: string | null };
@@ -145,14 +153,17 @@ export type PlacedImage = { sha256: string; bytes: number; candidates: number; r
  * (só se os bytes forem os mesmos) ou aceita o alvo que já tem a imagem colocada antes. Falha ao colocar não perde a
  * geração (que gastou cota): ela volta como pendente para a próxima tentativa.
  */
-export function placeGeminiImage(o: { privateHome: string; sinceMs: number; worktree: string; targetRel: string; prior?: { pending?: { path: string; sha256: string }; placedSha256?: string }; authorized?: number }):
-  { placed: boolean; image?: PlacedImage; pending?: { path: string; sha256: string }; formatMismatch?: string; unauthorized?: string; limitations: string[] } {
+export function placeGeminiImage(o: { worktree: string; targetRel: string } & (
+  | { pendingOnly: PendingImage; authorized?: never }
+  | { privateHome: string; sinceMs: number; prior?: { pending?: PendingImage; placedSha256?: string }; authorized?: number }
+)):
+  { placed: boolean; image?: PlacedImage; placedSource?: PendingImage; pending?: PendingImage; formatMismatch?: string; unauthorized?: string; limitations: string[] } {
   const limitations: string[] = [];
   const abs = join(o.worktree, ...o.targetRel.split("/"));
   const format = imageFormatForTarget(o.targetRel);
   if (!format) return { placed: false, limitations: ["o alvo da imagem precisa terminar em .png, .jpg ou .jpeg"] };
-  const found = findGeneratedImage(o.privateHome, o.sinceMs, format);
-  let source = found?.path ?? null;
+  // Sem execução, só os bytes já autorizados podem entrar, independentemente do mtime no HOME.
+  const found = "pendingOnly" in o ? null : findGeneratedImage(o.privateHome, o.sinceMs, format);
   const candidates = found?.total ?? 1;
   // Cada imagem nova (de qualquer formato) precisa da própria liberação do gate (generate_image do subagente): sobra de
   // imagem = geração que passou sem o gate decidir (hook falhou aberto); nenhuma é colocada. Vem antes do formato.
@@ -165,22 +176,22 @@ export function placeGeminiImage(o: { privateHome: string; sinceMs: number; work
     const msg = `o agy gerou ${FORMAT_LABEL[found.other]}, mas o alvo pede ${FORMAT_LABEL[format]}; o agy não deixa escolher o formato: delegue de novo com o alvo em ${found.other === "jpeg" ? ".jpg" : ".png"}`;
     return { placed: false, formatMismatch: msg, limitations: [msg] };
   }
-  if (found && found.total > 1) limitations.push(`o agy gerou ${found.total} imagens; usada a mais recente`);
-  if (!source && o.prior?.pending && regularSha(o.prior.pending.path) === o.prior.pending.sha256) {
-    source = o.prior.pending.path;
-    limitations.push("usada a imagem gerada na tentativa anterior (não colocada naquela vez)");
-  }
+  if (found && found.total > 1) limitations.push(`o agy gerou ${found.total} imagens; usada a mais recente em ${format.toUpperCase()}`);
+  const prior = "pendingOnly" in o ? { pending: o.pendingOnly } : o.prior;
+  const reuse = !found && prior?.pending && ("pendingOnly" in o || validPendingImage(prior.pending)) ? prior.pending : undefined;
+  const source = found?.path ?? reuse?.path;
+  if (reuse) limitations.push("usada a imagem da tentativa anterior, sem nova geração");
   if (!source) {
-    if (o.prior?.placedSha256 && regularSha(abs) === o.prior.placedSha256) return { placed: true, limitations: ["imagem já colocada na tentativa anterior"] };
+    if (prior?.placedSha256 && regularSha(abs) === prior.placedSha256) return { placed: true, limitations: ["imagem já colocada na tentativa anterior"] };
     return { placed: false, limitations: [...limitations, `o agy não gerou imagem (nenhum ${format.toUpperCase()} novo no HOME privado)`] };
   }
-  const shaNow = regularSha(source);
+  const shaNow = reuse?.sha256 ?? regularSha(source);
   const pending = shaNow ? { path: source, sha256: shaNow } : undefined;
   try {
     const parent = relative(realpathSync(o.worktree), realpathSync(dirname(abs)));
     if (parent.startsWith("..") || isAbsolute(parent)) throw new Error("a pasta do alvo saiu da worktree");
-    const r = placeImage(source, abs, format);
-    return { placed: true, image: { ...r, candidates }, limitations };
+    const r = placeImage(source, abs, format, reuse?.sha256);
+    return { placed: true, image: { ...r, candidates }, placedSource: { path: source, sha256: r.sha256 }, limitations };
   } catch (e) {
     return { placed: false, ...(pending ? { pending } : {}), limitations: [...limitations, `não foi possível colocar a imagem: ${(e as Error).message}`] };
   }

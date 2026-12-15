@@ -42,7 +42,7 @@ import { extraUsage, selectEffort, tierOf, type Effort, type Tier } from "../ada
 import { assessComplexity, TIERS, tierRank } from "./complexity.js";
 import { automaticModelAllowed, confirmFloor, selectModel, type ModelSelection } from "./select.js";
 import { observeTaskQuota, quotaBlock, quotaStates } from "./quota.js";
-import { geminiImageQuotaOut, geminiWeeklyExhausted, imageInfo, placeGeminiImage, saveGeminiImageQuota } from "./gemini-image.js";
+import { geminiImageQuotaOut, geminiWeeklyExhausted, imageInfo, placeGeminiImage, saveGeminiImageQuota, validPendingImage, type PendingImage } from "./gemini-image.js";
 export { imageInfo };
 import { capacityBlock, recordCapacity } from "./capacity.js";
 import { chainPolicy, chainStatus, effortRank, maxEffort, maxTier } from "./chain.js";
@@ -212,7 +212,8 @@ function readRequest(cwd: string, requestPath: string, adaptiveEnabled: boolean,
   return { ok: true, req };
 }
 
-type Gates = { resolved: ReturnType<typeof resolveExecutable> & { ok: true }; caps: Capabilities; entries: ScopeEntry[]; agyId?: string };
+type Launch = { resolved: ReturnType<typeof resolveExecutable> & { ok: true }; caps: Capabilities; agyId?: string };
+type Gates = { entries: ScopeEntry[] } & (Launch | { pendingImage: PendingImage });
 
 /** Marca como indisponíveis os candidatos do mesmo cliente do cérebro sem independência comprovada. */
 function markBrainUnavailable<C extends { executor: Provider; model: string | null; available: boolean }>(list: C[], req: DelegationRequest, catalog: Catalog | null): C[] {
@@ -255,9 +256,10 @@ function runGates(
   projectRoot: string,
   env: NodeJS.ProcessEnv,
   catalog: Catalog | null,
+  reuseImage: PendingImage | undefined,
   gem: GeminiDelegateOptions = {},
 ): { ok: true; gates: Gates } | { ok: false; reason: string } {
-  const policy = policyBlockReason(req, cfg, run);
+  const policy = policyBlockReason(req, cfg, run, reuseImage ? "place-pending-image" : "invoke");
   if (policy) return { ok: false, reason: `política: ${policy}` };
   if (req.executor === "gemini" && !cfg.executors.gemini.enabled) {
     return { ok: false, reason: "executor gemini desabilitado (executors.gemini.enabled=false em .duo/config.json)" };
@@ -295,6 +297,13 @@ function runGates(
     if (!isAllowlisted(c.argv, cfg.acceptance.allowedCommands)) {
       return { ok: false, reason: `comando de aceite "${c.name}" (${c.argv.join(" ")}) não está em acceptance.allowedCommands de .duo/config.json` };
     }
+  }
+
+  if (req.executor === "gemini" && task.needs.includes("image_generation")) {
+    if (!geminiImageTargetOk(scope.entries)) {
+      return { ok: false, reason: "o executor gemini gera uma imagem por tarefa: declare um único alvo de arquivo .png ou .jpg (para várias imagens, delegue várias tarefas)" };
+    }
+    if (reuseImage) return { ok: true, gates: { entries: scope.entries, pendingImage: reuseImage } };
   }
 
   const found = resolveExecutable(req.executor === "gemini" ? "agy" : req.executor, cfg.executors[req.executor].command, env);
@@ -342,9 +351,6 @@ function runGates(
   }
 
   if (req.executor === "gemini" && task.needs.includes("image_generation")) {
-    if (!geminiImageTargetOk(scope.entries)) {
-      return { ok: false, reason: "o executor gemini gera uma imagem por tarefa: declare um único alvo de arquivo .png ou .jpg (para várias imagens, delegue várias tarefas)" };
-    }
     if (!isImageVerifiedAgy(caps.rawVersion ?? null, gem.platform ?? process.platform, gem.imageVerified ?? GEMINI_IMAGE_VERIFIED)) {
       return { ok: false, reason: `geração de imagem ainda não verificada no agy ${agyVersionLabel(caps.rawVersion)} desta plataforma; use o executor codex` };
     }
@@ -596,9 +602,12 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
       run = store.updateRun(run.runId, (freshRun) => { freshRun.taskIds.push(next.taskId); });
       if (run.cancelled) chain = store.updateChain(run.runId, chain.chainId, (fresh) => { fresh.status = "cancelled"; });
     };
+    // Até o catálogo em cache sonda o agy. A colocação local não escolhe nem invoca um modelo.
+    const pendingImage = resuming && task.executor === "gemini" && task.needs.includes("image_generation") && task.evidence?.geminiImagePending;
+    const reuseImage = pendingImage && validPendingImage(pendingImage) ? pendingImage : undefined;
     if (opts.resumeTaskId && adaptive && task.invocations > 0 && !task.needs.includes("computer_use")) {
       const policy = chainPolicy(chain, { maxAttempts: cfg.routing.adaptive.maxAttempts });
-      if (!policy.canRetry) {
+      if (!reuseImage && !policy.canRetry) {
         task.limitations.push(`sem nova tentativa: routing.adaptive.maxAttempts=${cfg.routing.adaptive.maxAttempts}`);
         store.saveTask(task);
         return { exitCode: EXIT.blocked, summary: summarize(task) };
@@ -628,10 +637,10 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
     let catalog: Catalog | null = null;
     try {
       const loadStarted = Date.now();
-      catalog = await loadCatalog(store, cfg, { env, ...(opts.gemini?.imageVerified ? { geminiImageVerified: opts.gemini.imageVerified } : {}) });
+      if (!reuseImage) catalog = await loadCatalog(store, cfg, { env, ...(opts.gemini?.imageVerified ? { geminiImageVerified: opts.gemini.imageVerified } : {}) });
       // Executor Codex com cota salva como esgotada e catálogo vindo do cache: relê a cota antes de bloquear
       // (ela pode ter voltado antes do reset). Catálogo recém-descoberto já leu a cota.
-      if (task.executor === "codex" && Date.parse(catalog.discoveredAt) < loadStarted) await recheckCodexQuota(store, cfg, env);
+      if (catalog && task.executor === "codex" && Date.parse(catalog.discoveredAt) < loadStarted) await recheckCodexQuota(store, cfg, env);
     } catch {
       catalog = null; // sem catálogo, a disponibilidade do modelo é confirmada na execução
     }
@@ -654,7 +663,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
       if (adaptive) chain = store.updateChain(run.runId, rootId, (fresh) => { fresh.minTier = maxTier(fresh.minTier, assessment.floor); });
       const policy = chainPolicy(chain, { maxAttempts: cfg.routing.adaptive.maxAttempts });
       let minimumEffort = policy.minimumEffort;
-      if (adaptive && task.invocations === 0 && !policy.canRetry) {
+      if (!reuseImage && adaptive && task.invocations === 0 && !policy.canRetry) {
         blockTask(task, `sem nova invocação: routing.adaptive.maxAttempts=${cfg.routing.adaptive.maxAttempts}`);
         store.saveTask(task);
         return { exitCode: EXIT.blocked, summary: summarize(task) };
@@ -665,7 +674,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
       // Retentativas já têm a escolha persistida; não dependem de variáveis da iteração anterior.
       // Escolha automática cujo modelo está em cooldown de capacidade ou com cota esgotada não é restaurada:
       // a retomada volta a selecionar (nível >= minTier, esforço >= minEffort) e pode usar a alternativa recuperada.
-      const autoUnavailable = adaptive && origin.model === "auto" && !!task.model.requested
+      const autoUnavailable = !reuseImage && adaptive && origin.model === "auto" && !!task.model.requested
         && !!(coolingAttempt(task.executor, task.model.requested) || capacityBlock(store, task.executor, task.model.requested)
           || quotaBlock(quotaStates(store)[task.executor], task.model.requested));
       const restoring = !!task.selection && (origin.model === "explicit" || !!task.model.requested) && !autoUnavailable
@@ -674,7 +683,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
         if (task.model.requested) execReq.model = task.model.requested;
         if (task.effort?.requested) execReq.effort = task.effort.requested as Effort;
       }
-      if (adaptive && !restoring) {
+      if (!reuseImage && adaptive && !restoring) {
         if (assessment.signals.includes("risk=high")) task.risk = "high";
         const candidates = await availableCandidates(target);
         const selectFor = (executor: Provider) => selectModel(catalog, cfg, executor, target, { candidates, floor: policy.floor, needs: req.needs, writes: isWriteKind(req.kind), minimumEffort, allowDowngrade: !autoUnavailable && policy.attempts === 1 && !Object.values(quotaStates(store)).some((q) => q.status === "exhausted") });
@@ -724,7 +733,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
           return { exitCode: EXIT.blocked, summary: summarize(task) };
         }
       }
-      if (adaptive) {
+      if (!reuseImage && adaptive) {
         if (assessment.signals.includes("risk=high")) task.risk = "high";
         if (task.selection) task.selection.complexitySignals = assessment.signals;
         // O nível que será persistido (tier do modelo efetivo) vale já na confirmação: esforço incompatível com ele
@@ -768,28 +777,28 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
         store.saveTask(task);
         return { exitCode: EXIT.blocked, summary: summarize(task) };
       }
-      const cooling = adaptive && (coolingAttempt(task.executor, task.model.requested)?.capacityUntil
+      const cooling = !reuseImage && adaptive && (coolingAttempt(task.executor, task.model.requested)?.capacityUntil
         ?? capacityBlock(store, task.executor, task.model.requested));
       if (cooling) {
         blockTask(task, `modelo ${task.model.requested ?? "padrão"} sem capacidade até ${cooling}; retome após o cooldown`);
         store.saveTask(task);
         return { exitCode: EXIT.blocked, summary: summarize(task) };
       }
-      const quotaReason = quotaBlock(quotaStates(store)[task.executor], task.model.requested);
+      const quotaReason = !reuseImage && quotaBlock(quotaStates(store)[task.executor], task.model.requested);
       if (quotaReason) {
         blockTask(task, `${task.executor}: ${quotaReason}; retome após o reset`);
         store.saveTask(task);
         return { exitCode: EXIT.blocked, summary: summarize(task) };
       }
       run = store.loadRun(run.runId)!;
-      const gate = runGates(execReq, task, run, cfg, projectRoot, env, catalog, opts.gemini);
+      const gate = runGates(execReq, task, run, cfg, projectRoot, env, catalog, reuseImage, opts.gemini);
       if (!gate.ok) {
         blockTask(task, gate.reason);
         store.saveTask(task);
         store.telemetry({ event: "task_blocked", runId: run.runId, taskId: task.taskId, executor: task.executor, reason: gate.reason });
         return { exitCode: EXIT.blocked, summary: summarize(task) };
       }
-      const { resolved, caps, entries, agyId } = gate.gates;
+      const { entries } = gate.gates;
       task.tags = deriveTags(projectRoot, entries, adaptive);
       const execCatalog = catalog?.providers[task.executor];
       if (execCatalog?.stale && (task.model.requested || task.needs.includes("image_generation"))) {
@@ -831,12 +840,12 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
       try {
         const timeoutSec = opts.timeoutSecOverride ?? req.limits?.timeoutSec ?? cfg.limits.timeoutSec;
         const codexHome = env.CODEX_HOME ?? join(authPaths.home, ".codex");
-        out = await execute({ req: execReq, task, run, cfg, store, projectRoot, env, authPaths, lock, resolved, caps, entries, ...(agyId ? { agyId } : {}), resuming, adaptive, catalog, chainId: rootId, timeoutSec, codexHome, excludePaths: chain.snapshotExcludedPaths ?? [], ...(opts.signal ? { signal: opts.signal } : {}), ...(opts.gemini ? { gemini: opts.gemini } : {}), cleanups });
+        out = await execute({ req: execReq, task, run, cfg, store, projectRoot, env, authPaths, lock, ...gate.gates, resuming, adaptive, catalog, chainId: rootId, timeoutSec, codexHome, excludePaths: chain.snapshotExcludedPaths ?? [], ...(opts.signal ? { signal: opts.signal } : {}), ...(opts.gemini ? { gemini: opts.gemini } : {}), cleanups });
       } finally {
         for (const fn of cleanups) { try { fn(); } catch { /* liberação nunca impede o resultado */ } }
         lock.release();
       }
-      if (task.needs.includes("computer_use") || !adaptive || (!out.verificationFailed && !out.quotaExceeded && !out.capacityUntil) || opts.signal?.aborted || store.loadRun(run.runId)?.cancelled) return out;
+      if (reuseImage || task.needs.includes("computer_use") || !adaptive || (!out.verificationFailed && !out.quotaExceeded && !out.capacityUntil) || opts.signal?.aborted || store.loadRun(run.runId)?.cancelled) return out;
       if (!chainPolicy(store.loadChain(run.runId, rootId)!, { maxAttempts: cfg.routing.adaptive.maxAttempts }).canRetry) {
         task.limitations.push(`sem nova tentativa: routing.adaptive.maxAttempts=${cfg.routing.adaptive.maxAttempts}`);
         store.saveTask(task);
@@ -930,7 +939,7 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
   }
 }
 
-type ExecCtx = {
+type ExecCtx = Gates & {
   req: DelegationRequest;
   task: Task;
   run: Run;
@@ -940,11 +949,6 @@ type ExecCtx = {
   env: NodeJS.ProcessEnv;
   authPaths: AuthPaths;
   lock: ExecutorSlots;
-  resolved: Gates["resolved"];
-  /** Identidade do lançador do agy na verificação da versão (gemini). */
-  agyId?: string;
-  caps: Capabilities;
-  entries: ScopeEntry[];
   resuming: boolean;
   adaptive: boolean;
   catalog: Catalog | null;
@@ -962,6 +966,14 @@ function auditCollector(task: Task, attemptSinceMs: number): ComputerUseCollecto
   const start = task.history.find(entry => entry.to === "running")?.at ?? task.createdAt;
   return new ComputerUseCollector({ apps: task.apps, artifactsDir: task.artifactsDir, sinceMs: Date.parse(start),
     attemptSinceMs, priorEvidence: task.evidence?.computerUse });
+}
+
+function recordGeminiImage(task: Task, r: ReturnType<typeof placeGeminiImage>): void {
+  for (const l of r.limitations) if (!task.limitations.includes(l)) task.limitations.push(l);
+  const { geminiImagePending: _old, geminiImageFormatMismatch: _oldMismatch, geminiImage: prevImage, ...base } = task.evidence ?? {};
+  // Com formato errado a imagem colocada antes deixa de valer: o alvo não recebe a imagem desta tentativa.
+  const rest = r.formatMismatch ? { ...base, geminiImageFormatMismatch: r.formatMismatch } : { ...base, ...(prevImage ? { geminiImage: prevImage } : {}) };
+  task.evidence = { ...rest, ...(r.image ? { geminiImage: { source: "agy generate_image" as const, ...r.image, imageModel: null } } : {}), ...(r.pending ? { geminiImagePending: r.pending } : {}) };
 }
 
 async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
@@ -1048,7 +1060,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
 
   let releaseClaim: (() => void) | null = null;
   let gemPrep: { home: string; chainDir: string; chainIdent: string; attempt: ReturnType<typeof attemptTmpDir>; logPath: string; profilePath: string | null; gateFiles: { path: string; text: string }[] } | null = null;
-  if (task.executor === "gemini") {
+  if (task.executor === "gemini" || "pendingImage" in ctx) {
     // Windows: o agy carrega codeium.yaml e variantes da própria pasta de trabalho e de todas acima, até a raiz do disco
     // (fatos da Fase 0). Recusa antes do HOME privado e do gate; a mensagem traz só o nome e a distância, não o caminho.
     // Segunda barreira (os portões já olharam antes do snapshot): pega um arquivo gravado na worktree numa tentativa anterior.
@@ -1076,6 +1088,22 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     const t = resolveGeminiTargets(execCwd, isWriteKind(task.kind) ? entries.map((e) => ({ rel: e.rel, isDir: e.isDir })) : [], links);
     if (!t.ok) return block(`alvos do gemini: ${t.reason}`);
     for (const target of t.targets) for (const d of target.missingAncestors) mkdirSync(d, { recursive: true });
+    if ("pendingImage" in ctx) {
+      if (!worktreeMode || !ctx.resuming) return block("colocação de imagem pendente exige retomada em worktree");
+      transition(task, "running", "retomando a colocação da imagem sem nova geração");
+      store.saveTask(task);
+      const current = store.loadRun(run.runId);
+      if (!current || !lock.intact()) return block("run ou vaga indisponível antes da colocação da imagem");
+      if (current.cancelled || ctx.signal?.aborted) {
+        transition(task, "cancelled", "cancelado antes da colocação da imagem");
+        store.saveTask(task);
+        return { exitCode: EXIT.cancelled, summary: summarize(task) };
+      }
+      const targetRel = entries[0]!.rel;
+      const placed = placeGeminiImage({ pendingOnly: ctx.pendingImage, worktree: execCwd, targetRel });
+      recordGeminiImage(task, placed);
+      return finishAttempt(ctx, execCwd, placed, block, null);
+    }
     let attempt: ReturnType<typeof attemptTmpDir>;
     try { attempt = attemptTmpDir(chainDir); } catch (e) { return block(`estado privado do gemini: ${(e as Error).message}`); }
     ctx.cleanups?.push(() => attempt.cleanup());
@@ -1444,21 +1472,16 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   releaseClaim?.();
   // Imagem do Gemini: o agy grava a imagem no HOME privado; a ponte coloca o mais novo no único alvo da tarefa.
   // Falha ao colocar segue o caminho normal (a checagem de imagem reprova) e guarda a imagem como pendente.
-  const placedImage: string[] = [];
+  let placement: ReturnType<typeof placeGeminiImage> | undefined;
   if (gemPrep && task.needs.includes("image_generation") && !outcome.errorKind && outcome.report?.status === "completed" && !nativeFailure) {
     const target = ctx.entries[0] as ScopeEntry; // gates: exatamente um alvo .png/.jpg/.jpeg
     const prev = task.evidence;
-    const r = placeGeminiImage({ privateHome: gemPrep.home, sinceMs: attemptSince, worktree: execCwd, targetRel: target.rel,
+    placement = placeGeminiImage({ privateHome: gemPrep.home, sinceMs: attemptSince, worktree: execCwd, targetRel: target.rel,
       prior: { ...(prev?.geminiImagePending ? { pending: prev.geminiImagePending } : {}), ...(prev?.geminiImage ? { placedSha256: prev.geminiImage.sha256 } : {}) },
       // A geração roda dentro do subagente (fora do stream): só conta imagem com a própria liberação do gate.
       authorized: gateAllows(gemPrep.logPath, "generate_image", true) });
-    if (r.unauthorized) nativeFailure = r.unauthorized;
-    for (const l of r.limitations) if (!task.limitations.includes(l)) task.limitations.push(l);
-    const { geminiImagePending: _old, geminiImageFormatMismatch: _oldMismatch, geminiImage: prevImage, ...base } = task.evidence ?? {};
-    // Com formato errado a imagem colocada antes deixa de valer: o alvo não recebe a imagem desta tentativa.
-    const rest = r.formatMismatch ? { ...base, geminiImageFormatMismatch: r.formatMismatch } : { ...base, ...(prevImage ? { geminiImage: prevImage } : {}) };
-    task.evidence = { ...rest, ...(r.image ? { geminiImage: { source: "agy generate_image" as const, ...r.image, imageModel: null } } : {}), ...(r.pending ? { geminiImagePending: r.pending } : {}) };
-    if (r.placed) placedImage.push(target.rel);
+    if (placement.unauthorized) nativeFailure = placement.unauthorized;
+    recordGeminiImage(task, placement);
   }
   if (gemPrep && task.needs.includes("image_generation") && !task.limitations.includes("agy não informa o modelo de imagem")) task.limitations.push("agy não informa o modelo de imagem");
   const reportedApps = outcome.report?.appsUsed;
@@ -1470,8 +1493,6 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     if (outcome.report) outcome.report = { status: outcome.report.status, summary: "Relatório de computer use recebido; conteúdo omitido.", filesChanged: [], testsRun: [], limitations: [], blockedReason: outcome.report.blockedReason === null ? null : "Detalhes omitidos.", ...(reportedApps ? { appsUsed: reportedApps.map(canonicalAppId).filter(Boolean) } : {}) };
     if (outcome.usage) outcome.usage = Object.fromEntries(Object.entries(outcome.usage).filter(([key]) => ["input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens", "cache_write_input_tokens"].includes(key)));
   }
-  const lockIntact = lock.intact();
-  const cancelledExternally = store.loadRun(run.runId)?.cancelled === true;
 
   const nativeSessionMismatch = computerUse && !!previousNativeSessionId && outcome.sessionId !== previousNativeSessionId;
   if (outcome.sessionId && !computerUse) task.native.sessionId = outcome.sessionId;
@@ -1574,10 +1595,41 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
   if (loggedBytes >= MAX_EVENT_LOG_BYTES) task.limitations.push("log de eventos truncado em 2 MiB (parsing continuou sobre o stream completo)");
   if (outcome.unknownTypes.length) task.limitations.push(`eventos desconhecidos ignorados: ${outcome.unknownTypes.join(", ")}`);
 
+  for (const w of [...new Set(outcome.warnings)].slice(0, 5)) task.limitations.push(`aviso do ${task.executor}: ${w}`);
+  if (!computerUse && task.model.requested && task.model.reported && !matchesRequest(task.model.reported) && !sameModelIdentity(ctx.catalog, task.executor, task.model.requested, task.model.reported, "loose")) {
+    task.limitations.push(`modelo solicitado ${task.model.requested}, mas o cliente informou ${task.model.reported}`);
+  }
+  if (outcome.rateLimit?.isUsingOverage === true) {
+    task.limitations.push(`o cliente ${task.executor} informou uso extra (overage) ativo nesta execução; pode haver cobrança além da assinatura`);
+  }
+  return finishAttempt(ctx, execCwd, placement, block, { result, outcome, promptBytes, nativeFailure, codexEvidence, cuViolations, cuPermission });
+}
+
+type Execution = {
+  result: Awaited<ReturnType<typeof runProcess>>;
+  outcome: ParsedOutcome;
+  promptBytes: number;
+  nativeFailure: string | null;
+  codexEvidence: ReturnType<typeof collectCodexEvidence>;
+  cuViolations: string[];
+  cuPermission: Task["blockedReason"] | null;
+};
+
+/** Mesma verificação e decisão para a execução normal e a colocação local, sem atribuir relatório ou uso ao agy. */
+async function finishAttempt(ctx: ExecCtx, execCwd: string, placement: ReturnType<typeof placeGeminiImage> | undefined, block: (reason: string) => DelegateOutcome, execution: Execution | null): Promise<DelegateOutcome> {
+  const { task, store, run, cfg, env } = ctx;
+  const { result, outcome, nativeFailure, codexEvidence, promptBytes = 0, cuViolations = [], cuPermission } = execution ?? {};
+  const computerUse = task.needs.includes("computer_use");
+  const lockIntact = ctx.lock.intact();
+  const cancelledExternally = store.loadRun(run.runId)?.cancelled === true || (!execution && !!ctx.signal?.aborted);
+  const placedImage = placement?.placed ? [ctx.entries[0]!.rel] : [];
   let verification: Verification;
   try { verification = verify(ctx, execCwd, outcome, lockIntact, placedImage); }
   catch (error) {
-    if (!computerUse) return block((error as Error).message);
+    if (!computerUse) {
+      if (placement?.placedSource) task.evidence = { ...task.evidence, geminiImagePending: placement.placedSource };
+      return block((error as Error).message);
+    }
     task.pids.child = null;
     task.model.reported = null;
     task.model.reportedSource = "unavailable";
@@ -1597,17 +1649,11 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     task.evidence = { ...(task.evidence ?? {}), images };
   }
 
-  const processOk = !result.timedOut && !result.cancelled && !result.outputLimitExceeded && !result.spawnError && !cancelledExternally;
+  const completed = execution ? !execution.outcome.errorKind && execution.outcome.report?.status === "completed" : placedImage.length === 1;
+  const processOk = !result?.timedOut && !result?.cancelled && !result?.outputLimitExceeded && !result?.spawnError && !cancelledExternally;
   const violations = [...verification.outOfScope, ...verification.deniedTouched];
-  if (!computerUse && processOk && !nativeFailure && lockIntact && violations.length === 0 && !outcome.errorKind && outcome.report?.status === "completed" && !verification.staleBase) {
+  if (!computerUse && processOk && !nativeFailure && lockIntact && violations.length === 0 && completed && !verification.staleBase) {
     verification.acceptance = await runAcceptance(task.acceptanceCommands, cfg, execCwd, childEnv(env, { DUO_DEPTH: "1" }).env, ctx.signal);
-  }
-  for (const w of [...new Set(outcome.warnings)].slice(0, 5)) task.limitations.push(`aviso do ${task.executor}: ${w}`);
-  if (!computerUse && task.model.requested && task.model.reported && !matchesRequest(task.model.reported) && !sameModelIdentity(ctx.catalog, task.executor, task.model.requested, task.model.reported, "loose")) {
-    task.limitations.push(`modelo solicitado ${task.model.requested}, mas o cliente informou ${task.model.reported}`);
-  }
-  if (outcome.rateLimit?.isUsingOverage === true) {
-    task.limitations.push(`o cliente ${task.executor} informou uso extra (overage) ativo nesta execução; pode haver cobrança além da assinatura`);
   }
   if (task.acceptanceCommands.length === 0) task.limitations.push(computerUse ? "aceite por comandos não executado em computer use" : "sem comandos de aceite: verificação limitada a escopo, diff e relatório estruturado");
   if (computerUse) {
@@ -1616,21 +1662,21 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     delete task.model.reportedVia;
   }
 
-  if (task.executor === "codex" && outcome.errorKind === "quota") {
+  if (task.executor === "codex" && outcome?.errorKind === "quota") {
     // Atualiza o escopo do limite após esgotar; a consulta opcional usa apenas o app-server do catálogo.
     await loadCatalog(store, cfg, { refresh: true, env }).catch(() => null);
   }
-  observeTaskQuota(store, task.executor, outcome, task.model.requested);
-  const capacityUntil = outcome.errorKind === "capacity" ? recordCapacity(store, task.executor, task.model.requested ?? task.model.reported ?? null) : null;
+  if (outcome) observeTaskQuota(store, task.executor, outcome, task.model.requested);
+  const capacityUntil = outcome?.errorKind === "capacity" ? recordCapacity(store, task.executor, task.model.requested ?? task.model.reported ?? null) : null;
   const [state, reason, verificationFailed] = computerUse && (!lockIntact || cuViolations.length || (verification.filesChangedCount ?? 0) > 0)
     ? ["failed" as const, `auditoria de computer use falhou (violações: ${cuViolations.length}; arquivos alterados: ${verification.filesChangedCount ?? 0}); alterações preservadas na worktree`, false]
     : nativeFailure ? ["failed" as const, nativeFailure, false]
     : computerUse && cuPermission && !task.native.sessionId ? ["failed" as const, "permissão de aplicativo negada sem sessão nativa para retomada", false]
     : computerUse && cuPermission && !cancelledExternally && !ctx.signal?.aborted ? ["blocked" as const, appApprovalInstruction(cuPermission.app, task.taskId), false]
-    : decide(task, result, outcome, verification, violations, cancelledExternally, ctx.adaptive);
+    : decide(task, execution, verification, violations, cancelledExternally, ctx.adaptive);
   if (state !== "blocked" || !cuPermission) delete task.blockedReason;
   task.pids.child = null;
-  task.metrics = {
+  if (result && outcome) task.metrics = {
     wallMs: result.durationMs,
     promptBytes,
     promptTokensEstimate: { value: Math.ceil(promptBytes / 4), source: "local-estimate", method: "bytes/4 (heurística local, não é contagem do fornecedor)" },
@@ -1658,7 +1704,7 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     attempt.executor = task.executor;
     attempt.model = task.model.requested ?? task.model.reported ?? attempt.model;
   });
-  const quotaNote = outcome.errorKind === "quota" ? ` ${task.executor}: ${quotaBlock(quotaStates(store)[task.executor], task.model.requested) ?? "cota esgotada"}.` : "";
+  const quotaNote = outcome?.errorKind === "quota" ? ` ${task.executor}: ${quotaBlock(quotaStates(store)[task.executor], task.model.requested) ?? "cota esgotada"}.` : "";
   transition(task, state, reason + quotaNote + fallbackNote);
   store.saveTask(task);
   store.telemetry({
@@ -1672,19 +1718,19 @@ async function execute(ctx: ExecCtx): Promise<DelegateOutcome> {
     outcome: reason,
     resumed: ctx.resuming,
     retryOf: task.retryOf ?? null,
-    wallMs: result.durationMs,
+    wallMs: result?.durationMs ?? 0,
     acceptanceRan: verification.acceptance.filter((a) => a.ran).length,
     acceptancePassed: verification.acceptance.filter((a) => a.passed).length,
     filesChanged: verification.filesChangedCount ?? verification.filesChangedActual.length,
-    usage: outcome.usage,
-    usageSource: outcome.usage ? "native" : "unavailable",
-    costUsdClientEstimate: outcome.costUsd,
-    rateLimit: outcome.rateLimit,
+    usage: outcome?.usage ?? null,
+    usageSource: outcome?.usage ? "native" : "unavailable",
+    costUsdClientEstimate: outcome?.costUsd ?? null,
+    rateLimit: outcome?.rateLimit ?? null,
     requestedModel: task.model.requested,
     reportedModel: task.model.reported,
   });
   return { exitCode: exitFor(state), summary: summarize(task), ...(verificationFailed ? { verificationFailed: true } : {}),
-    ...(state === "blocked" && outcome.errorKind === "quota" && !verification.staleBase ? { quotaExceeded: true } : {}),
+    ...(state === "blocked" && outcome?.errorKind === "quota" && !verification.staleBase ? { quotaExceeded: true } : {}),
     ...(state === "blocked" && capacityUntil && !verification.staleBase ? { capacityUntil } : {}) };
 }
 
@@ -1698,7 +1744,7 @@ function baseState(task: Task): TreeState {
 }
 
 /** placedByBridge: arquivos que a própria ponte colocou (imagem do gemini) contam como declarados. */
-function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntact: boolean, placedByBridge: string[] = []): Verification {
+function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome | undefined, lockIntact: boolean, placedByBridge: string[] = []): Verification {
   const { task, projectRoot, entries, cfg } = ctx;
   const scopeRels = entries.map((e) => e.rel);
   const readOnly = !isWriteKind(task.kind);
@@ -1755,7 +1801,7 @@ function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntac
         })
       : undefined;
   const outOfScope = readOnly ? changed : changed.filter((x) => !inScope(x, entries) && !deniedTouched.includes(x));
-  const claimed = new Set([...(outcome.report?.filesChanged ?? []).map((p) => normalizeClaimed(execCwd, p)), ...placedByBridge]);
+  const claimed = new Set([...(outcome?.report?.filesChanged ?? []).map((p) => normalizeClaimed(execCwd, p)), ...placedByBridge]);
   const actual = new Set(changed);
   const claimsMismatch = [
     ...[...claimed].filter((p) => !actual.has(p)).map((p) => `declarado mas não alterado: ${p}`),
@@ -1765,7 +1811,7 @@ function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntac
     filesChangedActual: changed,
     outOfScope,
     deniedTouched,
-    claimsMismatch: outcome.report ? claimsMismatch : [],
+    claimsMismatch: !outcome || outcome.report ? claimsMismatch : [],
     acceptance: [],
     staleBase,
     lockIntact,
@@ -1780,22 +1826,24 @@ function verify(ctx: ExecCtx, execCwd: string, outcome: ParsedOutcome, lockIntac
 
 function decide(
   task: Task,
-  r: Awaited<ReturnType<typeof runProcess>>,
-  o: ParsedOutcome,
+  execution: Execution | null,
   v: Verification,
   violations: string[],
   cancelledExternally: boolean,
   adaptive: boolean,
 ): [TaskState, string, boolean?] {
   const partial = v.partialWork ? " Há trabalho parcial no escopo (ver diff); nada foi revertido." : "";
-  if (r.cancelled || cancelledExternally) return ["cancelled", `cancelado pelo usuário.${partial}`];
-  if (r.timedOut) return ["blocked", `timeout do executor; processo encerrado.${partial} Retome com duo delegate --resume ${task.taskId}.`];
-  if (r.outputLimitExceeded) return ["failed", `saída do executor excedeu limits.maxOutputBytes; processo encerrado.${partial}`];
-  if (r.spawnError) return ["failed", `falha ao iniciar o executor: ${r.spawnError}`];
+  const r = execution?.result;
+  if (r?.cancelled || cancelledExternally) return ["cancelled", `cancelado pelo usuário.${partial}`];
+  if (r?.timedOut) return ["blocked", `timeout do executor; processo encerrado.${partial} Retome com duo delegate --resume ${task.taskId}.`];
+  if (r?.outputLimitExceeded) return ["failed", `saída do executor excedeu limits.maxOutputBytes; processo encerrado.${partial}`];
+  if (r?.spawnError) return ["failed", `falha ao iniciar o executor: ${r.spawnError}`];
   if (!v.lockIntact) return ["failed", "o slot do executor foi removido ou trocado durante a execução; resultado não integrado"];
   if (violations.length) {
     return ["failed", `violação de escopo: ${violations.join(", ")}. As alterações não foram revertidas automaticamente; revise antes de integrar.`];
   }
+  if (!execution) return decideVerification(task, v, adaptive);
+  const o = execution.outcome;
   if (o.errorKind === "quota") {
     return ["blocked", `limite/cota do ${task.executor} atingido (${o.errorMessage ?? "sem detalhe"}). ${adaptive ? "A ponte procura um modelo equivalente disponível." : "Sem nova tentativa automática: aguarde o reset, execute no próprio cérebro ou prepare um handoff."}${partial}`];
   }
@@ -1819,13 +1867,17 @@ function decide(
   }
   if (rep.status === "blocked" || rep.status === "partial") return ["blocked", `executor reportou ${rep.status}: ${rep.blockedReason ?? rep.summary}`.slice(0, 600)];
   if (rep.status === "failed") return ["failed", `executor reportou falha: ${rep.summary}`.slice(0, 600)];
+  return decideVerification(task, v, adaptive);
+}
+
+function decideVerification(task: Task, v: Verification, adaptive: boolean): [TaskState, string, boolean?] {
   if (v.staleBase) return ["failed", "o estado base mudou durante a execução (HEAD ou arquivos do escopo); resultado não integrado"];
   // Gemini que gerou no outro formato nesta tentativa: falha dizendo qual extensão usar, mesmo com imagem velha no alvo.
   if (task.needs.includes("image_generation") && task.executor === "gemini" && task.evidence?.geminiImageFormatMismatch) return ["failed", task.evidence.geminiImageFormatMismatch];
   // Imagem gerada mas não colocada (alvo ocupado, erro de gravação): retomável, a retomada usa a mesma imagem sem gerar outra.
   if (task.needs.includes("image_generation") && task.executor === "gemini" && task.evidence?.geminiImagePending
     && !(task.evidence.images ?? []).some((i) => i.generatedByExecutorTool)) {
-    return ["blocked", `imagem gerada pelo agy mas não colocada no alvo; corrija o alvo e retome com duo resume para usar a mesma imagem (${task.limitations.find((l) => l.startsWith("não foi possível colocar a imagem")) ?? "falha ao colocar"})`.slice(0, 600)];
+    return ["blocked", `imagem gerada pelo agy mas não colocada no alvo; corrija o alvo e retome com duo delegate --resume ${task.taskId} para usar a mesma imagem (${task.limitations.find((l) => l.startsWith("não foi possível colocar a imagem")) ?? "falha ao colocar"})`.slice(0, 600)];
   }
   if (task.needs.includes("image_generation") && !(v.images ?? []).length) {
     return ["failed", "nenhuma imagem válida (PNG/JPEG/WebP/GIF) foi gravada no escopo autorizado, apesar do relatório \"completed\""];

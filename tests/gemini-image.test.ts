@@ -215,6 +215,16 @@ describe("placeGeminiImage (colocação e retomada)", () => {
     assert.equal(r.placed, false);
     assert.ok(r.limitations.some((l) => l.includes("o agy não gerou imagem")));
   });
+  it("pending-only placement rechecks the digest and ignores other images in the HOME", () => {
+    const { w, brain } = wt();
+    const pendingOnly = { path: join(brain, "old.png"), sha256: sha(png("old")) };
+    writeFileSync(pendingOnly.path, png("changed"));
+    writeFileSync(join(brain, "other.png"), png("other"));
+    const r = placeGeminiImage({ pendingOnly, worktree: w, targetRel: "assets/logo.png" });
+    assert.equal(r.placed, false);
+    assert.deepEqual(r.pending, pendingOnly);
+    assert.ok(!existsSync(join(w, "assets/logo.png")));
+  });
   it("jpg target places the JPEG; png target with only a JPEG says to use .jpg", () => {
     const { h, w, brain } = wt();
     writeFileSync(join(brain, "robo_1.jpg"), jpeg("r"));
@@ -225,6 +235,16 @@ describe("placeGeminiImage (colocação e retomada)", () => {
     assert.equal(bad.placed, false);
     assert.ok(bad.limitations.some((l) => l.includes("delegue de novo com o alvo em .jpg")), JSON.stringify(bad.limitations));
     assert.ok(!existsSync(join(w, "assets", "robo.png")));
+  });
+  it("a newer PNG counts toward gate allows but the latest JPEG is used for .jpg", () => {
+    const { h, w, brain } = wt();
+    writeFileSync(join(brain, "old.jpg"), jpeg("old"));
+    utimesSync(join(brain, "old.jpg"), new Date(since + 1000), new Date(since + 1000));
+    writeFileSync(join(brain, "new.png"), png("new"));
+    const r = placeGeminiImage({ privateHome: h, sinceMs: since, worktree: w, targetRel: "assets/logo.jpg", authorized: 2 });
+    assert.equal(r.image?.candidates, 2);
+    assert.deepEqual(readFileSync(join(w, "assets/logo.jpg")), jpeg("old"));
+    assert.ok(r.limitations.includes("o agy gerou 2 imagens; usada a mais recente em JPEG"), JSON.stringify(r.limitations));
   });
   it("format mismatch on resume never reuses the pending or already placed image", () => {
     const { h, w, brain } = wt();

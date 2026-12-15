@@ -8,11 +8,11 @@ export function effectiveDelegationLimit(cfg: DuoConfig): number {
 }
 
 /** Retorna o motivo de bloqueio, ou null. */
-export function policyBlockReason(req: DelegationRequest, cfg: DuoConfig, run: Run): string | null {
+export function policyBlockReason(req: DelegationRequest, cfg: DuoConfig, run: Run, action: "invoke" | "place-pending-image" = "invoke"): string | null {
   if (run.cancelled) return `run ${run.runId} foi cancelado`;
   if (run.brain !== req.brain) return `o cérebro do run ${run.runId} é ${run.brain}; não é trocado no meio da execução (use duo handoff)`;
   const limit = effectiveDelegationLimit(cfg);
-  if (run.invocations >= limit) {
+  if (action === "invoke" && run.invocations >= limit) {
     return `limite de ${limit} invocações delegadas por run atingido (${run.invocations}/${limit}). Exceder exige decisão explícita: ajuste limits.maxDelegationsPerRun ou inicie outro run.`;
   }
   const allowedReasons: Record<DuoConfig["policy"], DelegationRequest["reason"][]> = {

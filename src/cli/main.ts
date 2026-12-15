@@ -301,7 +301,7 @@ async function main(argv: string[]): Promise<number> {
       if (!["low", "medium", "high"].includes(risk)) throw new Error("--risk deve ser low, medium ou high");
       const brainArg = str(args, "brain") ?? request?.brain;
       const brain = brainArg === undefined ? null : brainProvider(brainArg, "--brain");
-      const paths = (str(args, "paths") ?? request?.scope.allowedPaths.join(",") ?? "").split(",").map((p) => p.trim()).filter(Boolean);
+      const paths = str(args, "paths")?.split(",").map((p) => p.trim()).filter(Boolean) ?? request?.scope.allowedPaths ?? [];
       let tags: string[] = [];
       let scopeEntries: { rel: string; isDir: boolean }[] = [];
       if (paths.length) {

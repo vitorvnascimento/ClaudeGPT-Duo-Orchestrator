@@ -42,7 +42,7 @@ Claude (Opus 5.5, cérebro)  ── escreve o HTML/CSS
 | Roteador de modelos | O `duo recommend` escolhe executor e modelo pelo histórico verificado do seu projeto. Nenhuma IA participa dessa escolha. |
 | Executores em paralelo | Até 4 ao mesmo tempo por padrão, cada um na sua própria worktree do Git. |
 | Executor Gemini | Opcional e desligado por padrão. Usa a CLI do Antigravity (`agy`) com a sua assinatura Google AI Pro e consegue criar imagens. |
-| Relatórios | `duo status` e `duo report` mostram o que rodou, tempo e tokens. O `duo report --json` mostra também o modelo que rodou de fato (`model.reported`). |
+| Relatórios | `duo status` e `duo report` mostram o que rodou, tempo e tokens. O `duo report --json` mostra também o modelo que rodou de fato (`model.reported`), quando a CLI informa. |
 | Formatos de pedido | Schemas JSON em [`schemas/`](schemas/). |
 
 ## É seguro usar?
@@ -58,7 +58,7 @@ Claude (Opus 5.5, cérebro)  ── escreve o HTML/CSS
 - Bloqueia a delegação para uma conta até você confirmar no `.duo/config.json` que o uso extra ou os créditos estão desligados ou são aceitáveis para você. Essa opção começa como `false`.
 - Recusa caminhos fora do projeto, `..`, links simbólicos e arquivos protegidos como `.env`, chaves, `.git` e `.duo`.
 - Inicia cada executor sem shell. O pedido entra pela entrada padrão, com argumentos fixos, tempo limite e limite de saída.
-- Confere o que mudou de verdade (pelo hash dos arquivos) e compara com o que o modelo disse. Só roda um comando de teste quando o pedido inclui esse comando e ele está na sua lista `acceptance.allowedCommands`. Um "pronto" com teste falhando vira `failed`.
+- Confere o que mudou de verdade (pelo hash dos arquivos) e compara com o que o modelo disse. Só roda um comando de teste quando o pedido inclui esse comando e ele está na sua lista `acceptance.allowedCommands`. Cada item vale como prefixo: `["npm","test"]` também libera `npm test -- --watch`, então liste só comandos em que você confia com qualquer argumento extra. Um "pronto" com teste falhando vira `failed`.
 - Faz revisões em modo somente leitura.
 - Guarda os registros na pasta `.duo/` do seu projeto, que o Git ignora. Segredos são ocultados e o raciocínio do modelo é removido antes de gravar.
 
@@ -75,7 +75,7 @@ Claude (Opus 5.5, cérebro)  ── escreve o HTML/CSS
 - O executor Codex consegue ler qualquer arquivo que o seu usuário lê. A sandbox dele limita escrita e rede, não leitura.
 - Algumas barreiras são cooperativas (a trava, o `DUO_DEPTH`, as listas de comandos negados). As que o sistema impõe são a sandbox do Codex, o modo de permissão do Claude e a conferência do próprio duo depois.
 - A ocultação de segredos funciona por padrão de texto. Um segredo num formato desconhecido pode passar.
-- Os executores carregam as suas configurações de usuário. Um hook pessoal que bloqueia escrita faz a delegação falhar.
+- O executor Claude carrega as suas configurações de usuário, então um hook pessoal que bloqueia escrita faz a delegação falhar. O executor Codex desliga os seus hooks e plugins por padrão, e o Gemini roda com um perfil privado.
 
 **Confira você mesmo**
 
@@ -151,7 +151,7 @@ Os passos são em ordem, dentro de um projeto que seja repositório Git.
 | `duo models` | Lista os modelos das suas contas conectadas. |
 | `duo recommend --kind review` | Sugere executor, modelo e esforço para um tipo de tarefa, pelas evidências do projeto. |
 | `duo delegate --request <arquivo>` | Roda uma delegação e imprime o resultado conferido em JSON. |
-| `duo status` / `duo report` | Mostra tarefas, tempo e tokens. Use `duo report --json` para ver o modelo que rodou de fato (`model.reported`). |
+| `duo status` / `duo report` | Mostra tarefas, tempo e tokens. Use `duo report --json` para ver o modelo que rodou de fato (`model.reported`), quando a CLI informa. |
 | `duo apply --task-id <id>` | Integra o patch de uma tarefa feita em worktree. |
 | `duo cancel --run-id <id>` | Para uma execução e os processos dela. |
 | `duo handoff --to <cliente>` | Escreve uma nota de passagem para trocar de cérebro. |

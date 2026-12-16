@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="300" viewBox="0 0 1280 300" role="img" aria-label="Capas por las que pasa cada delegación">
+<title>Capas por las que pasa cada delegación</title>
+<style>.s{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
+<defs><pattern id="g" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#1A2C46" stroke-width="1"/></pattern></defs>
+<rect width="1280" height="300" rx="20" fill="#142338"/><rect width="1280" height="300" rx="20" fill="url(#g)"/>
+<text x="52" y="46" class="s" font-size="20" font-weight="600" fill="#EAF0F8" text-anchor="start">Capas por las que pasa cada delegación</text>
+<path d="M40 120H1240" stroke="#3CCBD6" stroke-width="3" stroke-dasharray="10 8"/>
+<rect x="155" y="78" width="10" height="84" rx="5" fill="#5FD39A" opacity="0.85"/><circle cx="160" cy="120" r="12" fill="#5FD39A"/><path d="M154.6 120l3.84 4.08 7.199999999999999-8.16" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="160" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Tu sesión</text>
+<text x="160" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Solo suscripción.</text>
+<text x="160" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Sin claves de API.</text>
+<rect x="347" y="78" width="10" height="84" rx="5" fill="#5FD39A" opacity="0.85"/><circle cx="352" cy="120" r="12" fill="#5FD39A"/><path d="M346.6 120l3.84 4.08 7.199999999999999-8.16" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="352" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Alcance</text>
+<text x="352" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Sin .env, claves</text>
+<text x="352" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">ni .git.</text>
+<rect x="539" y="78" width="10" height="84" rx="5" fill="#5FD39A" opacity="0.85"/><circle cx="544" cy="120" r="12" fill="#5FD39A"/><path d="M538.6 120l3.84 4.08 7.199999999999999-8.16" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="544" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Sin shell</text>
+<text x="544" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Argumentos fijos,</text>
+<text x="544" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">tiempo límite.</text>
+<rect x="731" y="78" width="10" height="84" rx="5" fill="#5FD39A" opacity="0.85"/><circle cx="736" cy="120" r="12" fill="#5FD39A"/><path d="M730.6 120l3.84 4.08 7.199999999999999-8.16" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="736" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Aislamiento</text>
+<text x="736" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Sandbox o</text>
+<text x="736" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">worktree propio.</text>
+<rect x="923" y="78" width="10" height="84" rx="5" fill="#5FD39A" opacity="0.85"/><circle cx="928" cy="120" r="12" fill="#5FD39A"/><path d="M922.6 120l3.84 4.08 7.199999999999999-8.16" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="928" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Verificación</text>
+<text x="928" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Diff real y</text>
+<text x="928" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">tus pruebas.</text>
+<rect x="1115" y="78" width="10" height="84" rx="5" fill="#5FD39A" opacity="0.85"/><circle cx="1120" cy="120" r="12" fill="#5FD39A"/><path d="M1114.6 120l3.84 4.08 7.199999999999999-8.16" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1120" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Registros limpios</text>
+<text x="1120" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Secretos ocultos,</text>
+<text x="1120" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">todo local.</text>
+</svg>

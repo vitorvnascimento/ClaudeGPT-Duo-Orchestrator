@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="420" viewBox="0 0 1280 420" role="img" aria-label="Duo Orchestrator: Claude Code, Codex and Gemini through one verifying bridge">
+<title>Duo Orchestrator: Claude Code, Codex and Gemini through one verifying bridge</title>
+<style>.s{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
+<defs><pattern id="g" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#1A2C46" stroke-width="1"/></pattern></defs>
+<rect width="1280" height="420" rx="20" fill="#142338"/><rect width="1280" height="420" rx="20" fill="url(#g)"/>
+<text x="64" y="112" class="m" font-size="18" font-weight="400" fill="#9AABC4" text-anchor="start">duo-orchestrator</text>
+<text x="60" y="182" class="s" font-size="66" font-weight="700" fill="#EAF0F8" text-anchor="start">Duo Orchestrator</text>
+<text x="64" y="222" class="s" font-size="22" font-weight="400" fill="#9AABC4" text-anchor="start">ClaudeGPT · by Fusic</text>
+<rect x="64" y="270" width="470" height="52" rx="12" fill="#0F1C2E" stroke="#2F4566"/>
+<text x="86" y="303" class="m" font-size="18" font-weight="400" fill="#3CCBD6" text-anchor="start">$ duo delegate --request task.json</text>
+<text x="64" y="366" class="s" font-size="17" font-weight="400" fill="#9AABC4" text-anchor="start">Claude Code  +  Codex  +  Gemini</text>
+<rect x="640" y="180" width="200" height="60" rx="14" fill="#142338" stroke="#F2B544" stroke-width="2"/>
+<circle cx="664" cy="210" r="7" fill="#F2B544"/><text x="682" y="207" class="s" font-size="19" font-weight="600" fill="#EAF0F8" text-anchor="start">Claude Code</text><text x="682" y="227" class="m" font-size="13" font-weight="400" fill="#9AABC4" text-anchor="start">or Codex</text>
+<rect x="924" y="70" width="12" height="280" rx="6" fill="#2F4566"/>
+<text x="930" y="56" class="m" font-size="16" font-weight="700" fill="#5FD39A" text-anchor="middle">duo</text>
+<path d="M842 210 C890 210 890 118 930 118 L1010 118" fill="none" stroke="#3CCBD6" stroke-width="2.5" stroke-dasharray="7 6" opacity="0.9"/><circle cx="930" cy="118" r="11" fill="#5FD39A"/><path d="M925.05 118l3.52 3.74 6.6-7.48" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M842 210 C890 210 890 210 930 210 L1010 210" fill="none" stroke="#F2B544" stroke-width="2.5" stroke-dasharray="7 6" opacity="0.9"/><circle cx="930" cy="210" r="11" fill="#5FD39A"/><path d="M925.05 210l3.52 3.74 6.6-7.48" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M842 210 C890 210 890 302 930 302 L1010 302" fill="none" stroke="#A99BFF" stroke-width="2.5" stroke-dasharray="7 6" opacity="0.9"/><circle cx="930" cy="302" r="11" fill="#5FD39A"/><path d="M925.05 302l3.52 3.74 6.6-7.48" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1010" y="88" width="210" height="60" rx="14" fill="#142338" stroke="#3CCBD6" stroke-width="2"/>
+<circle cx="1034" cy="118" r="7" fill="#3CCBD6"/><text x="1052" y="124" class="s" font-size="19" font-weight="600" fill="#EAF0F8" text-anchor="start">Codex</text>
+<rect x="1010" y="180" width="210" height="60" rx="14" fill="#142338" stroke="#F2B544" stroke-width="2"/>
+<circle cx="1034" cy="210" r="7" fill="#F2B544"/><text x="1052" y="216" class="s" font-size="19" font-weight="600" fill="#EAF0F8" text-anchor="start">Claude</text>
+<rect x="1010" y="272" width="210" height="60" rx="14" fill="#142338" stroke="#A99BFF" stroke-width="2"/>
+<circle cx="1034" cy="302" r="7" fill="#A99BFF"/><text x="1052" y="308" class="s" font-size="19" font-weight="600" fill="#EAF0F8" text-anchor="start">Gemini</text>
+</svg>

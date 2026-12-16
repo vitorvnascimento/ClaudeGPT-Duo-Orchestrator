@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="250" viewBox="0 0 1280 250" role="img" aria-label="How a task moves">
+<title>How a task moves</title>
+<style>.s{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
+<defs><pattern id="g" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#1A2C46" stroke-width="1"/></pattern></defs>
+<rect width="1280" height="250" rx="20" fill="#142338"/><rect width="1280" height="250" rx="20" fill="url(#g)"/>
+<text x="52" y="46" class="s" font-size="20" font-weight="600" fill="#EAF0F8" text-anchor="start">How a task moves</text>
+<rect x="52" y="70" width="270" height="140" rx="14" fill="#0F1C2E" stroke="#F2B544" stroke-width="2"/>
+<circle cx="82" cy="104" r="15" fill="#F2B544"/><text x="82" y="110" class="s" font-size="16" font-weight="700" fill="#142338" text-anchor="middle">1</text>
+<text x="108" y="111" class="s" font-size="19" font-weight="600" fill="#EAF0F8" text-anchor="start">You ask</text>
+<text x="72" y="156" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">Talk to Claude Code or Codex</text>
+<text x="72" y="178" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">as usual. They are the brain.</text><path d="M326 140h16" stroke="#9AABC4" stroke-width="2"/><path d="M340 134l7 6-7 6" fill="none" stroke="#9AABC4" stroke-width="2"/>
+<rect x="348" y="70" width="270" height="140" rx="14" fill="#0F1C2E" stroke="#3CCBD6" stroke-width="2"/>
+<circle cx="378" cy="104" r="15" fill="#3CCBD6"/><text x="378" y="110" class="s" font-size="16" font-weight="700" fill="#142338" text-anchor="middle">2</text>
+<text x="404" y="111" class="s" font-size="19" font-weight="600" fill="#EAF0F8" text-anchor="start">Best model</text>
+<text x="368" y="156" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">duo recommend picks the model</text>
+<text x="368" y="178" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">from your project's history.</text><path d="M622 140h16" stroke="#9AABC4" stroke-width="2"/><path d="M636 134l7 6-7 6" fill="none" stroke="#9AABC4" stroke-width="2"/>
+<rect x="644" y="70" width="270" height="140" rx="14" fill="#0F1C2E" stroke="#A99BFF" stroke-width="2"/>
+<circle cx="674" cy="104" r="15" fill="#A99BFF"/><text x="674" y="110" class="s" font-size="16" font-weight="700" fill="#142338" text-anchor="middle">3</text>
+<text x="700" y="111" class="s" font-size="19" font-weight="600" fill="#EAF0F8" text-anchor="start">Isolated work</text>
+<text x="664" y="156" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">The executor runs alone, often</text>
+<text x="664" y="178" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">in a separate Git worktree.</text><path d="M918 140h16" stroke="#9AABC4" stroke-width="2"/><path d="M932 134l7 6-7 6" fill="none" stroke="#9AABC4" stroke-width="2"/>
+<rect x="940" y="70" width="270" height="140" rx="14" fill="#0F1C2E" stroke="#5FD39A" stroke-width="2"/>
+<circle cx="970" cy="104" r="15" fill="#5FD39A"/><text x="970" y="110" class="s" font-size="16" font-weight="700" fill="#142338" text-anchor="middle">4</text>
+<text x="996" y="111" class="s" font-size="19" font-weight="600" fill="#EAF0F8" text-anchor="start">Checked result</text>
+<text x="960" y="156" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">duo checks files, scope and</text>
+<text x="960" y="178" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">tests before the brain sees it.</text>
+</svg>

@@ -1,0 +1,24 @@
+{
+  "pass": true,
+  "seconds": 210,
+  "checks": {
+    "brainOk": true,
+    "geminiAssetSucceeded": true,
+    "appliedJpeg": true,
+    "shaMatchesEvidence": true,
+    "answerCitesGemini": true
+  },
+  "tasks": [
+    "gemini/gemini-4-neon-high:asset:blocked",
+    "gemini/gemini-4-neon-high:asset:succeeded"
+  ],
+  "image": {
+    "source": "agy generate_image",
+    "sha256": "97cdb30e66d1c4e712d539a557c880be3e88e8325ffd1edb8dfe1da874745ab5",
+    "bytes": 367997,
+    "replacedSha256": null,
+    "candidates": 1,
+    "imageModel": null
+  },
+  "result": "A arte foi feita pelo Gemini 4 Neon (High) (`gemini-4-neon-high`), com o executor `gemini`, taskId `task-20261216025258-fcaf87`. A primeira tentativa falhou porque o servidor de imagem do Gemini estava sem capacidade (HTTP 503), e a retomada funcionou. A imagem `assets/hero.jpg` (JPEG 1024×1024) foi integrada com `duo apply`, conferida por mim e aceita no registro, mas ainda não foi commitada."
+}

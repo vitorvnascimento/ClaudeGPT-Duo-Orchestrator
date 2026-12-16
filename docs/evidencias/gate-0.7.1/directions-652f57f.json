@@ -1,0 +1,64 @@
+[
+  {
+    "direction": "claude→codex",
+    "pass": true,
+    "exit": 0,
+    "seconds": 26,
+    "tasks": [
+      {
+        "executor": "codex",
+        "state": "succeeded",
+        "model": {
+          "requested": null,
+          "reported": "gpt-6.2-sol",
+          "reportedSource": "native",
+          "reportedVia": "codex-rollout"
+        }
+      }
+    ],
+    "changed": [
+      "M src/math.mjs"
+    ],
+    "independentCheckExit": 0
+  },
+  {
+    "direction": "codex→claude",
+    "pass": true,
+    "exit": 0,
+    "seconds": 33,
+    "tasks": [
+      {
+        "executor": "claude",
+        "state": "succeeded",
+        "model": {
+          "requested": "claude-opus-5-5",
+          "reported": "claude-opus-5-5",
+          "reportedSource": "native"
+        }
+      }
+    ],
+    "changed": [
+      "M src/math.mjs"
+    ],
+    "independentCheckExit": 0
+  },
+  {
+    "direction": "claude→gemini",
+    "pass": false,
+    "exit": 0,
+    "seconds": 45,
+    "tasks": [
+      {
+        "executor": "gemini",
+        "state": "succeeded",
+        "model": {
+          "requested": "gemini-4-neon-medium",
+          "reported": "gemini-4-neon-medium",
+          "reportedSource": "native"
+        }
+      }
+    ],
+    "changed": [],
+    "independentCheckExit": 1
+  }
+]

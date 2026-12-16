@@ -1,0 +1,4 @@
+{
+  "ok": true,
+  "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-dir-071\\claude-gemini\\.duo\\worktrees\\task-20261216025505-ff6f2a; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-dir-071\\claude-gemini\\.duo\\worktrees\\task-20261216025505-ff6f2a\""
+}

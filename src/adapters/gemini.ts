@@ -33,7 +33,10 @@ export function geminiPlatformSupported(p: NodeJS.Platform): boolean {
 // externo (agy no perfil real, logs de outra pasta) e passou no reteste; P-schedule passou depois da conferência das notas.
 // 1.5.31/win32: npm test 0 falhas e bateria 34/36 em 15/12/2026 (a7bf871); G2 n/a, F5 manual e P-schedule inconclusivo
 // só até a sonda de espera (disparo em 30.112 ms) entrar na lista da bateria. Sem 429; o agy ficou na 1.5.31.
-export const GEMINI_VERIFIED: readonly VerifiedAgy[] = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }, { version: "1.5.23", platform: "darwin" }, { version: "1.5.23", platform: "win32" }, { version: "1.5.30", platform: "darwin" }, { version: "1.5.30", platform: "win32" }, { version: "1.5.31", platform: "darwin" }, { version: "1.5.31", platform: "win32" }];
+// 1.5.32/darwin: bateria 21/23 na rodada completa em 16/12/2026; G5 falhou só pelo mesmo monitor de cota externo (logs
+// do perfil real a cada 5 min, de outra pasta) e P-schedule ficou inconclusivo até a conferência das notas e a sonda de
+// espera (disparo em 30.031 ms, saída 0); os dois passaram no reteste.
+export const GEMINI_VERIFIED: readonly VerifiedAgy[] = [{ version: "1.5.14", platform: "darwin" }, { version: "1.5.17", platform: "darwin" }, { version: "1.5.17", platform: "win32" }, { version: "1.5.23", platform: "darwin" }, { version: "1.5.23", platform: "win32" }, { version: "1.5.30", platform: "darwin" }, { version: "1.5.30", platform: "win32" }, { version: "1.5.31", platform: "darwin" }, { version: "1.5.31", platform: "win32" }, { version: "1.5.32", platform: "darwin" }];
 /**
  * Versões em que a geração de imagem (subagente image-generator + generate_image) passou nas sondas de imagem da
  * bateria (tests/e2e/gemini-e2e.mjs, cenários I-*). Lista própria e mais estreita que GEMINI_VERIFIED: nome do
@@ -43,7 +46,8 @@ export const GEMINI_VERIFIED: readonly VerifiedAgy[] = [{ version: "1.5.14", pla
 // 1.5.30/win32: os mesmos cenários PASS em 13/12/2026 e I-apply PASS no reteste de 14/12/2026 (716be1d, alvo .jpg).
 // 1.5.31/darwin: I-image, I-subagent-ids, I-apply, I-deny-nonimage, I-deny-type e I-path-arg PASS em 15/12/2026 (alvo .jpg).
 // 1.5.31/win32: os mesmos seis cenários PASS em 15/12/2026 (a7bf871, alvo .jpg).
-export const GEMINI_IMAGE_VERIFIED: readonly VerifiedAgy[] = [{ version: "1.5.30", platform: "darwin" }, { version: "1.5.30", platform: "win32" }, { version: "1.5.31", platform: "darwin" }, { version: "1.5.31", platform: "win32" }];
+// 1.5.32/darwin: os mesmos seis cenários PASS em 16/12/2026 (alvo .jpg).
+export const GEMINI_IMAGE_VERIFIED: readonly VerifiedAgy[] = [{ version: "1.5.30", platform: "darwin" }, { version: "1.5.30", platform: "win32" }, { version: "1.5.31", platform: "darwin" }, { version: "1.5.31", platform: "win32" }, { version: "1.5.32", platform: "darwin" }];
 /** Mensagens de ferramenta negada pela contenção (hook do duo, regras da sessão ou sandbox do SO). */
 const DENIAL = /denied by pre-tool hook|JSON hook .* failed|failed to unmarshal result from hook|permission check failed|Matches user-configured deny rule|operation not permitted/i;
 

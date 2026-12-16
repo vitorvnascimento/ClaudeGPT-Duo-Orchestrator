@@ -331,7 +331,7 @@ describe("GeminiAdapter: modelos do subagente de imagem", () => {
     assert.equal(out.imageDriverModels, undefined);
   });
   it("image-verified list names exact version+platform pairs and matches exactly", () => {
-    assert.deepEqual(GEMINI_IMAGE_VERIFIED, [{ version: "1.5.30", platform: "darwin" }, { version: "1.5.30", platform: "win32" }, { version: "1.5.31", platform: "darwin" }, { version: "1.5.31", platform: "win32" }]);
+    assert.deepEqual(GEMINI_IMAGE_VERIFIED, [{ version: "1.5.30", platform: "darwin" }, { version: "1.5.30", platform: "win32" }, { version: "1.5.31", platform: "darwin" }, { version: "1.5.31", platform: "win32" }, { version: "1.5.32", platform: "darwin" }]);
     const list = [{ version: "1.5.28", platform: "darwin" as const }];
     assert.equal(isImageVerifiedAgy("1.5.28", "darwin", list), true);
     assert.equal(isImageVerifiedAgy("1.5.28", "win32", list), false);

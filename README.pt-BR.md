@@ -10,7 +10,9 @@
 
 # Duo Orchestrator by Fusic
 
-**Claude Code, Codex e Gemini trabalham na mesma tarefa, e cada parte vai para o modelo que faz melhor. Tudo roda no seu computador, pelas CLIs oficiais e pelas assinaturas que você já tem.**
+**Um orquestrador multiagente local e open source para Claude Code, Codex e Gemini.**
+
+Claude Code, Codex e Gemini trabalham na mesma tarefa, e cada parte vai para o modelo que faz melhor. Tudo roda no seu computador, pelas CLIs oficiais e pelas assinaturas que você já tem.
 
 | Última versão | Licença | Roda em | Dependências em execução |
 | --- | --- | --- | --- |

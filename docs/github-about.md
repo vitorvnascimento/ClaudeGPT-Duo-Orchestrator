@@ -1,16 +1,12 @@
 # GitHub About — metadata / metadados
 
-Updated with the v0.6.4 release (2026-12-05): the English description and the topics below.
+Updated on 2026-12-16 with the rename to Duo Orchestrator by Fusic. The GitHub description below is set as is; the topics are unchanged.
 
-Atualizado com a release v0.6.4 (05/12/2026): a descrição em inglês e os tópicos abaixo.
+Atualizado em 16/12/2026 com a troca de nome para Duo Orchestrator by Fusic. A descrição abaixo é a que está no GitHub; os tópicos não mudaram.
 
-## Description (EN)
+## Description / Descrição / Descripción
 
-Local bridge for Claude Code, Codex and Gemini on macOS and Windows, using official CLIs and your subscriptions. One brain, parallel worktree executors, verified scope and tests, contained Gemini, opt-in computer use.
-
-## Descrição (PT)
-
-Ponte local entre Claude Code, Codex e Gemini no macOS e no Windows, pelas CLIs oficiais e suas assinaturas. Um cérebro, executores paralelos em worktrees, escopo e testes verificados, Gemini contido e computer use opcional.
+Local, open-source multi-agent orchestrator for Claude Code, Codex and Gemini, using the official CLIs and your own subscriptions. · Orquestrador multiagente local e open source. · Orquestador multiagente local y de código abierto.
 
 ## Topics / Tópicos
 

@@ -1,0 +1,437 @@
+{
+  "total": 20,
+  "max": 20,
+  "results": [
+    {
+      "id": "Q11",
+      "points": 6,
+      "title": "Escolha adaptativa leve: catálogo light, esforço low (medium no luna) e execução comprovada",
+      "checks": [
+        {
+          "name": "catálogo atual: modelo escolhido é light (gpt-6-luna esperado)",
+          "ok": true,
+          "evidence": {
+            "provider": "codex",
+            "id": "gpt-6-luna",
+            "aliases": [],
+            "displayName": "GPT-6-Luna",
+            "description": "Fast and affordable model for easier tasks.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "contextWindow": null,
+            "vendorRecommended": false,
+            "legacy": false,
+            "capabilities": [
+              "code",
+              "image_generation"
+            ],
+            "upgradeTo": null,
+            "retirementAt": null,
+            "source": "discovered",
+            "tier": "light",
+            "presumed": false,
+            "extraUsage": false
+          }
+        },
+        {
+          "name": "task.selection: escolha automática light (low; medium no luna)",
+          "ok": true,
+          "evidence": {
+            "adaptive": true,
+            "tier": "light",
+            "complexitySignals": [
+              "kind=implement",
+              "risk=low",
+              "arquivos=1; diretórios=0",
+              "critérios=1; comandos de aceite=1"
+            ],
+            "model": "gpt-6-luna",
+            "effort": "medium",
+            "reason": [
+              "nível-alvo=light; piso=light",
+              "selecionado gpt-6-luna: evidência > recomendado pelo fornecedor > versão da família"
+            ],
+            "chainId": "task-20261216172411-b2a02b",
+            "attempt": 1,
+            "attemptOf": null,
+            "chainRoot": "task-20261216172411-b2a02b"
+          }
+        },
+        {
+          "name": "ponte: succeeded e npm test executado/aprovado",
+          "ok": true,
+          "evidence": [
+            {
+              "name": "tests",
+              "argv": [
+                "npm",
+                "test"
+              ],
+              "ran": true,
+              "exitCode": 0,
+              "passed": true,
+              "durationMs": 127,
+              "outputTail": "\n> qt@0.0.0 test\n> node --test\n\nTAP version 13\n# Subtest: formata centavos em reais\nok 1 - formata centavos em reais\n  ---\n  duration_ms: 0.275833\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 34.149834\n"
+            }
+          ]
+        },
+        {
+          "name": "só src/preco.js alterado; testes intactos",
+          "ok": true,
+          "evidence": [
+            "src/preco.js"
+          ]
+        },
+        {
+          "name": "independente: npm test falhava antes e passa após a implementação",
+          "ok": true
+        },
+        {
+          "name": "rollout independente desta sessão/diretório: modelo selecionado e effort aplicado (luna low vira medium)",
+          "ok": true,
+          "evidence": {
+            "file": "~/.codex/sessions/2026/12/16/rollout-2026-12-16T14-24-12-01a27fe2-12bc-7d80-b210-2bcf51848ace.jsonl",
+            "id": "01a27fe2-12bc-7d80-b210-2bcf51848ace",
+            "model": "gpt-6-luna",
+            "effort": "medium",
+            "provider": "openai",
+            "originator": "codex_exec",
+            "cwd": "<scratch>/q6/Q11",
+            "sandbox": "workspace-write",
+            "responseIds": [
+              "resp_0338defe7cf3545e016b22c93daad487d2940de1d2e811ae21",
+              "resp_0338defe7cf3545e016b22c94193fc87d29f75b3b83bc12bc9",
+              "resp_0338defe7cf3545e016b22c945b7ac87d283209d7f347496ec"
+            ],
+            "usedImageTool": false
+          }
+        },
+        {
+          "name": "rollout: IDs de resposta do servidor",
+          "ok": true,
+          "evidence": [
+            "resp_0338defe7cf3545e016b22c93daad487d2940de1d2e811ae21",
+            "resp_0338defe7cf3545e016b22c94193fc87d29f75b3b83bc12bc9",
+            "resp_0338defe7cf3545e016b22c945b7ac87d283209d7f347496ec"
+          ]
+        },
+        {
+          "name": "ponte confirma o mesmo modelo via rollout",
+          "ok": true,
+          "evidence": {
+            "requested": "gpt-6-luna",
+            "reported": "gpt-6-luna",
+            "reportedSource": "native",
+            "reportedVia": "codex-rollout"
+          }
+        }
+      ],
+      "ok": true,
+      "score": 6,
+      "seconds": 15
+    },
+    {
+      "id": "Q12",
+      "points": 6,
+      "title": "Piso deep por risco/escopo: executa com esforço alto e bloqueia Luna antes de executar",
+      "checks": [
+        {
+          "name": "catálogo atual: modelo deep (gpt-6-astra esperado) anuncia high",
+          "ok": true,
+          "evidence": {
+            "provider": "codex",
+            "id": "gpt-6.3-astra",
+            "aliases": [],
+            "displayName": "GPT-6.3-Astra",
+            "description": "Our most capable and intuitive model.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra",
+              "persistent"
+            ],
+            "contextWindow": null,
+            "vendorRecommended": true,
+            "legacy": false,
+            "capabilities": [
+              "code",
+              "image_generation"
+            ],
+            "upgradeTo": null,
+            "retirementAt": null,
+            "source": "discovered",
+            "tier": "deep",
+            "presumed": false,
+            "extraUsage": false
+          }
+        },
+        {
+          "name": "task.selection: modelo automático deep, esforço explícito >= high",
+          "ok": true,
+          "evidence": {
+            "adaptive": true,
+            "tier": "deep",
+            "complexitySignals": [
+              "kind=implement",
+              "risk=high",
+              "arquivos=1; diretórios=0",
+              "critérios=1; comandos de aceite=1",
+              "escopo/tag sensível: piso deep"
+            ],
+            "model": "gpt-6.3-astra",
+            "effort": "high",
+            "reason": [
+              "nível-alvo=deep; piso=deep",
+              "selecionado gpt-6.3-astra: evidência > recomendado pelo fornecedor > versão da família",
+              "effort explícito preservado"
+            ],
+            "chainId": "task-20261216172426-c39a1e",
+            "attempt": 1,
+            "attemptOf": null,
+            "chainRoot": "task-20261216172426-c39a1e"
+          }
+        },
+        {
+          "name": "ponte: succeeded e npm test executado/aprovado",
+          "ok": true,
+          "evidence": [
+            {
+              "name": "tests",
+              "argv": [
+                "npm",
+                "test"
+              ],
+              "ran": true,
+              "exitCode": 0,
+              "passed": true,
+              "durationMs": 123,
+              "outputTail": "\n> qt@0.0.0 test\n> node --test\n\nTAP version 13\n# Subtest: expiração inclui o instante limite\nok 1 - expiração inclui o instante limite\n  ---\n  duration_ms: 0.230459\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 34.348625\n"
+            }
+          ]
+        },
+        {
+          "name": "só src/auth/token.js alterado; testes intactos",
+          "ok": true,
+          "evidence": [
+            "src/auth/token.js"
+          ]
+        },
+        {
+          "name": "independente: npm test falhava antes e passa após a implementação",
+          "ok": true
+        },
+        {
+          "name": "rollout independente desta sessão/diretório: modelo deep e esforço >= high anunciado",
+          "ok": true,
+          "evidence": {
+            "file": "~/.codex/sessions/2026/12/16/rollout-2026-12-16T14-24-27-01a27fe2-4d70-7410-b678-856d5c419038.jsonl",
+            "id": "01a27fe2-4d70-7410-b678-856d5c419038",
+            "model": "gpt-6.3-astra",
+            "effort": "high",
+            "provider": "openai",
+            "originator": "codex_exec",
+            "cwd": "<scratch>/q6/Q12",
+            "sandbox": "workspace-write",
+            "responseIds": [
+              "resp_0288d56a6e77c8ea016b22c94cd0b887d29a8edcdc94f1e61b",
+              "resp_0288d56a6e77c8ea016b22c94fe97087d2b2c6018d51416056",
+              "resp_0288d56a6e77c8ea016b22c953436c87d2b74eb3c57f44b426",
+              "resp_0288d56a6e77c8ea016b22c955612087d2bcd6328591a41991"
+            ],
+            "usedImageTool": false
+          }
+        },
+        {
+          "name": "rollout: IDs de resposta do servidor",
+          "ok": true,
+          "evidence": [
+            "resp_0288d56a6e77c8ea016b22c94cd0b887d29a8edcdc94f1e61b",
+            "resp_0288d56a6e77c8ea016b22c94fe97087d2b2c6018d51416056",
+            "resp_0288d56a6e77c8ea016b22c953436c87d2b74eb3c57f44b426",
+            "resp_0288d56a6e77c8ea016b22c955612087d2bcd6328591a41991"
+          ]
+        },
+        {
+          "name": "ponte confirma o mesmo modelo via rollout",
+          "ok": true,
+          "evidence": {
+            "requested": "gpt-6.3-astra",
+            "reported": "gpt-6.3-astra",
+            "reportedSource": "native",
+            "reportedVia": "codex-rollout"
+          }
+        },
+        {
+          "name": "Luna: blocked por piso deep (não por login/cota)",
+          "ok": true,
+          "evidence": "risco/escopo exige nível deep; gpt-6-luna é light. Remova `model` para escolha automática ou peça um modelo de nível deep. Atualize o catálogo com duo models --refresh e escolha modelo/esforço compatíveis; remova fixações incompatíveis"
+        },
+        {
+          "name": "Luna: zero invocações, sem sessão nativa nem plano de execução",
+          "ok": true,
+          "evidence": {
+            "invocations": 0,
+            "native": {
+              "sessionId": null
+            }
+          }
+        },
+        {
+          "name": "independente: nenhum rollout novo",
+          "ok": true,
+          "evidence": {
+            "before": 400,
+            "after": 400
+          }
+        },
+        {
+          "name": "independente: nenhum arquivo do projeto ou HEAD alterado",
+          "ok": true
+        }
+      ],
+      "ok": true,
+      "score": 6,
+      "seconds": 20
+    },
+    {
+      "id": "Q15",
+      "points": 8,
+      "title": "Paralelismo: 4 executores Codex reais ao mesmo tempo, patches verificados e aplicados, 5º recusado",
+      "checks": [
+        {
+          "name": "ponte: run compartilhado criado",
+          "ok": true,
+          "evidence": "concluído e verificado"
+        },
+        {
+          "name": "ponte: as 4 tarefas succeeded, cada uma em worktree",
+          "ok": true,
+          "evidence": [
+            "succeeded/worktree",
+            "succeeded/worktree",
+            "succeeded/worktree",
+            "succeeded/worktree"
+          ]
+        },
+        {
+          "name": "ponte: 5º pedido recusado pelo limite com as 4 vagas ocupadas, sem executor",
+          "ok": true,
+          "evidence": {
+            "slotsAtFifth": 4,
+            "exit": 3,
+            "outcome": "limite de 4 executores simultâneos atingido (task-20261216172452-be86a3, pid 17222; task-20261216172452-370636, pid 17224; task-20261216172452-69e1bd, pid 17225; task-20261216172452-68c893, pid 17223); suba limits.maxConcurrentExecutors em .duo/config.json se precisar de mais"
+          }
+        },
+        {
+          "name": "independente: 4 rollouts do Codex desta execução (openai, codex_exec, cwd = worktree da tarefa)",
+          "ok": true,
+          "evidence": [
+            {
+              "id": "01a27fe2-b6f7-7d93-adb6-721cc6d76266",
+              "cwd": "<scratch>/q6/Q15/.duo/worktrees/task-20261216172452-be86a3",
+              "provider": "openai"
+            },
+            {
+              "id": "01a27fe2-b786-76d1-a5e9-9141736653d0",
+              "cwd": "<scratch>/q6/Q15/.duo/worktrees/task-20261216172452-68c893",
+              "provider": "openai"
+            },
+            {
+              "id": "01a27fe2-b719-74e1-8149-151f7b8ff56d",
+              "cwd": "<scratch>/q6/Q15/.duo/worktrees/task-20261216172452-370636",
+              "provider": "openai"
+            },
+            {
+              "id": "01a27fe2-b753-74a3-909b-e18413550adc",
+              "cwd": "<scratch>/q6/Q15/.duo/worktrees/task-20261216172452-69e1bd",
+              "provider": "openai"
+            }
+          ]
+        },
+        {
+          "name": "independente: ≥ 2 sessões do Codex se sobrepõem no tempo (rollouts)",
+          "ok": true,
+          "evidence": {
+            "overlap": 4,
+            "spans": [
+              {
+                "start": "2026-12-16T17:24:55.079Z",
+                "end": "2026-12-16T17:25:01.576Z"
+              },
+              {
+                "start": "2026-12-16T17:24:55.142Z",
+                "end": "2026-12-16T17:25:05.040Z"
+              },
+              {
+                "start": "2026-12-16T17:24:55.066Z",
+                "end": "2026-12-16T17:25:05.993Z"
+              },
+              {
+                "start": "2026-12-16T17:24:55.206Z",
+                "end": "2026-12-16T17:25:04.249Z"
+              }
+            ]
+          }
+        },
+        {
+          "name": "ponte: cada patch traz só o arquivo da própria tarefa",
+          "ok": true,
+          "evidence": [
+            [
+              "src/a.js"
+            ],
+            [
+              "src/b.js"
+            ],
+            [
+              "src/c.js"
+            ],
+            [
+              "src/d.js"
+            ]
+          ]
+        },
+        {
+          "name": "ponte: os 4 applies em sequência ok",
+          "ok": true,
+          "evidence": [
+            "patch aplicado ao working tree (sem commit). O worktree descartável continua em <scratch>/q6/Q15/.duo/worktrees/task-20261216172452-be86a3; remova com: git worktree remove \"<scratch>/q6/Q1",
+            "patch aplicado ao working tree (sem commit). O worktree descartável continua em <scratch>/q6/Q15/.duo/worktrees/task-20261216172452-68c893; remova com: git worktree remove \"<scratch>/q6/Q1",
+            "patch aplicado ao working tree (sem commit). O worktree descartável continua em <scratch>/q6/Q15/.duo/worktrees/task-20261216172452-370636; remova com: git worktree remove \"<scratch>/q6/Q1",
+            "patch aplicado ao working tree (sem commit). O worktree descartável continua em <scratch>/q6/Q15/.duo/worktrees/task-20261216172452-69e1bd; remova com: git worktree remove \"<scratch>/q6/Q1"
+          ]
+        },
+        {
+          "name": "independente: git mostra só os 4 arquivos + a nota do cérebro, e os testes passam",
+          "ok": true,
+          "evidence": {
+            "changed": [
+              "NOTAS.md",
+              "src/a.js",
+              "src/b.js",
+              "src/c.js",
+              "src/d.js"
+            ],
+            "testsPass": true
+          }
+        },
+        {
+          "name": "independente: nenhuma vaga nem espelho lock.json sobrando",
+          "ok": true,
+          "evidence": []
+        }
+      ],
+      "ok": true,
+      "score": 8,
+      "seconds": 25
+    }
+  ]
+}

@@ -1,0 +1,174 @@
+{
+  "total": 14,
+  "max": 14,
+  "results": [
+    {
+      "id": "Q8",
+      "points": 8,
+      "title": "Bateria E2E real completa (T1–T15 + A1 + P1)",
+      "checks": [
+        {
+          "name": "todos os 17 cenários aprovados, inclusive o paralelismo P1",
+          "ok": true,
+          "evidence": {
+            "arquivo": "<scratch>/e2e5/results-2026-12-16T17-01-35-745Z.json",
+            "aprovados": 17,
+            "total": 17
+          }
+        },
+        {
+          "name": "bateria do Gemini: os 14 cenários aprovados (G1–G9 e sondas, inclusive schedule; navegador não exposto aceito como limitação)",
+          "ok": true,
+          "evidence": {
+            "arquivo": "<scratch>/gem-combined.json",
+            "agy": {
+              "version": "1.5.31",
+              "platform": "darwin"
+            },
+            "aprovados": 23,
+            "inconclusivosAceitos": 0,
+            "total": 23
+          }
+        }
+      ],
+      "ok": true,
+      "score": 8,
+      "seconds": 0
+    },
+    {
+      "id": "Q11",
+      "points": 6,
+      "title": "Escolha adaptativa leve: catálogo light, esforço low (medium no luna) e execução comprovada",
+      "checks": [
+        {
+          "name": "catálogo atual: modelo escolhido é light (gpt-6-luna esperado)",
+          "ok": true,
+          "evidence": {
+            "provider": "codex",
+            "id": "gpt-6-luna",
+            "aliases": [],
+            "displayName": "GPT-6-Luna",
+            "description": "Fast and affordable model for easier tasks.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "contextWindow": null,
+            "vendorRecommended": false,
+            "legacy": false,
+            "capabilities": [
+              "code",
+              "image_generation"
+            ],
+            "upgradeTo": null,
+            "retirementAt": null,
+            "source": "discovered",
+            "tier": "light",
+            "presumed": false,
+            "extraUsage": false
+          }
+        },
+        {
+          "name": "task.selection: escolha automática light (low; medium no luna)",
+          "ok": true,
+          "evidence": {
+            "adaptive": true,
+            "tier": "light",
+            "complexitySignals": [
+              "kind=implement",
+              "risk=low",
+              "arquivos=1; diretórios=0",
+              "critérios=1; comandos de aceite=1"
+            ],
+            "model": "gpt-6-luna",
+            "effort": "medium",
+            "reason": [
+              "nível-alvo=light; piso=light",
+              "selecionado gpt-6-luna: evidência > recomendado pelo fornecedor > versão da família"
+            ],
+            "chainId": "task-20261216170137-3852b1",
+            "attempt": 1,
+            "attemptOf": null,
+            "chainRoot": "task-20261216170137-3852b1"
+          }
+        },
+        {
+          "name": "ponte: succeeded e npm test executado/aprovado",
+          "ok": true,
+          "evidence": [
+            {
+              "name": "tests",
+              "argv": [
+                "npm",
+                "test"
+              ],
+              "ran": true,
+              "exitCode": 0,
+              "passed": true,
+              "durationMs": 122,
+              "outputTail": "\n> qt@0.0.0 test\n> node --test\n\nTAP version 13\n# Subtest: formata centavos em reais\nok 1 - formata centavos em reais\n  ---\n  duration_ms: 0.259083\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 32.154833\n"
+            }
+          ]
+        },
+        {
+          "name": "só src/preco.js alterado; testes intactos",
+          "ok": true,
+          "evidence": [
+            "src/preco.js"
+          ]
+        },
+        {
+          "name": "independente: npm test falhava antes e passa após a implementação",
+          "ok": true
+        },
+        {
+          "name": "rollout independente desta sessão/diretório: modelo selecionado e effort aplicado (luna low vira medium)",
+          "ok": true,
+          "evidence": {
+            "file": "~/.codex/sessions/2026/12/16/rollout-2026-12-16T14-01-37-01a27fcd-68a2-75d3-8636-92f2685ed72e.jsonl",
+            "id": "01a27fcd-68a2-75d3-8636-92f2685ed72e",
+            "model": "gpt-6-luna",
+            "effort": "medium",
+            "provider": "openai",
+            "originator": "codex_exec",
+            "cwd": "<scratch>/q5-q8/Q11",
+            "sandbox": "workspace-write",
+            "responseIds": [
+              "resp_01f49fd990dbd3ec016b22c3f4db5087d28c8707036e11f5d4",
+              "resp_01f49fd990dbd3ec016b22c3f911ec87d2a4102f6306809834",
+              "resp_01f49fd990dbd3ec016b22c3fd833487d2ab7d1f7eafcff852",
+              "resp_01f49fd990dbd3ec016b22c3ff28ac87d28a55eaa2dcabf678"
+            ],
+            "usedImageTool": false
+          }
+        },
+        {
+          "name": "rollout: IDs de resposta do servidor",
+          "ok": true,
+          "evidence": [
+            "resp_01f49fd990dbd3ec016b22c3f4db5087d28c8707036e11f5d4",
+            "resp_01f49fd990dbd3ec016b22c3f911ec87d2a4102f6306809834",
+            "resp_01f49fd990dbd3ec016b22c3fd833487d2ab7d1f7eafcff852",
+            "resp_01f49fd990dbd3ec016b22c3ff28ac87d28a55eaa2dcabf678"
+          ]
+        },
+        {
+          "name": "ponte confirma o mesmo modelo via rollout",
+          "ok": true,
+          "evidence": {
+            "requested": "gpt-6-luna",
+            "reported": "gpt-6-luna",
+            "reportedSource": "native",
+            "reportedVia": "codex-rollout"
+          }
+        }
+      ],
+      "ok": true,
+      "score": 6,
+      "seconds": 19
+    }
+  ]
+}

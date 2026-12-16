@@ -73,7 +73,7 @@ describe("recomendação adaptativa", () => {
     const q = { kind: "implement" as const, tags: ["ts"], risk: "low" as const, brain: "claude" as const, brainModel: "claude-opus-5-5", objective: "Adicionar constante", paths: [{ rel: "src/app.ts", isDir: false }], acceptance: { criteria: ["ok"], commands: [{ name: "ok", argv: ["node", "-e", "process.exit(0)"] }] } };
     seed(store, Array.from({ length: 4 }, () => ({ executor: "codex" as const, model: "gpt-6-luna", ok: true })));
     const r = recommend(store, cfg, q, allUp, adaptiveCatalog);
-    assert.equal(r.decision.action, "delegate"); assert.equal(r.decision.model, "gpt-6-luna"); assert.equal(r.decision.effort, "low");
+    assert.equal(r.decision.action, "delegate"); assert.equal(r.decision.model, "gpt-6-luna"); assert.equal(r.decision.effort, "medium");
     seed(store, Array.from({ length: 9 }, () => ({ executor: "claude" as const, model: "claude-haiku-4-5-20251001", ok: true })));
     const selfProvider = recommend(store, cfg, q, allUp, adaptiveCatalog);
     assert.equal(selfProvider.decision.action, "delegate"); assert.equal(selfProvider.decision.model, "claude-haiku-4-5-20251001");

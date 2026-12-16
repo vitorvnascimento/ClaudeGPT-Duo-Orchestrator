@@ -38,7 +38,7 @@ import { isAllowlisted, runAcceptance } from "./acceptance.js";
 import { policyBlockReason } from "./policy.js";
 import { refreshInterrupted } from "./control.js";
 import { buildExecutorPrompt } from "./prompt.js";
-import { extraUsage, selectEffort, tierOf, type Effort, type Tier } from "../adapters/tiers.js";
+import { extraUsage, isLuna, selectEffort, tierOf, type Effort, type Tier } from "../adapters/tiers.js";
 import { assessComplexity, TIERS, tierRank } from "./complexity.js";
 import { automaticModelAllowed, confirmFloor, selectModel, type ModelSelection } from "./select.js";
 import { observeTaskQuota, quotaBlock, quotaStates } from "./quota.js";
@@ -733,13 +733,23 @@ export async function delegate(opts: DelegateOptions): Promise<DelegateOutcome> 
         if (task.selection) task.selection.complexitySignals = assessment.signals;
         // O nível que será persistido (tier do modelo efetivo) vale já na confirmação: esforço incompatível com ele
         // é recusado antes de invocar, não descoberto depois.
+        // codex-cli 0.178.0 roda luna em low sem ferramentas: abaixo de medium só o luna que o próprio pedido fixou junto
+        // com o effort. Sobe para medium antes de invocar: luna automático (inclusive fallback), fixado sem effort, ou
+        // retomada de low salvo pela 0.7.0.
+        const requestedInfo = task.model.requested && catalog ? findModel(catalog, task.executor, task.model.requested) : null;
+        const pinnedEffort = !!originalReq.effort && !!originalReq.model && !!task.model.requested
+          && sameModelIdentity(catalog, task.executor, originalReq.model, task.model.requested, "strict");
+        const lunaAuto = !pinnedEffort && !!task.model.requested
+          && isLuna(requestedInfo ?? { id: task.model.requested, aliases: [], displayName: task.model.requested });
+        const floorEffort = (lunaAuto ? maxEffort(minimumEffort, "medium") : minimumEffort) ?? undefined;
+        const preEffort = lunaAuto && effortRank(task.effort?.requested) < effortRank("medium") ? null : task.effort?.requested ?? null;
         const probe = confirmFloor({ catalog, cfg, executor: task.executor, model: task.model.requested,
-          floor: policy.floor, effort: task.effort?.requested ?? null, automatic: policy.automatic,
-          needs: task.needs, minimumEffort });
+          floor: policy.floor, effort: preEffort, automatic: policy.automatic,
+          needs: task.needs, minimumEffort: floorEffort });
         const effectiveFloor = maxTier(policy.floor, probe.tier);
         const confirmed = effectiveFloor === policy.floor ? probe : confirmFloor({ catalog, cfg, executor: task.executor, model: task.model.requested,
-          floor: effectiveFloor, effort: task.effort?.requested ?? null, automatic: policy.automatic,
-          needs: task.needs, minimumEffort });
+          floor: effectiveFloor, effort: preEffort, automatic: policy.automatic,
+          needs: task.needs, minimumEffort: floorEffort });
         if (task.selection) task.selection.tier = confirmed.tier;
         if (!confirmed.ok) {
           task.selection?.reason.push(confirmed.reason);

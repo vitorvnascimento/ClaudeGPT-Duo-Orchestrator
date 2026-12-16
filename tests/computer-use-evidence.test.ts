@@ -734,3 +734,11 @@ test("many tiny zstd frames stay within the decoded limit without per-frame over
     assert.throws(() => readBoundedRollout(file), /rollout_zstd_invalid/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// codex-cli 0.178.0: o parser conhece o par tool_call (só id/type/tool), mas no computer use ele continua recusado.
+// view_image pode chegar só nesse invólucro, sem conteúdo auditável; as chamadas cua_repl reais vêm como mcp_tool_call puro.
+test("collector: invólucro tool_call do codex-cli 0.178.0 continua não auditável", (t) => {
+  const { collector } = setup(t);
+  collector.onLine(JSON.stringify({ type: "item.started", timestamp: at, item: { id: "item_9", type: "tool_call", tool: "view_image" } }));
+  assert.ok(collector.finish([]).violations.includes("unauditable_other_tool_call"));
+});

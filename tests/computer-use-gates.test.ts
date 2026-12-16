@@ -74,3 +74,12 @@ describe("computer use gates and extension isolation", () => {
     } finally { s.cleanup(); Object.defineProperty(process, "platform", descriptor); }
   });
 });
+
+it("codex-cli 0.178.0: item tool_call (sem conteúdo) é conhecido; tipo inédito continua desconhecido", () => {
+  const p = new CodexAdapter().parser();
+  for (const type of ["item.started", "item.completed"]) p.onLine(JSON.stringify({ type, item: { id: "item_3", type: "tool_call", tool: "exec" } }));
+  p.onLine(JSON.stringify({ type: "item.completed", item: { id: "item_4", type: "tool_call_v2" } }));
+  const out = p.finish(null);
+  assert.equal(out.events.unknown, 1);
+  assert.deepEqual(out.unknownTypes, ["item:tool_call_v2"]);
+});

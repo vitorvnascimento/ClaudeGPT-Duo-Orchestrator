@@ -10,11 +10,11 @@ import { isPidAlive } from "../src/adapters/process.js";
 import { applyTask, patchChangesGitlink, refreshInterrupted } from "../src/orchestration/control.js";
 import { ADAPTERS, delegate } from "../src/orchestration/delegate.js";
 import { activeSlots, ExecutorSlots } from "../src/state/slots.js";
-import { Store } from "../src/state/store.js";
+import { Store, updateVersioned } from "../src/state/store.js";
 import type { InvocationInput } from "../src/adapters/types.js";
 import { loadConfig } from "../src/config.js";
 import { loadSchema, validate } from "../src/schema.js";
-import type { Task } from "../src/state/types.js";
+import type { Chain, Task } from "../src/state/types.js";
 import { quotaStates, saveQuota } from "../src/orchestration/quota.js";
 import { recheckCodexQuota } from "../src/adapters/catalog.js";
 import { buildReport } from "../src/telemetry/report.js";
@@ -322,6 +322,27 @@ describe("seleção e escalada adaptativas", () => {
     assert.deepEqual(latest.effort, initial.effort);
     assert.deepEqual(s.execCalls().map((c) => c.model), ["gpt-6-luna", "gpt-6-luna"]);
   });
+  it("luna: retomada de low automático (0.7.0) sobe para medium; effort low explícito é preservado", async () => {
+    const s = setup();
+    const first = await run(s, adaptiveRequest("claude"), { ...adaptiveEnv, FAKE_REPORT: JSON.stringify({ status: "blocked", blockedReason: "Precisa de decisão do cérebro" }) });
+    const store = new Store(s.root), saved = task(s, first.summary.taskId);
+    assert.equal(saved.model.requested, "gpt-6-luna");
+    saved.effort = { requested: "low" }; store.saveTask(saved);
+    // Cadeia legada da 0.7.0: updateChain só sobe o mínimo, então a fixture é gravada direto com low.
+    const chainId = saved.selection!.chainId!;
+    updateVersioned<Chain>(store.chainPath(saved.runId!, chainId), (c) => ({ ...c!, minEffort: "low", attempts: c!.attempts.map((a) => ({ ...a, effort: "low" })) }));
+    assert.equal(store.loadChain(saved.runId!, chainId)?.minEffort, "low");
+    const resumed = await delegate({ cwd: s.root, resumeTaskId: String(first.summary.taskId), env: { ...s.env, ...adaptiveEnv, FAKE_WRITE: APP_EDIT }, authPaths: s.authPaths });
+    assert.equal(resumed.summary.state, "succeeded", JSON.stringify(resumed.summary));
+    assert.equal(s.execCalls().at(-1)?.effort, 'model_reasoning_effort="medium"');
+    // Mesmo repo: a edição já existe, então só o esforço invocado importa aqui.
+    await run(s, adaptiveRequest("claude", { model: "gpt-6-luna", effort: "low" }), adaptiveEnv);
+    assert.equal(s.execCalls().at(-1)?.effort, 'model_reasoning_effort="low"');
+    // effort low sem model fixado: o luna escolhido é automático (como num fallback), então sobe para medium.
+    await run(s, adaptiveRequest("claude", { effort: "low" }), adaptiveEnv);
+    assert.equal(s.execCalls().at(-1)?.model, "gpt-6-luna");
+    assert.equal(s.execCalls().at(-1)?.effort, 'model_reasoning_effort="medium"');
+  });
   it("no-adaptive na retomada desliga também a classificação/escalada por incapacidade", async () => {
     const s = setup();
     const first = await run(s, adaptiveRequest("claude"), { ...adaptiveEnv, FAKE_REPORT: JSON.stringify({ status: "blocked", blockedReason: "Precisa de decisão do cérebro" }) });
@@ -350,7 +371,8 @@ describe("seleção e escalada adaptativas", () => {
     const calls = s.execCalls(); assert.equal(calls.length, 2);
     const models = brain === "claude" ? ["gpt-6-luna", "gpt-6.1-sol"] : ["claude-haiku-4-5-20251001", "claude-sonnet-5-5"];
     assert.deepEqual(calls.map((c) => c.model), models);
-    assert.deepEqual(calls.map((c) => c.effort), brain === "claude" ? ['model_reasoning_effort="low"', 'model_reasoning_effort="medium"'] : [null, "medium"]);
+    // luna nunca recebe low automático: codex-cli 0.178.0 roda luna/low sem ferramentas.
+    assert.deepEqual(calls.map((c) => c.effort), brain === "claude" ? ['model_reasoning_effort="medium"', 'model_reasoning_effort="medium"'] : [null, "medium"]);
     assert.deepEqual(calls.map((c) => c.attempt), ["1", "2"]);
     assert.equal((buildReport(store).runs as { tasks: { selection: unknown }[] }[])[0]!.tasks.length, 2);
     assert.deepEqual(out.summary.selection, final.selection);

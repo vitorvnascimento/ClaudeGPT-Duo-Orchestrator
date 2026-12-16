@@ -548,6 +548,8 @@ const CRITERIA = {
   },
 
   async Q11() {
+    // Mesma regra do selectEffort: light começa em low; luna (id, alias ou displayName, como o isLuna) começa em medium.
+    const q11Effort = (m) => m && ["low", "medium", "high", "xhigh", "max"].slice([m.id, ...(m.aliases ?? []), m.displayName ?? ""].some((n) => /(?:^|[^a-z0-9])luna(?:$|[^a-z0-9])/i.test(n)) ? 1 : 0).find((e) => m.efforts.includes(e));
     const repo = makeRepo("Q11", { "src/preco.js": 'export function formatarPreco() { throw new Error("não implementado"); }\n', "tests/preco.test.js": PRECO_TEST });
     shared.repos.push(repo);
     const catalog = duo(repo, ["models", "--refresh", "--json"]);
@@ -566,14 +568,15 @@ const CRITERIA = {
     const ro = rolloutOf(task?.native?.sessionId);
     return {
       points: POINTS.Q11,
-      title: "Escolha adaptativa leve: catálogo light, esforço low e execução comprovada",
+      title: "Escolha adaptativa leve: catálogo light, esforço low (medium no luna) e execução comprovada",
       checks: [
-        check("catálogo atual: modelo escolhido é light (gpt-6-luna esperado)", catalog.exit === 0 && pc?.ok && !pc.stale && selected?.source === "discovered" && selected?.tier === "light" && !selected.extraUsage && selected.efforts.includes("low"), selected),
-        check("task.selection: escolha automática light/low", task?.executor === "codex" && task?.selection?.adaptive && task.selection.tier === "light" && task.selection.effort === "low" && originOf(repo, task)?.model === "auto" && originOf(repo, task)?.effort === "auto", task?.selection),
+        check("catálogo atual: modelo escolhido é light (gpt-6-luna esperado)", catalog.exit === 0 && pc?.ok && !pc.stale && selected?.source === "discovered" && selected?.tier === "light" && !selected.extraUsage && !!q11Effort(selected), selected),
+        check("task.selection: escolha automática light (low; medium no luna)", task?.executor === "codex" && task?.selection?.adaptive && task.selection.tier === "light" && task.selection.effort === q11Effort(selected) && originOf(repo, task)?.model === "auto" && originOf(repo, task)?.effort === "auto", task?.selection),
         check("ponte: succeeded e npm test executado/aprovado", out?.state === "succeeded" && task?.verification?.acceptance?.length === 1 && task.verification.acceptance.every((a) => a.ran && a.passed && JSON.stringify(a.argv) === '["npm","test"]'), task?.verification?.acceptance ?? out?.outcome),
         check("só src/preco.js alterado; testes intactos", JSON.stringify(out?.filesChanged) === '["src/preco.js"]' && !out?.outOfScope?.length && sha256(join(repo, "tests/preco.test.js")) === testsBefore, out?.filesChanged),
         check("independente: npm test falhava antes e passa após a implementação", failedBefore && npmTest(repo) === 0),
-        check("rollout independente desta sessão/diretório: modelo selecionado e effort low", ro && ro.id === task?.native?.sessionId && ro.cwd === repo && ro.model === selected?.id && ro.effort === "low" && okProvider(ro.provider) && ro.originator === "codex_exec", ro),
+        // luna em low roda sem ferramentas no codex-cli 0.178.0; a seleção automática começa em medium (contorno da 0.7.1).
+        check("rollout independente desta sessão/diretório: modelo selecionado e effort aplicado (luna low vira medium)", ro && ro.id === task?.native?.sessionId && ro.cwd === repo && ro.model === selected?.id && ro.effort === q11Effort(selected) && okProvider(ro.provider) && ro.originator === "codex_exec", ro),
         check("rollout: IDs de resposta do servidor", ro?.responseIds.length > 0 && ro.responseIds.every((id) => /^resp_/.test(id)), ro?.responseIds),
         check("ponte confirma o mesmo modelo via rollout", selected && task?.model?.requested === selected.id && task.model.reported === selected.id && task.model.reportedVia === "codex-rollout", task?.model),
       ],

@@ -25,6 +25,8 @@ const KNOWN_ITEM_TYPES = new Set([
   "command_execution",
   "file_change",
   "mcp_tool_call",
+  // codex-cli 0.178.0: par started/completed em volta de cada ferramenta, só com id/type/tool (sem conteúdo).
+  "tool_call",
   "web_search",
   "todo_list",
   "plan_update",

@@ -60,6 +60,15 @@ describe("esforço suportado", () => {
   ] as [Tier, string[], boolean, string | null][]) {
     it(`${tier} ${efforts} escalada=${escalateToMax}`, () => assert.equal(selectEffort(tier, model("foo", { efforts }), { escalateToMax }), expected));
   }
+  it("gpt-6-luna nunca recebe low automático (codex-cli 0.178.0 roda luna/low sem ferramentas)", () => {
+    assert.equal(selectEffort("light", model("gpt-6-luna", { efforts: ["low", "medium", "high"] })), "medium");
+    assert.equal(selectEffort("light", model("gpt-6-luna", { efforts: ["low", "high"] })), "high");
+    assert.equal(selectEffort("light", model("gpt-6-luna", { efforts: ["low"] })), null);
+    assert.equal(selectEffort("light", model("gpt-6-lunar", { efforts: ["low", "medium"] })), "low");
+    // id do fornecedor só no alias (parseCodexAppServerModels com model != id): mesma família do tierOf.
+    assert.equal(selectEffort("light", model("codex-current", { aliases: ["gpt-6-luna"], efforts: ["low", "medium"] })), "medium");
+    assert.equal(selectEffort("light", model("codex-current", { displayName: "GPT-6 Luna", efforts: ["low", "medium"] })), "medium");
+  });
 });
 
 it("rodada 14: preço genérico de API não é uso extra; créditos explícitos e [1m] são", async () => {

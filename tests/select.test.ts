@@ -12,12 +12,18 @@ const evidence = (model: string, successRate: number, score = successRate): Cand
 });
 describe("seleção adaptativa I5/I8", () => {
   for (const [provider, tier, model, effort] of [
-    ["claude", "light", "claude-haiku-4-5-20251001", null], ["codex", "light", "gpt-6-luna", "low"],
+    ["claude", "light", "claude-haiku-4-5-20251001", null], ["codex", "light", "gpt-6-luna", "medium"],
     ["claude", "standard", "claude-sonnet-5-5", "medium"], ["codex", "standard", "gpt-6.1-sol", "medium"],
     ["claude", "deep", "claude-opus-5-5", "high"], ["codex", "deep", "gpt-6-astra", "high"],
   ] as const) it(`${provider}/${tier}`, () => {
     const result = selectModel(adaptiveCatalog, DEFAULT_CONFIG, provider, tier, { candidates: [], floor: tier });
     assert.equal(result?.model, model); assert.equal(result?.effort, effort);
+  });
+  it("luna sem esforço >= medium anunciado não é escolhido (low roda sem ferramentas no codex-cli 0.178.0)", () => {
+    const catalog = structuredClone(adaptiveCatalog);
+    catalog.providers.codex.models.find((m) => m.id === "gpt-6-luna")!.efforts = ["low"];
+    const r = selectModel(catalog, DEFAULT_CONFIG, "codex", "light", { candidates: [], floor: "light" });
+    assert.ok(r); assert.notEqual(r.model, "gpt-6-luna"); assert.ok(r.effort);
   });
   it("sem recomendação, versão mais nova da família vence", () => {
     const catalog = structuredClone(adaptiveCatalog);

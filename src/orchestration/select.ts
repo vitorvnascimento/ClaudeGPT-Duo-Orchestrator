@@ -1,5 +1,5 @@
 import { findModel, isAgyPlanner, type Capability, type Catalog, type ModelInfo } from "../adapters/catalog.js";
-import { EFFORTS, compareModelVersions, extraUsage, selectEffort, tierOf, type Effort, type Tier } from "../adapters/tiers.js";
+import { EFFORTS, compareModelVersions, extraUsage, isLuna, selectEffort, tierOf, type Effort, type Tier } from "../adapters/tiers.js";
 import type { DuoConfig, Provider } from "../config.js";
 import { TIERS, tierRank } from "./complexity.js";
 import type { CandidateEval } from "./router.js";
@@ -55,7 +55,9 @@ export function selectModel(catalog: Catalog | null, cfg: DuoConfig, executor: P
   const pc = catalog?.providers[executor];
   if (!pc?.ok || pc.stale || !pc.models.length) return null;
   const ev = (m: ModelInfo) => ctx.candidates.find((c) => c.executor === executor && c.model === m.id);
-  const eligible = pc.models.filter((m) => ev(m)?.available !== false && !(ctx.writes && executor === "gemini" && isAgyPlanner(m.id)) && confirmFloor({
+  // Luna sem esforço >= medium anunciado cairia no low padrão da CLI, que roda sem ferramentas no codex-cli 0.178.0.
+  const lunaBlocked = (m: ModelInfo) => isLuna(m) && !selectEffort(tierOf(m, cfg).tier, m, { minimum: ctx.minimumEffort });
+  const eligible = pc.models.filter((m) => ev(m)?.available !== false && !lunaBlocked(m) && !(ctx.writes && executor === "gemini" && isAgyPlanner(m.id)) && confirmFloor({
     catalog, cfg, executor, model: m.id, floor: ctx.floor, needs: ctx.needs, automatic: true,
     effort: selectEffort(tierOf(m, cfg).tier, m, { minimum: ctx.minimumEffort }), minimumEffort: ctx.minimumEffort,
   }).ok);

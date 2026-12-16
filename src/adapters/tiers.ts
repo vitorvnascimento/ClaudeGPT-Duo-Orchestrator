@@ -45,8 +45,14 @@ export function extraUsage(model: ModelInfo): boolean {
   return /\[1m\]$/i.test(model.id) || /usage credits|extra usage|uso extra|cr[eé]ditos de uso/i.test(model.description);
 }
 
+// Mesmas entradas do tierOf (id, aliases, displayName): o catálogo pode guardar o id do fornecedor só como alias.
+export const isLuna = (m: Pick<ModelInfo, "id" | "aliases" | "displayName">) =>
+  [m.id, ...m.aliases, m.displayName].some((name) => /(?:^|[^a-z0-9])luna(?:$|[^a-z0-9])/i.test(name));
+
 export function selectEffort(tier: Tier, model: ModelInfo, opts: { escalateToMax?: boolean; minimum?: Effort } = {}): Effort | null {
   const desired = opts.escalateToMax ? "xhigh" : ({ light: "low", standard: "medium", deep: "high" } as const)[tier];
-  const floor = Math.max(EFFORTS.indexOf(desired), opts.minimum ? EFFORTS.indexOf(opts.minimum) : 0);
+  // codex-cli 0.178.0 roda gpt-6-luna em low sem ferramentas; a escolha automática começa em medium (gate 0.7.1).
+  const lunaFloor = isLuna(model) ? EFFORTS.indexOf("medium") : 0;
+  const floor = Math.max(EFFORTS.indexOf(desired), lunaFloor, opts.minimum ? EFFORTS.indexOf(opts.minimum) : 0);
   return EFFORTS.slice(floor).find((effort) => model.efforts.includes(effort)) ?? null;
 }

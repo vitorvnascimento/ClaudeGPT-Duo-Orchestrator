@@ -8,13 +8,13 @@
   <img src="docs/assets/hero.svg" alt="Duo Orchestrator: Claude Code, Codex e Gemini por uma ponte que confere tudo" width="100%">
 </p>
 
-# ClaudeGPT - Duo Orchestrator by Fusic
+# Duo Orchestrator by Fusic
 
 **Claude Code, Codex e Gemini trabalham na mesma tarefa, e cada parte vai para o modelo que faz melhor. Tudo roda no seu computador, pelas CLIs oficiais e pelas assinaturas que você já tem.**
 
 | Última versão | Licença | Roda em | Dependências em execução |
 | --- | --- | --- | --- |
-| [v0.7.1](https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/tag/v0.7.1) | [MIT](LICENSE) | macOS e Windows (Linux não testado) | nenhuma |
+| [v0.7.1](https://github.com/vitorvnascimento/duo-orchestrator/releases/tag/v0.7.1) | [MIT](LICENSE) | macOS e Windows (Linux não testado) | nenhuma |
 
 ## O que ele faz
 
@@ -100,7 +100,7 @@ As extensões do VS Code não colocam as CLIs no PATH, então instale as CLIs me
 **Opção 1: clonar e linkar** (recomendada, fácil de atualizar)
 
 ```bash
-git clone https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator.git duo-orchestrator
+git clone https://github.com/vitorvnascimento/duo-orchestrator.git duo-orchestrator
 cd duo-orchestrator
 npm ci
 npm run build
@@ -113,7 +113,7 @@ Para atualizar, rode de novo `git pull`, `npm ci`, `npm run build` e `npm link` 
 **Opção 2: pacote da release** (sem compilar)
 
 ```bash
-npm install -g https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/download/v0.7.1/duo-orchestrator-0.7.1.tgz
+npm install -g https://github.com/vitorvnascimento/duo-orchestrator/releases/download/v0.7.1/duo-orchestrator-0.7.1.tgz
 duo --version
 ```
 

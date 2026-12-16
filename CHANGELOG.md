@@ -1,6 +1,18 @@
-# Changelog — ClaudeGPT - Duo Orchestrator by Fusic
+# Changelog — Duo Orchestrator by Fusic
 
 **English** · [Português](#português)
+
+## Unreleased
+
+### English
+
+- The project is now called **Duo Orchestrator by Fusic** (it now covers Gemini too) and the repository moved to `vitorvnascimento/duo-orchestrator`. GitHub redirects the old address, and the update notice finds the repository by its numeric ID, so existing installs keep receiving updates.
+- New README in English, Portuguese and Spanish, with language buttons and illustrations; the previous long README is now `docs/guide.md`.
+
+### Português
+
+- O projeto agora se chama **Duo Orchestrator by Fusic** (passou a incluir o Gemini) e o repositório mudou para `vitorvnascimento/duo-orchestrator`. O GitHub redireciona o endereço antigo, e o aviso de atualização encontra o repositório pelo ID numérico, então as instalações existentes continuam recebendo atualizações.
+- README novo em inglês, português e espanhol, com botões de idioma e ilustrações; o README longo anterior agora é o `docs/guide.md`.
 
 ## 0.7.1 — 2026-12-16
 

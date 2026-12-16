@@ -27,7 +27,7 @@ import { applyInit, planInit, previewDiff } from "./init.js";
 import { spawnSync } from "node:child_process";
 import { acquireUpdateCheck, checkForUpdatesInBackground, compareVersions, currentVersion, globalPrefix, installerEnv, installProblem, npmCommand, refreshUpdateCache, releaseUpdateCheck, updateCheckDisabled, updatePlan, UPDATE_REPO } from "../update.js";
 
-const HELP = `duo — ClaudeGPT - Duo Orchestrator by Fusic: ponte local entre Codex e Claude Code (CLIs oficiais, assinatura individual)
+const HELP = `duo — Duo Orchestrator by Fusic: ponte local entre Codex e Claude Code (CLIs oficiais, assinatura individual)
 
 Uso:
   duo doctor [--json]                         diagnóstico sem inferência

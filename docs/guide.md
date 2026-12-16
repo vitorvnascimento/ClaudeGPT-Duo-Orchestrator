@@ -1,4 +1,4 @@
-# ClaudeGPT - Duo Orchestrator by Fusic: full guide
+# Duo Orchestrator by Fusic: full guide
 
 > Full reference guide (English, then Portuguese). For the short overview in English, Portuguese or Spanish, see the [README](../README.md).
 
@@ -7,7 +7,7 @@
 
 **Claude Code and Codex working together in your VS Code, each part of the task handled by the model best suited to it, using the official CLIs and your own subscriptions.**
 
-**ClaudeGPT - Duo Orchestrator by Fusic** (`duo-orchestrator`) is a local bridge that lets **Claude Code** and **OpenAI Codex** work together through their official CLIs and your own subscriptions (no API keys; optional user-authorized loopback proxy). You talk normally to Claude Code (or Codex). When a task has different parts, such as code and an illustration, the agent you opened (the **brain**) uses the `duo-delegate` skill to send each part to the best available model in your connected accounts: Opus 5.5 for code and GPT-6-Astra for art, for example. The `duo` bridge runs the executor's CLI and **independently verifies the result** (changed files, scope, diffs, acceptance tests and valid images) before returning it to the brain. It records which model actually ran, reading Codex's own session log. Install with `git clone … && npm ci && npm run build && npm link` (or the release `.tgz`), run `duo init --apply` inside a Git project, and use `/duo-delegate` in Claude Code or `$duo-delegate` in Codex. Documentation is available in English and Portuguese.
+**Duo Orchestrator by Fusic** (`duo-orchestrator`) is a local bridge that lets **Claude Code** and **OpenAI Codex** work together through their official CLIs and your own subscriptions (no API keys; optional user-authorized loopback proxy). You talk normally to Claude Code (or Codex). When a task has different parts, such as code and an illustration, the agent you opened (the **brain**) uses the `duo-delegate` skill to send each part to the best available model in your connected accounts: Opus 5.5 for code and GPT-6-Astra for art, for example. The `duo` bridge runs the executor's CLI and **independently verifies the result** (changed files, scope, diffs, acceptance tests and valid images) before returning it to the brain. It records which model actually ran, reading Codex's own session log. Install with `git clone … && npm ci && npm run build && npm link` (or the release `.tgz`), run `duo init --apply` inside a Git project, and use `/duo-delegate` in Claude Code or `$duo-delegate` in Codex. Documentation is available in English and Portuguese.
 
 ```text
 You: "/duo-delegate build the home page and a robot illustration at assets/robo.png"
@@ -48,7 +48,7 @@ You can use just one of the two accounts, but the project's goal is to combine b
 **Option 1 — clone and link (recommended; easy to update):**
 
 ```bash
-git clone https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator.git duo-orchestrator
+git clone https://github.com/vitorvnascimento/duo-orchestrator.git duo-orchestrator
 cd duo-orchestrator
 npm ci          # install development dependencies
 npm run build   # compile explicitly, even if prepare was blocked
@@ -73,14 +73,14 @@ Recent npm versions may block automatic install scripts, including `prepare` in 
 These downloads install **v0.7.1**, the latest published version.
 
 ```bash
-npm install -g https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/download/v0.7.1/duo-orchestrator-0.7.1.tgz
+npm install -g https://github.com/vitorvnascimento/duo-orchestrator/releases/download/v0.7.1/duo-orchestrator-0.7.1.tgz
 duo --version
 ```
 
 Or download with the GitHub CLI and install the local file:
 
 ```bash
-gh release download v0.7.1 -R vitorvnascimento/ClaudeGPT-Duo-Orchestrator -p "*.tgz"
+gh release download v0.7.1 -R vitorvnascimento/duo-orchestrator -p "*.tgz"
 npm install -g ./duo-orchestrator-0.7.1.tgz
 ```
 
@@ -91,7 +91,7 @@ Without `npm link` or a global installation, use `node /caminho/duo-orchestrator
 `duo` notifies you when a new version is released: at most once a day, in the background, it checks this repository's latest public GitHub release and, if a newer version exists, prints a terminal message (stderr, without interfering with `--json` output):
 
 ```text
-duo: nova versão 0.7.1 disponível (instalada: 0.7.0). Novidades: https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/tag/v0.7.1
+duo: nova versão 0.7.1 disponível (instalada: 0.7.0). Novidades: https://github.com/vitorvnascimento/duo-orchestrator/releases/tag/v0.7.1
      Atualize com: duo update --apply   (desligar aviso: DUO_NO_UPDATE_CHECK=1)
 ```
 
@@ -100,7 +100,7 @@ duo: nova versão 0.7.1 disponível (instalada: 0.7.0). Novidades: https://githu
 - It does not check inside executors, in CI, in the Codex sandbox or with `DUO_NO_UPDATE_CHECK=1`.
 - Only the maintainer publishes releases; the repository is public for reading and use.
 
-> `npm install -g github:vitorvnascimento/ClaudeGPT-Duo-Orchestrator` is **not** recommended: installing directly from GitHub depends on automatic preparation of a package that requires compilation. Use the explicit build above or the published release package.
+> `npm install -g github:vitorvnascimento/duo-orchestrator` is **not** recommended: installing directly from GitHub depends on automatic preparation of a package that requires compilation. Use the explicit build above or the published release package.
 
 ## First use (5 minutes)
 
@@ -173,7 +173,7 @@ Tips:
 
 **Supported since 0.6.1, with every executor since 0.6.4.** Claude Code, Codex and Gemini run as executors on Windows, and Claude or Codex as the brain. On 2026-12-05, real delegations Claude -> Codex, Claude -> Gemini (followed by `duo apply`) and Codex -> Claude all `succeeded` on a Windows PC, and `npm test` passed with 0 failures (1219 pass, 168 skipped; mostly macOS-only tests, not exercised there). On 2026-12-15 (0.7.0), `npm test` passed there with 0 failures (1290 pass, 186 skipped) and a Claude brain delegated an image to Gemini and applied it. Gemini details are in [Gemini executor](#gemini-executor-opt-in).
 
-- **Update:** with a global npm install, `duo update --apply` (0.6.2 or newer). On 0.6.1 or older, once by hand: `npm install -g --ignore-scripts https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/download/v0.7.1/duo-orchestrator-0.7.1.tgz`. A clone updates with the Option 1 commands.
+- **Update:** with a global npm install, `duo update --apply` (0.6.2 or newer). On 0.6.1 or older, once by hand: `npm install -g --ignore-scripts https://github.com/vitorvnascimento/duo-orchestrator/releases/download/v0.7.1/duo-orchestrator-0.7.1.tgz`. A clone updates with the Option 1 commands.
 - **Claude executor (fixed in 0.6.4):** Claude Code compares Windows paths in POSIX form, so the duo writes its permission rules as `//c/Users/...`. Before 0.6.4 the Claude executor could not write anything on Windows.
 - **Your user hooks also run in the Claude executor** (it loads only user settings). A hook in `~/.claude/settings.json` that blocks writes or commands makes the delegation fail; a hook that only rejects the first attempt does not, because the executor retries.
 
@@ -541,7 +541,7 @@ Você pode usar só uma das duas contas, mas o objetivo do projeto é combinar a
 **Opção 1 — clonar e linkar (recomendado; fácil de atualizar):**
 
 ```bash
-git clone https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator.git duo-orchestrator
+git clone https://github.com/vitorvnascimento/duo-orchestrator.git duo-orchestrator
 cd duo-orchestrator
 npm ci          # instala as dependências de desenvolvimento
 npm run build   # compila explicitamente, mesmo se prepare foi bloqueado
@@ -566,14 +566,14 @@ Versões recentes do npm podem bloquear scripts automáticos de instalação, in
 Estes downloads instalam a **v0.7.1**, a última versão publicada.
 
 ```bash
-npm install -g https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/download/v0.7.1/duo-orchestrator-0.7.1.tgz
+npm install -g https://github.com/vitorvnascimento/duo-orchestrator/releases/download/v0.7.1/duo-orchestrator-0.7.1.tgz
 duo --version
 ```
 
 Ou baixe com o GitHub CLI e instale o arquivo local:
 
 ```bash
-gh release download v0.7.1 -R vitorvnascimento/ClaudeGPT-Duo-Orchestrator -p "*.tgz"
+gh release download v0.7.1 -R vitorvnascimento/duo-orchestrator -p "*.tgz"
 npm install -g ./duo-orchestrator-0.7.1.tgz
 ```
 
@@ -584,7 +584,7 @@ Sem `npm link` ou instalação global, use `node /caminho/duo-orchestrator/dist/
 O `duo` avisa quando sai uma versão nova: no máximo uma vez por dia, em segundo plano, ele consulta a última release pública deste repositório no GitHub e, se houver versão mais nova, mostra no terminal (stderr, sem atrapalhar saídas `--json`):
 
 ```text
-duo: nova versão 0.7.1 disponível (instalada: 0.7.0). Novidades: https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/tag/v0.7.1
+duo: nova versão 0.7.1 disponível (instalada: 0.7.0). Novidades: https://github.com/vitorvnascimento/duo-orchestrator/releases/tag/v0.7.1
      Atualize com: duo update --apply   (desligar aviso: DUO_NO_UPDATE_CHECK=1)
 ```
 
@@ -593,7 +593,7 @@ duo: nova versão 0.7.1 disponível (instalada: 0.7.0). Novidades: https://githu
 - Não consulta dentro dos executores, em CI, no sandbox do Codex nem com `DUO_NO_UPDATE_CHECK=1`.
 - Só o mantenedor publica releases; o repositório é público para leitura e uso.
 
-> `npm install -g github:vitorvnascimento/ClaudeGPT-Duo-Orchestrator` **não** é recomendado: instalar direto do GitHub depende da preparação automática de um pacote que precisa compilar. Use a compilação explícita acima ou o pacote da release publicada.
+> `npm install -g github:vitorvnascimento/duo-orchestrator` **não** é recomendado: instalar direto do GitHub depende da preparação automática de um pacote que precisa compilar. Use a compilação explícita acima ou o pacote da release publicada.
 
 ## Primeiro uso (5 minutos)
 
@@ -666,7 +666,7 @@ Dicas:
 
 **Com suporte desde a 0.6.1, e com todos os executores desde a 0.6.4.** Claude Code, Codex e Gemini rodam como executores no Windows, e Claude ou Codex como cérebro. Em 05/12/2026, as delegações reais Claude -> Codex, Claude -> Gemini (seguida de `duo apply`) e Codex -> Claude deram `succeeded` num PC com Windows, e o `npm test` passou com 0 falhas (1219 aprovados, 168 pulados; a maioria testes só do macOS, não exercitados lá). Em 15/12/2026 (0.7.0), o `npm test` passou lá com 0 falhas (1290 aprovados, 186 pulados) e um cérebro Claude delegou uma imagem ao Gemini e a integrou. Os detalhes do Gemini estão em [Executor Gemini](#executor-gemini-opcional).
 
-- **Atualizar:** com instalação global do npm, `duo update --apply` (0.6.2 ou mais nova). Na 0.6.1 ou anterior, uma vez à mão: `npm install -g --ignore-scripts https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator/releases/download/v0.7.1/duo-orchestrator-0.7.1.tgz`. Um clone se atualiza com os comandos da Opção 1.
+- **Atualizar:** com instalação global do npm, `duo update --apply` (0.6.2 ou mais nova). Na 0.6.1 ou anterior, uma vez à mão: `npm install -g --ignore-scripts https://github.com/vitorvnascimento/duo-orchestrator/releases/download/v0.7.1/duo-orchestrator-0.7.1.tgz`. Um clone se atualiza com os comandos da Opção 1.
 - **Executor Claude (corrigido na 0.6.4):** o Claude Code compara caminhos do Windows na forma POSIX, então o duo escreve as regras de permissão como `//c/Users/...`. Antes da 0.6.4 o executor Claude não conseguia gravar nada no Windows.
 - **Os seus hooks de usuário também rodam no executor Claude** (ele carrega só as configurações do usuário). Um hook em `~/.claude/settings.json` que bloqueia gravações ou comandos faz a delegação falhar; um hook que só recusa a primeira tentativa não faz, porque o executor tenta de novo.
 

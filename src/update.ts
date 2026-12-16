@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, posix, win32 } from "node:path";
 import { cliEntry, packageRoot } from "./paths.js";
 
-export const UPDATE_REPO = "vitorvnascimento/ClaudeGPT-Duo-Orchestrator";
+export const UPDATE_REPO = "vitorvnascimento/duo-orchestrator";
 /** ID numérico do repositório no GitHub: não muda com renomeação (o nome antigo responde 301, que a consulta recusa). */
 export const UPDATE_REPO_ID = 1389886707;
 const UPDATE_OWNER = "vitorvnascimento";

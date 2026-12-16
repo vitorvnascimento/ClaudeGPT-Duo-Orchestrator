@@ -5,7 +5,7 @@
 <rect width="1280" height="420" rx="20" fill="#142338"/><rect width="1280" height="420" rx="20" fill="url(#g)"/>
 <text x="64" y="112" class="m" font-size="18" font-weight="400" fill="#9AABC4" text-anchor="start">duo-orchestrator</text>
 <text x="60" y="182" class="s" font-size="66" font-weight="700" fill="#EAF0F8" text-anchor="start">Duo Orchestrator</text>
-<text x="64" y="222" class="s" font-size="22" font-weight="400" fill="#9AABC4" text-anchor="start">ClaudeGPT · by Fusic</text>
+<text x="64" y="222" class="s" font-size="22" font-weight="400" fill="#9AABC4" text-anchor="start">by Fusic</text>
 <rect x="64" y="270" width="470" height="52" rx="12" fill="#0F1C2E" stroke="#2F4566"/>
 <text x="86" y="303" class="m" font-size="18" font-weight="400" fill="#3CCBD6" text-anchor="start">$ duo delegate --request task.json</text>
 <text x="64" y="366" class="s" font-size="17" font-weight="400" fill="#9AABC4" text-anchor="start">Claude Code  +  Codex  +  Gemini</text>

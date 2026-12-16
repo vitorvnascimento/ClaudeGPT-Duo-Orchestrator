@@ -27,7 +27,7 @@ import {
 } from "../src/update.js";
 import { CLI } from "./helpers.js";
 
-const REPO = "https://github.com/vitorvnascimento/ClaudeGPT-Duo-Orchestrator";
+const REPO = "https://github.com/vitorvnascimento/duo-orchestrator";
 const release = (version: string, extra: Record<string, unknown> = {}) => ({
   tag_name: `v${version}`,
   draft: false,

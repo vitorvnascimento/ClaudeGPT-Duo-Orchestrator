@@ -33,7 +33,7 @@ function hero() {
   return svg(W, H, `${panel(W, H)}
 ${text(64, 112, "duo-orchestrator", { size: 18, fill: C.muted, cls: "m" })}
 ${text(60, 182, "Duo Orchestrator", { size: 66, weight: 700 })}
-${text(64, 222, "ClaudeGPT · by Fusic", { size: 22, fill: C.muted })}
+${text(64, 222, "by Fusic", { size: 22, fill: C.muted })}
 <rect x="64" y="270" width="470" height="52" rx="12" fill="#0F1C2E" stroke="${C.line}"/>
 ${text(86, 303, "$ duo delegate --request task.json", { size: 18, fill: C.codex, cls: "m" })}
 ${text(64, 366, "Claude Code  +  Codex  +  Gemini", { size: 17, fill: C.muted })}

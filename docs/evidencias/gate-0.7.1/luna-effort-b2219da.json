@@ -1,0 +1,105 @@
+[
+  {
+    "direction": "claude-codex-auto-light",
+    "applyExit": null,
+    "pass": true,
+    "exit": 0,
+    "seconds": 46,
+    "tasks": [
+      {
+        "executor": "codex",
+        "state": "succeeded",
+        "model": {
+          "requested": "gpt-6-luna",
+          "reported": "gpt-6-luna",
+          "reportedSource": "native",
+          "reportedVia": "codex-rollout"
+        },
+        "effort": {
+          "requested": "medium"
+        },
+        "selection": {
+          "adaptive": true,
+          "tier": "light",
+          "complexitySignals": [
+            "kind=implement",
+            "risk=low",
+            "arquivos=1; diretórios=0",
+            "critérios=2; comandos de aceite=1"
+          ],
+          "model": "gpt-6-luna",
+          "effort": "medium",
+          "reason": [
+            "nível-alvo=light; piso=light",
+            "selecionado gpt-6-luna: evidência > recomendado pelo fornecedor > versão da família"
+          ],
+          "chainId": "task-20261216183833-45f319",
+          "attempt": 1,
+          "attemptOf": null,
+          "chainRoot": "task-20261216183833-45f319"
+        },
+        "sessionId": "01a28026-5d37-7540-bb53-fe78ff8d18c1",
+        "limitations": [
+          "aviso do codex: Codex is ignoring 2 unrecognized configuration settings. Check for typos or deprecated settings.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `computer_use.windows.always_allowed_app_ids` is ignored.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `features.rmcp_client` is ignored.",
+          "aviso do codex: Exceeded skills context budget. All skill descriptions were removed and 170 additional skills were not included in the model-visible skills list."
+        ],
+        "taskId": "task-20261216183833-45f319"
+      }
+    ],
+    "changed": [
+      "M src/math.mjs"
+    ],
+    "independentCheckExit": 0
+  },
+  {
+    "direction": "claude-codex-luna-adaptive",
+    "applyExit": null,
+    "pass": true,
+    "exit": 0,
+    "seconds": 44,
+    "tasks": [
+      {
+        "executor": "codex",
+        "state": "succeeded",
+        "model": {
+          "requested": "gpt-6-luna",
+          "reported": "gpt-6-luna",
+          "reportedSource": "native",
+          "reportedVia": "codex-rollout"
+        },
+        "effort": {
+          "requested": "medium"
+        },
+        "selection": {
+          "adaptive": true,
+          "tier": "light",
+          "complexitySignals": [
+            "kind=implement",
+            "risk=low",
+            "arquivos=1; diretórios=0",
+            "critérios=2; comandos de aceite=1"
+          ],
+          "model": "gpt-6-luna",
+          "effort": "medium",
+          "reason": [
+            "model explícito preservado"
+          ],
+          "chainId": "task-20261216183919-67afad",
+          "attempt": 1,
+          "attemptOf": null,
+          "chainRoot": "task-20261216183919-67afad"
+        },
+        "sessionId": "01a28027-0bfe-7432-aa9a-05fb8704bb2b",
+        "limitations": [
+          "aviso do codex: Codex is ignoring 2 unrecognized configuration settings. Check for typos or deprecated settings.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `computer_use.windows.always_allowed_app_ids` is ignored.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `features.rmcp_client` is ignored.",
+          "aviso do codex: Exceeded skills context budget. All skill descriptions were removed and 170 additional skills were not included in the model-visible skills list."
+        ],
+        "taskId": "task-20261216183919-67afad"
+      }
+    ],
+    "changed": [
+      "M src/math.mjs"
+    ],
+    "independentCheckExit": 0
+  }
+]

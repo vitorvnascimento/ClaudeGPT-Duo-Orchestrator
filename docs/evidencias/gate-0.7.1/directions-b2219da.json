@@ -1,0 +1,172 @@
+[
+  {
+    "direction": "claude-codex",
+    "applyExit": null,
+    "pass": true,
+    "exit": 0,
+    "seconds": 39,
+    "tasks": [
+      {
+        "executor": "codex",
+        "state": "succeeded",
+        "model": {
+          "requested": null,
+          "reported": "gpt-6.2-sol",
+          "reportedSource": "native",
+          "reportedVia": "codex-rollout"
+        },
+        "effort": {
+          "requested": null
+        },
+        "sessionId": "01a28006-8d76-77e1-8bfb-58f70aae1da8",
+        "limitations": [
+          "aviso do codex: Codex is ignoring 2 unrecognized configuration settings. Check for typos or deprecated settings.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `computer_use.windows.always_allowed_app_ids` is ignored.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `features.rmcp_client` is ignored."
+        ],
+        "taskId": "task-20261216180353-a6e6d4"
+      }
+    ],
+    "changed": [
+      "M src/math.mjs"
+    ],
+    "independentCheckExit": 0
+  },
+  {
+    "direction": "claude-gemini",
+    "applyExit": 0,
+    "pass": true,
+    "exit": 0,
+    "seconds": 49,
+    "tasks": [
+      {
+        "executor": "gemini",
+        "state": "succeeded",
+        "model": {
+          "requested": "gemini-4-neon-medium",
+          "reported": "gemini-4-neon-medium",
+          "reportedSource": "native"
+        },
+        "effort": {
+          "requested": null
+        },
+        "sessionId": "d9c72f1f-6211-4b12-96a4-e39d20031d08",
+        "limitations": [],
+        "taskId": "task-20261216180432-430f55"
+      }
+    ],
+    "changed": [
+      "M src/math.mjs"
+    ],
+    "independentCheckExit": 0
+  },
+  {
+    "direction": "codex-claude",
+    "applyExit": null,
+    "pass": true,
+    "exit": 0,
+    "seconds": 41,
+    "tasks": [
+      {
+        "executor": "claude",
+        "state": "succeeded",
+        "model": {
+          "requested": "claude-opus-5-5",
+          "reported": "claude-opus-5-5",
+          "reportedSource": "native"
+        },
+        "effort": {
+          "requested": null
+        },
+        "sessionId": "4afdf4b9-cf6a-4228-a9ce-0e78c8b3f141",
+        "limitations": [],
+        "taskId": "task-20261216180523-3c432d"
+      }
+    ],
+    "changed": [
+      "M src/math.mjs"
+    ],
+    "independentCheckExit": 0
+  },
+  {
+    "direction": "claude-codex-luna",
+    "applyExit": null,
+    "pass": true,
+    "exit": 0,
+    "seconds": 50,
+    "tasks": [
+      {
+        "executor": "codex",
+        "state": "succeeded",
+        "model": {
+          "requested": "gpt-6-luna",
+          "reported": "gpt-6-luna",
+          "reportedSource": "native",
+          "reportedVia": "codex-rollout"
+        },
+        "effort": {
+          "requested": null
+        },
+        "sessionId": "01a28008-b97a-7ce0-94f4-de63c98acce4",
+        "limitations": [
+          "aviso do codex: Codex is ignoring 2 unrecognized configuration settings. Check for typos or deprecated settings.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `computer_use.windows.always_allowed_app_ids` is ignored.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `features.rmcp_client` is ignored.",
+          "aviso do codex: Exceeded skills context budget. All skill descriptions were removed and 170 additional skills were not included in the model-visible skills list."
+        ],
+        "taskId": "task-20261216180606-2b960f"
+      }
+    ],
+    "changed": [
+      "M src/math.mjs"
+    ],
+    "independentCheckExit": 0
+  },
+  {
+    "direction": "claude-codex-auto",
+    "applyExit": null,
+    "pass": true,
+    "exit": 0,
+    "seconds": 33,
+    "tasks": [
+      {
+        "executor": "codex",
+        "state": "succeeded",
+        "model": {
+          "requested": "gpt-6.2-sol",
+          "reported": "gpt-6.2-sol",
+          "reportedSource": "native",
+          "reportedVia": "codex-rollout"
+        },
+        "effort": {
+          "requested": "medium"
+        },
+        "selection": {
+          "adaptive": true,
+          "tier": "standard",
+          "complexitySignals": [
+            "kind=implement",
+            "risk=medium",
+            "arquivos=1; diretórios=0",
+            "critérios=2; comandos de aceite=1"
+          ],
+          "model": "gpt-6.2-sol",
+          "effort": "medium",
+          "reason": [
+            "nível-alvo=standard; piso=standard",
+            "selecionado gpt-6.2-sol: evidência > recomendado pelo fornecedor > versão da família"
+          ],
+          "chainId": "task-20261216180656-072d55",
+          "attempt": 1,
+          "attemptOf": null,
+          "chainRoot": "task-20261216180656-072d55"
+        },
+        "sessionId": "01a28009-5f16-7791-945e-c3e882747877",
+        "limitations": [
+          "aviso do codex: Codex is ignoring 2 unrecognized configuration settings. Check for typos or deprecated settings.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `computer_use.windows.always_allowed_app_ids` is ignored.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `features.rmcp_client` is ignored."
+        ],
+        "taskId": "task-20261216180656-072d55"
+      }
+    ],
+    "changed": [
+      "M src/math.mjs"
+    ],
+    "independentCheckExit": 0
+  }
+]

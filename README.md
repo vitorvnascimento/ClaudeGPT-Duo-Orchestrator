@@ -17,7 +17,7 @@ Claude (Opus 5.5, brain)  ── writes the HTML/CSS
                                   effective model gpt-6-astra (from Codex's own session log)
 ```
 
-> **Status (December 16, 2026):** **v0.7.1 is the latest public release.** New in 0.7.1: compatibility with Codex CLI 0.178.0, which runs `gpt-6-luna` at effort `low` without tools; automatic Luna effort now starts at `medium`, and the new `tool_call` stream item is recognized. Tested on macOS with Claude Code 2.1.348, Codex CLI 0.178.0 and `agy` 1.5.31; Gemini images (since 0.7.0) need `agy` 1.5.30 or 1.5.31. Release gate on macOS: offline suite 1537 tests, 0 fail, on the final code; quality 100/100 across two runs and real E2E 17/17, with the selection items rerun on the final code; a real computer-use task with Codex CLI 0.178.0. On Windows the 0.7.0 code passed `npm test` and real delegations in all three directions with Codex CLI 0.178.0 ([CHANGELOG.md](CHANGELOG.md), [docs/evidencias/](docs/evidencias/)). Linux remains untested.
+> **Status (December 16, 2026):** **v0.7.1 is the latest public release.** New in 0.7.1: compatibility with Codex CLI 0.178.0, which runs `gpt-6-luna` at effort `low` without tools; automatic Luna effort now starts at `medium`, and the new `tool_call` stream item is recognized. Tested on macOS with Claude Code 2.1.348, Codex CLI 0.178.0 and `agy` 1.5.31; Gemini images (since 0.7.0) need `agy` 1.5.30 or 1.5.31. Release gate on macOS: offline suite 1537 tests, 0 fail, on the final code; quality 100/100 across two runs and real E2E 17/17, with the selection items rerun on the final code; a real computer-use task with Codex CLI 0.178.0. On Windows the release commit passed `npm test` (0 fail), real delegations in all three directions and the Gemini battery 35/36 (manual F5 not rerun) ([CHANGELOG.md](CHANGELOG.md), [docs/evidencias/](docs/evidencias/)). Linux remains untested.
 
 ## What the project is and is not
 
@@ -36,7 +36,7 @@ Claude (Opus 5.5, brain)  ── writes the HTML/CSS
 | **Claude Code CLI 2.1.280+** with a Pro/Max subscription | `npm install -g @anthropic-ai/claude-code`, then `claude` and `/login`. Already installed? `claude update` |
 | **Codex CLI** with a ChatGPT account (Plus/Pro) | `npm install -g @openai/codex`, then `codex login` |
 
-VS Code extensions do not put the CLIs on PATH: install the CLIs even if you already use the extensions. Check with `claude --version` and `codex --version`. Last tested on 2026-12-16 with Claude Code 2.1.348 and Codex CLI 0.178.0 on macOS; Windows with Codex CLI 0.178.0.
+VS Code extensions do not put the CLIs on PATH: install the CLIs even if you already use the extensions. Check with `claude --version` and `codex --version`. Last tested on 2026-12-16 with Claude Code 2.1.348 and Codex CLI 0.178.0, on macOS and Windows.
 
 You can use just one of the two accounts, but the project's goal is to combine both.
 
@@ -427,7 +427,7 @@ Every persisted file undergoes secret redaction. Reasoning text (`reasoning` in 
 | Historical native brain using the skill | **Validated in headless mode**: `claude -p "/duo-delegate …"` → Codex and `codex exec "$duo-delegate …"` → Claude, both `succeeded`; also covered by the v0.4.0 gate (T10, T11, Q7) |
 | Historical v0.3.1 real-executor quota/scope-violation scenarios | **Not exercised in that validation**: real executors respected scope and quota did not run out; both cases had offline coverage |
 | VS Code extensions (interactive panel) | **Not exercised**: brains ran through CLIs in headless mode; skills and commands are the same, but interactive approvals were not tested |
-| Windows | `npm test` 0 fail (1290 pass, 186 skipped) and real delegations in all three directions `succeeded` on the 0.7.0 code with Codex CLI 0.178.0 (2026-12-16); `npm test` 0 fail (1290 pass, 186 skipped) on the final 0.7.0 commit and Gemini 35/35 on an earlier candidate (2026-12-15); real delegations in all three directions `succeeded` (2026-12-05); `npm test` 0 fail (1219 pass, 168 skipped); Gemini containment 29/29 (2026-12-04); the full real E2E battery has not run there |
+| Windows | 0.7.1 release commit (2026-12-16): `npm test` 0 fail (1295 pass, 186 skipped), real delegations in all three directions `succeeded`, Gemini 35/36 (manual F5 not rerun); `npm test` 0 fail (1290 pass, 186 skipped) on the final 0.7.0 commit and Gemini 35/35 on an earlier candidate (2026-12-15); real delegations in all three directions `succeeded` (2026-12-05); `npm test` 0 fail (1219 pass, 168 skipped); Gemini containment 29/29 (2026-12-04); the full real E2E battery has not run there |
 | Linux | **Not tested** |
 
 Details in [docs/compatibilidade.md](docs/compatibilidade.md).
@@ -509,7 +509,7 @@ Claude (Opus 5.5, cérebro)  ── faz o HTML/CSS
                                   modelo efetivo gpt-6-astra (registro do próprio Codex)
 ```
 
-> **Estado (16 de dezembro de 2026):** **v0.7.1 é a última release pública.** Novo na 0.7.1: compatibilidade com o Codex CLI 0.178.0, que roda o `gpt-6-luna` com esforço `low` sem ferramentas; o esforço automático do Luna agora começa em `medium`, e o novo item `tool_call` do stream é reconhecido. Testado no macOS com Claude Code 2.1.348, Codex CLI 0.178.0 e `agy` 1.5.31; imagem do Gemini (desde a 0.7.0) exige o `agy` 1.5.30 ou 1.5.31. Gate de release no macOS: suíte offline com 1537 testes, 0 falhas, no código final; qualidade 100/100 somando duas rodadas e E2E real 17/17, com os itens de seleção refeitos no código final; uma tarefa real de computer use com o Codex CLI 0.178.0. No Windows, o código da 0.7.0 passou no `npm test` e nas delegações reais nas três direções com o Codex CLI 0.178.0 ([CHANGELOG.md](CHANGELOG.md), [docs/evidencias/](docs/evidencias/)). O Linux segue sem teste.
+> **Estado (16 de dezembro de 2026):** **v0.7.1 é a última release pública.** Novo na 0.7.1: compatibilidade com o Codex CLI 0.178.0, que roda o `gpt-6-luna` com esforço `low` sem ferramentas; o esforço automático do Luna agora começa em `medium`, e o novo item `tool_call` do stream é reconhecido. Testado no macOS com Claude Code 2.1.348, Codex CLI 0.178.0 e `agy` 1.5.31; imagem do Gemini (desde a 0.7.0) exige o `agy` 1.5.30 ou 1.5.31. Gate de release no macOS: suíte offline com 1537 testes, 0 falhas, no código final; qualidade 100/100 somando duas rodadas e E2E real 17/17, com os itens de seleção refeitos no código final; uma tarefa real de computer use com o Codex CLI 0.178.0. No Windows, o commit da release passou no `npm test` (0 falhas), nas delegações reais nas três direções e na bateria do Gemini 35/36 (F5 manual não refeito) ([CHANGELOG.md](CHANGELOG.md), [docs/evidencias/](docs/evidencias/)). O Linux segue sem teste.
 
 
 ## O que o projeto é e o que não é
@@ -529,7 +529,7 @@ Claude (Opus 5.5, cérebro)  ── faz o HTML/CSS
 | **Claude Code CLI 2.1.280+** com assinatura Pro/Max | `npm install -g @anthropic-ai/claude-code`, depois `claude` e `/login`. Já tem? `claude update` |
 | **Codex CLI** com conta ChatGPT (Plus/Pro) | `npm install -g @openai/codex`, depois `codex login` |
 
-As extensões do VS Code não colocam as CLIs no PATH: instale as CLIs mesmo que já use as extensões. Confira com `claude --version` e `codex --version`. Último teste em 16/12/2026 com Claude Code 2.1.348 e Codex CLI 0.178.0 no macOS; Windows com o Codex CLI 0.178.0.
+As extensões do VS Code não colocam as CLIs no PATH: instale as CLIs mesmo que já use as extensões. Confira com `claude --version` e `codex --version`. Último teste em 16/12/2026 com Claude Code 2.1.348 e Codex CLI 0.178.0, no macOS e no Windows.
 
 Você pode usar só uma das duas contas, mas o objetivo do projeto é combinar as duas.
 
@@ -922,7 +922,7 @@ Todo arquivo persistido passa por redação de segredos. O texto de raciocínio 
 | Cérebro nativo usando a skill, histórico | **Validado em modo headless**: `claude -p "/duo-delegate …"` → Codex e `codex exec "$duo-delegate …"` → Claude, ambos `succeeded`; também coberto pelo gate da v0.4.0 (T10, T11, Q7) |
 | Cenários históricos da v0.3.1 de cota esgotada/violação de escopo com executor real | **Não exercitados naquela validação**: os executores reais respeitaram o escopo e não houve cota esgotada; os dois casos tinham cobertura offline |
 | Extensões do VS Code (painel interativo) | **Não exercitado**: os cérebros rodaram pelas CLIs em modo headless; as skills e os comandos são os mesmos, mas as aprovações interativas não foram testadas |
-| Windows | `npm test` com 0 falhas (1290 aprovados, 186 pulados) e delegações reais nas três direções `succeeded` no código da 0.7.0 com o Codex CLI 0.178.0 (16/12/2026); `npm test` com 0 falhas (1290 aprovados, 186 pulados) no commit final da 0.7.0 e Gemini 35/35 num candidato anterior (15/12/2026); delegações reais nas três direções `succeeded` (05/12/2026); `npm test` com 0 falhas (1219 aprovados, 168 pulados); contenção do Gemini 29/29 (04/12/2026); a bateria E2E real completa não rodou lá |
+| Windows | commit da release 0.7.1 (16/12/2026): `npm test` com 0 falhas (1295 aprovados, 186 pulados), delegações reais nas três direções `succeeded`, Gemini 35/36 (F5 manual não refeito); `npm test` com 0 falhas (1290 aprovados, 186 pulados) no commit final da 0.7.0 e Gemini 35/35 num candidato anterior (15/12/2026); delegações reais nas três direções `succeeded` (05/12/2026); `npm test` com 0 falhas (1219 aprovados, 168 pulados); contenção do Gemini 29/29 (04/12/2026); a bateria E2E real completa não rodou lá |
 | Linux | **Não testado** |
 
 Detalhes em [docs/compatibilidade.md](docs/compatibilidade.md).

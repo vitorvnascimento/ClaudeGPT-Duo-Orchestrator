@@ -18,13 +18,15 @@
 <text x="544" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Fixed arguments,</text>
 <text x="544" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">timeouts.</text>
 <rect x="731" y="78" width="10" height="84" rx="5" fill="#5FD39A" opacity="0.85"/><circle cx="736" cy="120" r="12" fill="#5FD39A"/><path d="M730.6 120l3.84 4.08 7.199999999999999-8.16" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="736" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Isolation</text>
-<text x="736" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Sandbox or</text>
-<text x="736" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">own worktree.</text>
+<text x="736" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Write limits</text>
+<text x="736" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Sandbox or permission</text>
+<text x="736" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">rules; worktree</text>
+<text x="736" y="266" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">on request.</text>
 <rect x="923" y="78" width="10" height="84" rx="5" fill="#5FD39A" opacity="0.85"/><circle cx="928" cy="120" r="12" fill="#5FD39A"/><path d="M922.6 120l3.84 4.08 7.199999999999999-8.16" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="928" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Verification</text>
-<text x="928" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Real diff and</text>
-<text x="928" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">your tests.</text>
+<text x="928" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Real diff; your</text>
+<text x="928" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">tests when the</text>
+<text x="928" y="266" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">request lists them.</text>
 <rect x="1115" y="78" width="10" height="84" rx="5" fill="#5FD39A" opacity="0.85"/><circle cx="1120" cy="120" r="12" fill="#5FD39A"/><path d="M1114.6 120l3.84 4.08 7.199999999999999-8.16" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="1120" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Clean logs</text>
 <text x="1120" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Secrets redacted,</text>

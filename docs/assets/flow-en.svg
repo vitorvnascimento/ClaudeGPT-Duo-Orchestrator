@@ -16,12 +16,12 @@
 <text x="368" y="178" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">from your project's history.</text><path d="M622 140h16" stroke="#9AABC4" stroke-width="2"/><path d="M636 134l7 6-7 6" fill="none" stroke="#9AABC4" stroke-width="2"/>
 <rect x="644" y="70" width="270" height="140" rx="14" fill="#0F1C2E" stroke="#A99BFF" stroke-width="2"/>
 <circle cx="674" cy="104" r="15" fill="#A99BFF"/><text x="674" y="110" class="s" font-size="16" font-weight="700" fill="#142338" text-anchor="middle">3</text>
-<text x="700" y="111" class="s" font-size="19" font-weight="600" fill="#EAF0F8" text-anchor="start">Isolated work</text>
-<text x="664" y="156" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">The executor runs alone, often</text>
-<text x="664" y="178" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">in a separate Git worktree.</text><path d="M918 140h16" stroke="#9AABC4" stroke-width="2"/><path d="M932 134l7 6-7 6" fill="none" stroke="#9AABC4" stroke-width="2"/>
+<text x="700" y="111" class="s" font-size="19" font-weight="600" fill="#EAF0F8" text-anchor="start">Contained work</text>
+<text x="664" y="156" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">The executor works within</text>
+<text x="664" y="178" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">sandbox and permission limits.</text><path d="M918 140h16" stroke="#9AABC4" stroke-width="2"/><path d="M932 134l7 6-7 6" fill="none" stroke="#9AABC4" stroke-width="2"/>
 <rect x="940" y="70" width="270" height="140" rx="14" fill="#0F1C2E" stroke="#5FD39A" stroke-width="2"/>
 <circle cx="970" cy="104" r="15" fill="#5FD39A"/><text x="970" y="110" class="s" font-size="16" font-weight="700" fill="#142338" text-anchor="middle">4</text>
 <text x="996" y="111" class="s" font-size="19" font-weight="600" fill="#EAF0F8" text-anchor="start">Checked result</text>
-<text x="960" y="156" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">duo checks files, scope and</text>
-<text x="960" y="178" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">tests before the brain sees it.</text>
+<text x="960" y="156" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">duo checks files and scope,</text>
+<text x="960" y="178" class="s" font-size="15" font-weight="400" fill="#9AABC4" text-anchor="start">plus tests if requested.</text>
 </svg>

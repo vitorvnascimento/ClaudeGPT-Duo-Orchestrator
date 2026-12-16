@@ -18,13 +18,15 @@
 <text x="544" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Argumentos fixos,</text>
 <text x="544" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">tempo limite.</text>
 <rect x="731" y="78" width="10" height="84" rx="5" fill="#5FD39A" opacity="0.85"/><circle cx="736" cy="120" r="12" fill="#5FD39A"/><path d="M730.6 120l3.84 4.08 7.199999999999999-8.16" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="736" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Isolamento</text>
-<text x="736" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Sandbox ou</text>
-<text x="736" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">worktree própria.</text>
+<text x="736" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Limite de escrita</text>
+<text x="736" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Sandbox ou regras</text>
+<text x="736" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">de permissão;</text>
+<text x="736" y="266" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">worktree se pedir.</text>
 <rect x="923" y="78" width="10" height="84" rx="5" fill="#5FD39A" opacity="0.85"/><circle cx="928" cy="120" r="12" fill="#5FD39A"/><path d="M922.6 120l3.84 4.08 7.199999999999999-8.16" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="928" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Verificação</text>
-<text x="928" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Diff real e</text>
-<text x="928" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">os seus testes.</text>
+<text x="928" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Diff real; seus</text>
+<text x="928" y="246" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">testes quando o</text>
+<text x="928" y="266" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">pedido inclui.</text>
 <rect x="1115" y="78" width="10" height="84" rx="5" fill="#5FD39A" opacity="0.85"/><circle cx="1120" cy="120" r="12" fill="#5FD39A"/><path d="M1114.6 120l3.84 4.08 7.199999999999999-8.16" fill="none" stroke="#142338" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="1120" y="200" class="s" font-size="17" font-weight="600" fill="#EAF0F8" text-anchor="middle">Logs limpos</text>
 <text x="1120" y="226" class="s" font-size="14" font-weight="400" fill="#9AABC4" text-anchor="middle">Segredos ocultos,</text>

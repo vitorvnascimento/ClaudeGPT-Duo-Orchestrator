@@ -42,7 +42,7 @@ Claude (Opus 5.5, brain)  ── writes the HTML/CSS
 | Model router | `duo recommend` picks the executor and model from your project's verified history. No AI is involved in that choice. |
 | Parallel executors | Up to 4 at once by default, each in its own Git worktree. |
 | Gemini executor | Optional and off by default. Uses the Antigravity CLI (`agy`) with your Google AI Pro subscription, and can create images. |
-| Reports | `duo status` and `duo report` show what ran, which model really ran, time and tokens. |
+| Reports | `duo status` and `duo report` show what ran, time and tokens. `duo report --json` also shows the model that really ran (`model.reported`). |
 | Request formats | JSON schemas in [`schemas/`](schemas/). |
 
 ## Is it safe to use?
@@ -58,7 +58,7 @@ Claude (Opus 5.5, brain)  ── writes the HTML/CSS
 - Blocks delegation to an account until you confirm in `.duo/config.json` that extra usage or credits are off or acceptable to you. This setting starts as `false`.
 - Refuses paths outside the project, `..`, symbolic links and protected files such as `.env`, keys, `.git` and `.duo`.
 - Starts each executor without a shell. The prompt goes in through stdin, with fixed arguments, a timeout and an output limit.
-- Checks what really changed (by file hash) and compares it with what the model claimed. It runs only the acceptance commands you list. A "done" with a failing test becomes `failed`.
+- Checks what really changed (by file hash) and compares it with what the model claimed. It runs a test command only when the request asks for it and the command is on your `acceptance.allowedCommands` list. A "done" with a failing test becomes `failed`.
 - Runs reviews in read-only mode.
 - Keeps its records in your project's `.duo/` folder, which Git ignores. Secrets are redacted and model reasoning is removed before anything is written.
 
@@ -71,6 +71,7 @@ Claude (Opus 5.5, brain)  ── writes the HTML/CSS
 
 **Limits we state upfront**
 
+- By default, Claude and Codex tasks run in place, in your own checkout, held by the Codex sandbox or by Claude's permission rules. Ask for `isolation: worktree` to get a separate Git worktree; Gemini and computer use always get one.
 - The Codex executor can read any file your user account can read. Its sandbox limits writing and network access, not reading.
 - Some barriers are cooperative (the lock, `DUO_DEPTH`, command denylists). The enforced ones are the Codex sandbox, Claude's permission mode and duo's own check afterwards.
 - Secret redaction works by pattern. A secret in an unknown format may pass.
@@ -148,9 +149,9 @@ These steps run in order, inside a project that is a Git repository.
 | `duo doctor` | Checks versions, login method and conflicts, without calling a model. |
 | `duo init --apply` | Adds the config and skills to a project, with a preview and a backup. |
 | `duo models` | Lists the models in your connected accounts. |
-| `duo recommend` | Suggests executor, model and effort from your project's evidence. |
+| `duo recommend --kind review` | Suggests executor, model and effort for a kind of task, from your project's evidence. |
 | `duo delegate --request <file>` | Runs one delegation and prints the checked result as JSON. |
-| `duo status` / `duo report` | Shows tasks, the model that really ran, time and tokens. |
+| `duo status` / `duo report` | Shows tasks, time and tokens. Add `--json` to `duo report` to see the model that really ran (`model.reported`). |
 | `duo apply --task-id <id>` | Integrates a patch from a worktree task. |
 | `duo cancel --run-id <id>` | Stops a run and its processes. |
 | `duo handoff --to <client>` | Writes a handoff note to switch brains. |

@@ -42,7 +42,7 @@ Claude (Opus 5.5, cerebro)  ── escribe el HTML/CSS
 | Enrutador de modelos | `duo recommend` elige ejecutor y modelo según el historial verificado de tu proyecto. Ninguna IA participa en esa elección. |
 | Ejecutores en paralelo | Hasta 4 a la vez por defecto, cada uno en su propio worktree de Git. |
 | Ejecutor Gemini | Opcional y apagado por defecto. Usa la CLI de Antigravity (`agy`) con tu suscripción Google AI Pro y puede crear imágenes. |
-| Informes | `duo status` y `duo report` muestran qué corrió, qué modelo corrió de verdad, tiempo y tokens. |
+| Informes | `duo status` y `duo report` muestran qué corrió, tiempo y tokens. `duo report --json` muestra también el modelo que corrió de verdad (`model.reported`). |
 | Formatos de pedido | Esquemas JSON en [`schemas/`](schemas/). |
 
 ## ¿Es seguro usarlo?
@@ -58,7 +58,7 @@ Claude (Opus 5.5, cerebro)  ── escribe el HTML/CSS
 - Bloquea la delegación a una cuenta hasta que confirmes en `.duo/config.json` que el uso extra o los créditos están apagados o te parecen aceptables. Esta opción empieza en `false`.
 - Rechaza rutas fuera del proyecto, `..`, enlaces simbólicos y archivos protegidos como `.env`, claves, `.git` y `.duo`.
 - Inicia cada ejecutor sin shell. El pedido entra por la entrada estándar, con argumentos fijos, tiempo límite y límite de salida.
-- Revisa qué cambió de verdad (por el hash de los archivos) y lo compara con lo que dijo el modelo. Ejecuta solo los comandos de aceptación que listaste. Un "listo" con una prueba fallando pasa a `failed`.
+- Revisa qué cambió de verdad (por el hash de los archivos) y lo compara con lo que dijo el modelo. Solo ejecuta un comando de prueba cuando el pedido lo incluye y está en tu lista `acceptance.allowedCommands`. Un "listo" con una prueba fallando pasa a `failed`.
 - Hace las revisiones en modo de solo lectura.
 - Guarda sus registros en la carpeta `.duo/` de tu proyecto, que Git ignora. Los secretos se ocultan y el razonamiento del modelo se quita antes de escribir.
 
@@ -71,6 +71,7 @@ Claude (Opus 5.5, cerebro)  ── escribe el HTML/CSS
 
 **Límites que avisamos de antemano**
 
+- Por defecto, las tareas de Claude y Codex corren en tu propio checkout, contenidas por el sandbox de Codex o por las reglas de permisos de Claude. Pide `isolation: worktree` para tener un worktree de Git aparte; Gemini y computer use siempre usan uno.
 - El ejecutor Codex puede leer cualquier archivo que tu usuario pueda leer. Su sandbox limita la escritura y la red, no la lectura.
 - Algunas barreras son cooperativas (el bloqueo, `DUO_DEPTH`, las listas de comandos prohibidos). Las que se imponen son el sandbox de Codex, el modo de permisos de Claude y la revisión posterior del propio duo.
 - La ocultación de secretos funciona por patrones de texto. Un secreto con un formato desconocido puede pasar.
@@ -148,9 +149,9 @@ Los pasos van en orden, dentro de un proyecto que sea un repositorio Git.
 | `duo doctor` | Revisa versiones, tipo de sesión y conflictos, sin llamar a un modelo. |
 | `duo init --apply` | Agrega la configuración y las skills a un proyecto, con vista previa y copia de seguridad. |
 | `duo models` | Lista los modelos de tus cuentas conectadas. |
-| `duo recommend` | Sugiere ejecutor, modelo y esfuerzo según la evidencia del proyecto. |
+| `duo recommend --kind review` | Sugiere ejecutor, modelo y esfuerzo para un tipo de tarea, según la evidencia del proyecto. |
 | `duo delegate --request <archivo>` | Ejecuta una delegación e imprime el resultado revisado en JSON. |
-| `duo status` / `duo report` | Muestra tareas, el modelo que corrió de verdad, tiempo y tokens. |
+| `duo status` / `duo report` | Muestra tareas, tiempo y tokens. Usa `duo report --json` para ver el modelo que corrió de verdad (`model.reported`). |
 | `duo apply --task-id <id>` | Integra el parche de una tarea hecha en un worktree. |
 | `duo cancel --run-id <id>` | Detiene una ejecución y sus procesos. |
 | `duo handoff --to <cliente>` | Escribe una nota de traspaso para cambiar de cerebro. |

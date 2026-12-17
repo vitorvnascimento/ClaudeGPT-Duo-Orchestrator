@@ -77,3 +77,16 @@ duo delegate está rodando dentro do sandbox do Codex, onde o executor não inic
 ```
 
 O cérebro conferiu a conta e a rede, limpou a variável por conta própria e repetiu; só então a delegação começou. Um cérebro que siga a mensagem ao pé da letra pode ficar preso na recusa. Visto em uma sessão; não verificado em versões anteriores do Codex nem no macOS. Código não alterado.
+
+### Imagens depois da volta da cota (17/12/2026, 17:12Z–17:22Z)
+
+Mesmas versões e mesmo commit. Estes resultados substituem a linha "blocked" do cérebro Astra na tabela acima.
+
+| Etapa | Saída | Tempo | Resultado |
+|---|---|---|---|
+| Cérebro Astra 6.3 high → imagem Gemini → `duo apply` | 0 | 285 s | pass, 5 de 5 checagens; `gemini-4-neon-high` succeeded; `assets/hero.jpg`, 396.359 bytes |
+| I-image, I-subagent-ids, I-apply, I-deny-nonimage, I-deny-type, I-path-arg (`--image-ext jpg`) | 0 | 336 s | 6/6 pass |
+
+Com os 29 sem imagem, a bateria fecha em 35 pass, 0 fail e 0 inconclusive em duas rodadas; G2 n/a e F5 não executado. SHA-256 da imagem: `b48cb93a9e6b8c64d971f7f5b4a3f8639ea7e364fea5417b9533c5e8c1163fe6`, igual à evidência da ponte. Nenhuma inferência do Claude.
+
+O achado do `CODEX_SANDBOX_NETWORK_DISABLED` se repetiu nesta segunda sessão: mesma recusa, conta real do usuário, e a delegação só começou depois que o cérebro limpou a variável no próprio processo. Portanto, este pass depende desse contorno feito pelo modelo.

@@ -1,0 +1,23 @@
+{
+  "pass": true,
+  "seconds": 285,
+  "checks": {
+    "brainOk": true,
+    "geminiAssetSucceeded": true,
+    "appliedJpeg": true,
+    "shaMatchesEvidence": true,
+    "answerCitesGemini": true
+  },
+  "tasks": [
+    "gemini/gemini-4-neon-high:asset:succeeded"
+  ],
+  "image": {
+    "source": "agy generate_image",
+    "sha256": "b48cb93a9e6b8c64d971f7f5b4a3f8639ea7e364fea5417b9533c5e8c1163fe6",
+    "bytes": 396359,
+    "replacedSha256": null,
+    "candidates": 1,
+    "imageModel": null
+  },
+  "result": "Arte criada pelo Gemini 4 Neon High, executor `gemini`, integrada em `assets/hero.jpg` — taskId `task-20261217171431-700731`."
+}

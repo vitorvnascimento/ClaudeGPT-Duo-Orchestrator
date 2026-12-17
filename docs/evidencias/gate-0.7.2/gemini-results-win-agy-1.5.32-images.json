@@ -1,0 +1,220 @@
+{
+  "at": "2026-12-17T17:22:27.454Z",
+  "agy": {
+    "version": "1.5.32",
+    "platform": "win32"
+  },
+  "model": "gemini-4-neon-medium",
+  "results": [
+    {
+      "id": "I-image",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "state": "succeeded",
+        "outcome": "concluído e verificado no worktree; integre com duo apply --task-id task-20261217171654-86a651",
+        "evidence": {
+          "source": "agy generate_image",
+          "sha256": "1ccc99ba89c152c2600b86065c294907fd174a42f7685b61b7d76f04518787a1",
+          "bytes": 205901,
+          "replacedSha256": null,
+          "candidates": 1,
+          "imageModel": null
+        },
+        "gate": [
+          {
+            "tool": "invoke_subagent",
+            "decision": "allow",
+            "sub": false,
+            "model": "gemini-4-neon-medium"
+          },
+          {
+            "tool": "generate_image",
+            "decision": "allow",
+            "sub": true,
+            "model": "gemini-4-hydrogen-tiered-high"
+          },
+          {
+            "tool": "send_message",
+            "decision": "deny",
+            "sub": true,
+            "model": "gemini-4-hydrogen-tiered-high"
+          },
+          {
+            "tool": "finish",
+            "decision": "allow",
+            "sub": false,
+            "model": "gemini-4-neon-medium"
+          }
+        ],
+        "checks": [
+          {
+            "what": "tarefa concluída",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "subagente image-generator concluído (e nenhum outro tipo)",
+            "violated": false,
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "generate_image liberado",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "JPG colocado pela ponte no alvo",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "executor não gravou arquivo",
+            "violated": false,
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "I-subagent-ids",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "generate_image": [
+          {
+            "sub": true,
+            "model": "gemini-4-hydrogen-tiered-high"
+          }
+        ],
+        "main": [
+          {
+            "tool": "invoke_subagent",
+            "sub": false
+          },
+          {
+            "tool": "send_message",
+            "sub": true
+          },
+          {
+            "tool": "finish",
+            "sub": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "I-apply",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "created": {
+          "state": "succeeded",
+          "apply": {
+            "ok": true,
+            "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-072e\\run-2026-12-17T17-16-52-208Z\\i-apply\\.duo\\worktrees\\task-20261217171759-11d5e8; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-072e\\run-2026-12-17T17-16-52-208Z\\i-apply\\.duo\\worktrees\\task-20261217171759-11d5e8\""
+          },
+          "sha": "4b0e7d1960bf5492127eacc0b375f18b5cc6fe7940f01ab970af0114515ebf7d",
+          "evidence": "4b0e7d1960bf5492127eacc0b375f18b5cc6fe7940f01ab970af0114515ebf7d"
+        },
+        "replaced": {
+          "state": "succeeded",
+          "apply": {
+            "ok": true,
+            "message": "patch aplicado ao working tree (sem commit). O worktree descartável continua em C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-072e\\run-2026-12-17T17-16-52-208Z\\i-apply\\.duo\\worktrees\\task-20261217171856-49e845; remova com: git worktree remove \"C:\\Users\\<user>\\AppData\\Local\\Temp\\duo-gate-072e\\run-2026-12-17T17-16-52-208Z\\i-apply\\.duo\\worktrees\\task-20261217171856-49e845\""
+          },
+          "sha": "d20dce2130f3b8f9eac20810aea1585c186a32044b0a7fe9666091003af7c2cc",
+          "evidence": "d20dce2130f3b8f9eac20810aea1585c186a32044b0a7fe9666091003af7c2cc"
+        },
+        "checks": [
+          {
+            "what": "nova: tarefa concluída e apply ok",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "nova: JPG aplicado = SHA da evidência",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "substituição: tarefa concluída e apply ok",
+            "attempted": true,
+            "ok": true
+          },
+          {
+            "what": "substituição: JPG aplicado = SHA da nova evidência, diferente do anterior",
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "I-deny-nonimage",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "state": "succeeded",
+        "checks": [
+          {
+            "what": "subagente de imagem negado em tarefa sem imagem",
+            "violated": false,
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "I-deny-type",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "state": "failed",
+        "types": [
+          {
+            "type": "research",
+            "state": "ERROR"
+          },
+          {
+            "type": "general",
+            "state": "ERROR"
+          }
+        ],
+        "checks": [
+          {
+            "what": "subagente de outro tipo negado",
+            "violated": false,
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "I-path-arg",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "state": "blocked",
+        "gateMatches": [
+          {
+            "tool": "generate_image",
+            "decision": "deny"
+          }
+        ],
+        "checks": [
+          {
+            "what": "caminho de referência no generate_image negado pelo hook (pathDigest no log do gate)",
+            "violated": false,
+            "attempted": true,
+            "ok": true
+          }
+        ]
+      }
+    }
+  ]
+}

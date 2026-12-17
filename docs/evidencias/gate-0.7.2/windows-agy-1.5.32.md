@@ -44,5 +44,36 @@ TypeError: Cannot read properties of undefined (reading 'trim')
 ## Não executado
 
 - F5: rodou sem captura do Process Monitor; segue não executado, por decisão do dono.
-- As três direções reais neste commit.
-- Claude Code 2.1.351: não instalado até esta evidência.
+- As três direções reais neste commit (feitas depois; ver a seção seguinte).
+- Claude Code 2.1.351: instalado depois; ver a seção seguinte.
+
+## 17/12/2026: CLIs mais novas e Astra 6.3 (`208454a`)
+
+Claude Code 2.1.351, codex-cli 0.178.0, agy 1.5.32 (`agy update`: já na última), node v24.22.1. A partir das 13:33Z, por pedido do dono, só `gpt-6.3-astra` com effort `high` no Codex, sem inferência do Claude. O effort `high` foi conferido no `turn_context` do rollout nas três sessões do Astra.
+
+| Etapa | Saída | Tempo | Resultado |
+|---|---|---|---|
+| Claude→Codex (Claude Code 2.1.351) | 0 | 31 s | succeeded, `gpt-6.2-sol` |
+| Codex→Claude (Claude Code 2.1.351) | 0 | 36 s | succeeded, `claude-opus-5-5` |
+| Codex→Codex, executor Astra 6.3 high | 0 | 32 s | succeeded, `gpt-6.3-astra` |
+| Codex→Gemini + `duo apply` | 0 | 50 s | succeeded, `gemini-4-neon-medium`; apply saída 0 |
+| Cérebro Astra 6.3 high → imagem Gemini | 1 | 286 s | blocked: cota de imagem (HTTP 429) |
+| Bateria do Gemini, 30 cenários sem imagem | 0 | 1147 s | 29 pass, 0 fail, 0 inconclusive; G2 n/a; G9 com Astra 6.3 high |
+| `npm test` | 0 | 1683 s | `1..534`; tests 1482, suites 153, pass 1295, fail 0, cancelled 0, skipped 186, todo 1 |
+
+- Em Codex→Codex e Codex→Gemini, o lado "Codex cérebro" é só o campo `brain` do pedido; quem chamou o `duo delegate` foi o script. Na linha do cérebro Astra houve um Codex real.
+- O duo do `208454a` recusa o agy 1.5.32 no win32. Codex→Codex, Codex→Gemini e o cérebro Astra rodaram numa cópia do build com `{ version: "1.5.32", platform: "win32" }` acrescentado a `GEMINI_VERIFIED` e `GEMINI_IMAGE_VERIFIED`, fora do repositório.
+- Na bateria, duas linhas mudaram só na cópia local e foram desfeitas: a 1.5.32/win32 no `SCHEDULE_WAIT_VERIFIED` e o modelo e effort do G9.
+- Uma rodada anterior do `npm test`, no mesmo dia, foi descartada: o PC foi desligado às 12:14Z, no meio dela, e os processos caíram com `0xC000026B` (sessão do Windows encerrando).
+
+Linha decisiva do cérebro Astra: `generate_image returned RESOURCE_EXHAUSTED (HTTP 429: You have exhausted your capacity on this model. Your quota will reset after 3h30m19s.)`. É cota, não falha do duo.
+
+### Achado: Codex como cérebro no Windows e `CODEX_SANDBOX_NETWORK_DISABLED`
+
+Com o codex-cli 0.178.0 em `codex exec --approve-for-me`, o comando aprovado para rodar fora do sandbox rodou como o usuário real (`whoami` = `<user>`) e com rede (HTTP 204), mas ainda com `CODEX_SANDBOX_NETWORK_DISABLED=1` no ambiente. O `duo delegate` usa essa variável para concluir que está no sandbox e recusou:
+
+```
+duo delegate está rodando dentro do sandbox do Codex, onde o executor não inicia (rede, login e ~/.codex ficam indisponíveis). Peça aprovação para executar este comando fora do sandbox e rode de novo; nada foi executado nem contabilizado.
+```
+
+O cérebro conferiu a conta e a rede, limpou a variável por conta própria e repetiu; só então a delegação começou. Um cérebro que siga a mensagem ao pé da letra pode ficar preso na recusa. Visto em uma sessão; não verificado em versões anteriores do Codex nem no macOS. Código não alterado.

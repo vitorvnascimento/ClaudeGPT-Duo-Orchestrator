@@ -1,0 +1,61 @@
+[
+  {
+    "direction": "claude-codex",
+    "applyExit": null,
+    "pass": true,
+    "exit": 0,
+    "seconds": 31,
+    "tasks": [
+      {
+        "executor": "codex",
+        "state": "succeeded",
+        "model": {
+          "requested": null,
+          "reported": "gpt-6.2-sol",
+          "reportedSource": "native",
+          "reportedVia": "codex-rollout"
+        },
+        "effort": {
+          "requested": null
+        },
+        "sessionId": "01a283dc-050f-7a31-ac1f-03afd4f60aa7",
+        "limitations": [
+          "aviso do codex: Codex is ignoring 2 unrecognized configuration settings. Check for typos or deprecated settings.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `computer_use.windows.always_allowed_app_ids` is ignored.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `features.rmcp_client` is ignored."
+        ],
+        "taskId": "task-20261217115555-d509b4"
+      }
+    ],
+    "changed": [
+      "M src/math.mjs"
+    ],
+    "independentCheckExit": 0
+  },
+  {
+    "direction": "codex-claude",
+    "applyExit": null,
+    "pass": true,
+    "exit": 0,
+    "seconds": 36,
+    "tasks": [
+      {
+        "executor": "claude",
+        "state": "succeeded",
+        "model": {
+          "requested": "claude-opus-5-5",
+          "reported": "claude-opus-5-5",
+          "reportedSource": "native"
+        },
+        "effort": {
+          "requested": null
+        },
+        "sessionId": "cf8c1e7c-334d-4189-ab7b-e5ff77869788",
+        "limitations": [],
+        "taskId": "task-20261217115626-0036ca"
+      }
+    ],
+    "changed": [
+      "M src/math.mjs"
+    ],
+    "independentCheckExit": 0
+  }
+]

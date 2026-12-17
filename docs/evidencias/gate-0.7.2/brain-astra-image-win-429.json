@@ -1,0 +1,16 @@
+{
+  "pass": false,
+  "seconds": 286,
+  "checks": {
+    "brainOk": true,
+    "geminiAssetSucceeded": false,
+    "appliedJpeg": false,
+    "shaMatchesEvidence": false,
+    "answerCitesGemini": true
+  },
+  "tasks": [
+    "gemini/gemini-4-neon-high:asset:blocked"
+  ],
+  "image": null,
+  "result": "Arte não gerada por cota esgotada (HTTP 429) — executor Gemini (`gemini-4-neon-high`) — taskId `task-20261217133810-c2bbe3`."
+}

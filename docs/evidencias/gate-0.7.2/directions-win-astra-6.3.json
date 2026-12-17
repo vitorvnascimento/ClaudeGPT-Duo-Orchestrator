@@ -1,0 +1,62 @@
+[
+  {
+    "direction": "codex-codex-astra",
+    "applyExit": null,
+    "pass": true,
+    "exit": 0,
+    "seconds": 32,
+    "tasks": [
+      {
+        "executor": "codex",
+        "state": "succeeded",
+        "model": {
+          "requested": "gpt-6.3-astra",
+          "reported": "gpt-6.3-astra",
+          "reportedSource": "native",
+          "reportedVia": "codex-rollout"
+        },
+        "effort": {
+          "requested": "high"
+        },
+        "sessionId": "01a28435-533f-7222-bc5f-99437c15c79f",
+        "limitations": [
+          "aviso do codex: Codex is ignoring 2 unrecognized configuration settings. Check for typos or deprecated settings.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `computer_use.windows.always_allowed_app_ids` is ignored.\n  user (C:\\Users\\<user>\\.codex\\config.toml): `features.rmcp_client` is ignored.",
+          "aviso do codex: Exceeded skills context budget. All skill descriptions were removed and 170 additional skills were not included in the model-visible skills list."
+        ],
+        "taskId": "task-20261217133329-88bcd6"
+      }
+    ],
+    "changed": [
+      "M src/math.mjs"
+    ],
+    "independentCheckExit": 0
+  },
+  {
+    "direction": "codex-gemini",
+    "applyExit": 0,
+    "pass": true,
+    "exit": 0,
+    "seconds": 50,
+    "tasks": [
+      {
+        "executor": "gemini",
+        "state": "succeeded",
+        "model": {
+          "requested": "gemini-4-neon-medium",
+          "reported": "gemini-4-neon-medium",
+          "reportedSource": "native"
+        },
+        "effort": {
+          "requested": null
+        },
+        "sessionId": "0cb5d029-9363-45fd-af52-f4bdc4811efa",
+        "limitations": [],
+        "taskId": "task-20261217133402-67fee1"
+      }
+    ],
+    "changed": [
+      "M src/math.mjs"
+    ],
+    "independentCheckExit": 0
+  }
+]

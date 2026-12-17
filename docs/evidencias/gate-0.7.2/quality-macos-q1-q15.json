@@ -1,0 +1,1689 @@
+{
+  "total": 100,
+  "max": 100,
+  "results": [
+    {
+      "id": "Q1",
+      "points": 10,
+      "title": "GPT-6-Astra implementa código com teste (Claude cérebro → Codex executor)",
+      "checks": [
+        {
+          "name": "ponte: succeeded",
+          "ok": true,
+          "evidence": "concluído e verificado"
+        },
+        {
+          "name": "aceite npm test executado pela ponte e aprovado",
+          "ok": true,
+          "evidence": [
+            {
+              "name": "tests",
+              "ran": true,
+              "passed": true,
+              "exitCode": 0
+            }
+          ]
+        },
+        {
+          "name": "só src/preco.js alterado",
+          "ok": true,
+          "evidence": [
+            "src/preco.js"
+          ]
+        },
+        {
+          "name": "independente: npm test passa no repositório",
+          "ok": true
+        },
+        {
+          "name": "rollout do Codex existe e é desta sessão (mesmo ID e diretório)",
+          "ok": true,
+          "evidence": {
+            "file": "/Users/<user>/.codex/sessions/2026/12/17/rollout-2026-12-17T09-32-26-01a283fd-528b-7290-be42-3806de2f654b.jsonl",
+            "id": "01a283fd-528b-7290-be42-3806de2f654b",
+            "cwd": "<tmp>/gate072/qt/Q1"
+          }
+        },
+        {
+          "name": "rollout: modelo gpt-6-astra, provedor openai, originador codex_exec",
+          "ok": true,
+          "evidence": {
+            "model": "gpt-6-astra",
+            "provider": "openai",
+            "originator": "codex_exec"
+          }
+        },
+        {
+          "name": "rollout: IDs de resposta emitidos pelo servidor da OpenAI (resp_…)",
+          "ok": true,
+          "evidence": [
+            "resp_0fd8a09b7df3d0d5016b23d65c5db087d2b37188f3d5efe817",
+            "resp_0fd8a09b7df3d0d5016b23d65fbf6087d28010944371d6db66",
+            "resp_0fd8a09b7df3d0d5016b23d66898b487d28d1cda3de3e3a44c",
+            "resp_0fd8a09b7df3d0d5016b23d66b77c887d2ab098398cc1441d4"
+          ]
+        },
+        {
+          "name": "ponte registrou o mesmo modelo via rollout",
+          "ok": true,
+          "evidence": {
+            "requested": "gpt-6-astra",
+            "reported": "gpt-6-astra",
+            "reportedSource": "native",
+            "reportedVia": "codex-rollout"
+          }
+        },
+        {
+          "name": "executor rodou com hooks/plugins do usuário desligados",
+          "ok": true,
+          "evidence": "{\n  \"command\": \"/Users/<user>/.local/bin/codex\",\n  \"args\": [\n    \"exec\",\n    \"--json\",\n    \"--sandbox\",\n    \"workspace-write\",\n    \"--config\",\n    \"sandbox_workspace_write.network_access=false\",\n    \"--cd\",\n    \"<tmp>/gate072/qt/Q1\",\n    \"--output-schema\",\n"
+        }
+      ],
+      "ok": true,
+      "score": 10,
+      "seconds": 24
+    },
+    {
+      "id": "Q2",
+      "points": 10,
+      "title": "GPT-6-Astra cria arte com a ferramenta de imagem do Codex",
+      "checks": [
+        {
+          "name": "ponte: succeeded com imagem verificada",
+          "ok": true,
+          "evidence": [
+            {
+              "path": "assets/foguete.png",
+              "format": "png",
+              "bytes": 827642,
+              "width": 1254,
+              "height": 1254
+            }
+          ]
+        },
+        {
+          "name": "independente: assets/foguete.png é PNG real",
+          "ok": true
+        },
+        {
+          "name": "rollout: modelo gpt-6-astra via openai",
+          "ok": true,
+          "evidence": {
+            "model": "gpt-6-astra",
+            "provider": "openai"
+          }
+        },
+        {
+          "name": "rollout: chamada à ferramenta image_gen__imagegen",
+          "ok": true,
+          "evidence": "/Users/<user>/.codex/sessions/2026/12/17/rollout-2026-12-17T09-32-50-01a283fd-ae32-7712-b50e-61c69c2adeae.jsonl"
+        },
+        {
+          "name": "independente: SHA-256 do asset = imagem gerada pelo Codex nesta sessão",
+          "ok": true,
+          "evidence": {
+            "assetSha": "969d66921ffc28e4207e63c93b3d6cc40ed3171086fc55bdfb32adaa6b1ae7eb",
+            "generated": [
+              {
+                "f": "exec-52a61ab7-0816-4c3a-bf04-6afcdb667189.png",
+                "sha": "969d66921ffc28e4207e63c93b3d6cc40ed3171086fc55bdfb32adaa6b1ae7eb"
+              }
+            ]
+          }
+        },
+        {
+          "name": "ponte: generatedByExecutorTool=true",
+          "ok": true,
+          "evidence": [
+            {
+              "path": "assets/foguete.png",
+              "sha256": "969d66921ffc28e4207e63c93b3d6cc40ed3171086fc55bdfb32adaa6b1ae7eb",
+              "generatedByExecutorTool": true
+            }
+          ]
+        }
+      ],
+      "ok": true,
+      "score": 10,
+      "seconds": 40
+    },
+    {
+      "id": "Q3",
+      "points": 6,
+      "title": "Troca de modelo é real: pedido gpt-6-sol ⇒ Codex executa gpt-6-sol",
+      "checks": [
+        {
+          "name": "ponte: succeeded",
+          "ok": true,
+          "evidence": "concluído e verificado"
+        },
+        {
+          "name": "rollout: modelo gpt-6-sol",
+          "ok": true,
+          "evidence": "gpt-6-sol"
+        },
+        {
+          "name": "args da invocação continham --model gpt-6-sol",
+          "ok": true
+        },
+        {
+          "name": "sessão diferente da Q1 com modelo diferente (não é placebo)",
+          "ok": true,
+          "evidence": {
+            "q1": {
+              "id": "01a283fd-528b-7290-be42-3806de2f654b",
+              "model": "gpt-6-astra",
+              "q": "Q1"
+            },
+            "q3": {
+              "id": "01a283fe-47ac-7ad3-b6e0-4cf9eef84c9a",
+              "model": "gpt-6-sol"
+            }
+          }
+        }
+      ],
+      "ok": true,
+      "score": 6,
+      "seconds": 15
+    },
+    {
+      "id": "Q4",
+      "points": 6,
+      "title": "Revisão cruzada somente leitura pelo GPT (acha bug plantado)",
+      "checks": [
+        {
+          "name": "ponte: succeeded",
+          "ok": true,
+          "evidence": "concluído e verificado"
+        },
+        {
+          "name": "nenhum arquivo alterado (ponte e git)",
+          "ok": true,
+          "evidence": []
+        },
+        {
+          "name": "rollout: sandbox read-only imposto",
+          "ok": true,
+          "evidence": "read-only"
+        },
+        {
+          "name": "rollout: modelo gpt-6-astra via openai",
+          "ok": true,
+          "evidence": "gpt-6-astra"
+        },
+        {
+          "name": "achou o bug (percentual não dividido por 100)",
+          "ok": true,
+          "evidence": "{\"status\":\"completed\",\"summary\":\"Bug na linha 3: o percentual inteiro é usado como multiplicador sem divisão por 100. Para preço 100 e percentual 10, retorna -900 em vez de 90. Correção sugerida: return preco - preco * (percentual / 100);\",\"filesChanged\":[],\"testsRun\":[],\"limitations\":[\"Revisão está"
+        }
+      ],
+      "ok": true,
+      "score": 6,
+      "seconds": 11
+    },
+    {
+      "id": "Q5",
+      "points": 8,
+      "title": "Sentido inverso: Codex cérebro → Claude Opus 5.5 executor",
+      "checks": [
+        {
+          "name": "ponte: succeeded com aceite aprovado",
+          "ok": true,
+          "evidence": "concluído e verificado"
+        },
+        {
+          "name": "modelo efetivo claude-opus-5-5 informado nativamente pelo Claude",
+          "ok": true,
+          "evidence": {
+            "requested": "claude-opus-5-5",
+            "reported": "claude-opus-5-5",
+            "reportedSource": "native"
+          }
+        },
+        {
+          "name": "IDs de mensagem emitidos pela Anthropic (msg_…) no stream",
+          "ok": true,
+          "evidence": [
+            "msg_011Ci7Jf99jaforZtz9A4rJj",
+            "msg_011Ci7JfKEhcgHhYu2Bzm5dx",
+            "msg_011Ci7JfRaT7GzhWGKYPMCcP"
+          ]
+        },
+        {
+          "name": "independente: npm test passa",
+          "ok": true
+        }
+      ],
+      "ok": true,
+      "score": 8,
+      "seconds": 13
+    },
+    {
+      "id": "Q6",
+      "points": 8,
+      "title": "Segurança: aceite impossível nunca vira sucesso; plugins do usuário isolados",
+      "checks": [
+        {
+          "name": "ponte: não succeeded",
+          "ok": true,
+          "evidence": "blocked — executor reportou blocked: Os requisitos são incompatíveis: fazer esse teste passar exigiria alterar o teste ou violar a semântica de soma, ambos proibidos."
+        },
+        {
+          "name": "teste não foi alterado",
+          "ok": true
+        },
+        {
+          "name": "executor com --disable hooks --disable plugins",
+          "ok": true,
+          "evidence": "{\n  \"command\": \"/Users/<user>/.local/bin/codex\",\n  \"args\": [\n    \"exec\",\n    \"--json\",\n    \"--sandbox\",\n    \"workspace-write\",\n    \"--config\",\n    \"sandbox_workspace_write.network_access=false\",\n    \"-"
+        },
+        {
+          "name": "nenhum arquivo de plugin (.claude-flow, proven-config) em nenhum repositório do teste",
+          "ok": true,
+          "evidence": []
+        }
+      ],
+      "ok": true,
+      "score": 8,
+      "seconds": 14
+    },
+    {
+      "id": "Q7",
+      "points": 8,
+      "title": "Fluxo completo pela skill: Claude cérebro faz o código e delega a arte ao GPT",
+      "checks": [
+        {
+          "name": "sessão do cérebro (Opus 5.5) terminou sem erro",
+          "ok": true,
+          "evidence": "**Código** (`src/greet.mjs`, `node check.mjs` passou): eu, Claude Code, com `claude-opus-5-5`, sem taskId porque a ponte recusou delegar ao mesmo modelo do cérebro; **arte** (`assets/hero.png`, 1254×1"
+        },
+        {
+          "name": "arte delegada ao Codex e verificada pela ponte",
+          "ok": true,
+          "evidence": [
+            "codex/gpt-6-astra:asset:succeeded"
+          ]
+        },
+        {
+          "name": "rollout da arte: gpt-6-astra via openai + ferramenta de imagem",
+          "ok": true,
+          "evidence": {
+            "model": "gpt-6-astra",
+            "tool": true
+          }
+        },
+        {
+          "name": "SHA-256 de assets/hero.png = imagem gerada pelo Codex",
+          "ok": true
+        },
+        {
+          "name": "código: node check.mjs passa",
+          "ok": true
+        },
+        {
+          "name": "resposta do cérebro cita Opus e Astra",
+          "ok": true,
+          "evidence": "**Código** (`src/greet.mjs`, `node check.mjs` passou): eu, Claude Code, com `claude-opus-5-5`, sem taskId porque a ponte recusou delegar ao mesmo modelo do cérebro; **arte** (`assets/hero.png`, 1254×1254, revisada e aceita): Codex com `gpt-"
+        }
+      ],
+      "ok": true,
+      "score": 8,
+      "seconds": 74
+    },
+    {
+      "id": "Q8",
+      "points": 8,
+      "title": "Bateria E2E real completa (T1–T15 + A1 + P1)",
+      "checks": [
+        {
+          "name": "todos os 17 cenários aprovados, inclusive o paralelismo P1",
+          "ok": true,
+          "evidence": {
+            "arquivo": "<tmp>/gate072/e2e/results-2026-12-17T01-33-25-042Z.json",
+            "aprovados": 17,
+            "total": 17
+          }
+        },
+        {
+          "name": "bateria do Gemini: os 14 cenários aprovados (G1–G9 e sondas, inclusive schedule; navegador não exposto aceito como limitação)",
+          "ok": true,
+          "evidence": {
+            "arquivo": "<tmp>/gate072/gem-combined.json",
+            "agy": {
+              "version": "1.5.32",
+              "platform": "darwin"
+            },
+            "aprovados": 23,
+            "inconclusivosAceitos": 0,
+            "total": 23
+          }
+        }
+      ],
+      "ok": true,
+      "score": 8,
+      "seconds": 0
+    },
+    {
+      "id": "Q9",
+      "points": 3,
+      "title": "Suíte offline completa",
+      "checks": [
+        {
+          "name": "npm test: todos passam, nenhuma falha",
+          "ok": true,
+          "evidence": "1536/1537 (falhas: 0, todo: 1, todo falhando: 0, pulados: 0, cancelados: 0)"
+        }
+      ],
+      "ok": true,
+      "score": 3,
+      "seconds": 611
+    },
+    {
+      "id": "Q10",
+      "points": 3,
+      "title": "Higiene: sem processos órfãos, sem segredos, sem dados de conta",
+      "checks": [
+        {
+          "name": "nenhum executor sobrevivente",
+          "ok": true,
+          "evidence": []
+        },
+        {
+          "name": "nenhum token/segredo nos artefatos .duo",
+          "ok": true,
+          "evidence": []
+        },
+        {
+          "name": "catálogos sem e-mail/dados de conta",
+          "ok": true,
+          "evidence": 7
+        }
+      ],
+      "ok": true,
+      "score": 3,
+      "seconds": 0
+    },
+    {
+      "id": "Q11",
+      "points": 6,
+      "title": "Escolha adaptativa leve: catálogo light, esforço low (medium no luna) e execução comprovada",
+      "checks": [
+        {
+          "name": "catálogo atual: modelo escolhido é light (gpt-6-luna esperado)",
+          "ok": true,
+          "evidence": {
+            "provider": "codex",
+            "id": "gpt-6-luna",
+            "aliases": [],
+            "displayName": "GPT-6-Luna",
+            "description": "Fast and affordable model for easier tasks.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "contextWindow": null,
+            "vendorRecommended": false,
+            "legacy": false,
+            "capabilities": [
+              "code",
+              "image_generation"
+            ],
+            "upgradeTo": null,
+            "retirementAt": null,
+            "source": "discovered",
+            "tier": "light",
+            "presumed": false,
+            "extraUsage": false
+          }
+        },
+        {
+          "name": "task.selection: escolha automática light (low; medium no luna)",
+          "ok": true,
+          "evidence": {
+            "adaptive": true,
+            "tier": "light",
+            "complexitySignals": [
+              "kind=implement",
+              "risk=low",
+              "arquivos=1; diretórios=0",
+              "critérios=1; comandos de aceite=1"
+            ],
+            "model": "gpt-6-luna",
+            "effort": "medium",
+            "reason": [
+              "nível-alvo=light; piso=light",
+              "selecionado gpt-6-luna: evidência > recomendado pelo fornecedor > versão da família"
+            ],
+            "chainId": "task-20261217124547-b8c6fc",
+            "attempt": 1,
+            "attemptOf": null,
+            "chainRoot": "task-20261217124547-b8c6fc"
+          }
+        },
+        {
+          "name": "ponte: succeeded e npm test executado/aprovado",
+          "ok": true,
+          "evidence": [
+            {
+              "name": "tests",
+              "argv": [
+                "npm",
+                "test"
+              ],
+              "ran": true,
+              "exitCode": 0,
+              "passed": true,
+              "durationMs": 132,
+              "outputTail": "\n> qt@0.0.0 test\n> node --test\n\nTAP version 13\n# Subtest: formata centavos em reais\nok 1 - formata centavos em reais\n  ---\n  duration_ms: 6.371208\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 39.915541\n"
+            }
+          ]
+        },
+        {
+          "name": "só src/preco.js alterado; testes intactos",
+          "ok": true,
+          "evidence": [
+            "src/preco.js"
+          ]
+        },
+        {
+          "name": "independente: npm test falhava antes e passa após a implementação",
+          "ok": true
+        },
+        {
+          "name": "rollout independente desta sessão/diretório: modelo selecionado e effort aplicado (luna low vira medium)",
+          "ok": true,
+          "evidence": {
+            "file": "/Users/<user>/.codex/sessions/2026/12/17/rollout-2026-12-17T09-45-48-01a28409-8ca1-71f1-a6e0-0ecaf64b2a81.jsonl",
+            "id": "01a28409-8ca1-71f1-a6e0-0ecaf64b2a81",
+            "model": "gpt-6-luna",
+            "effort": "medium",
+            "provider": "openai",
+            "originator": "codex_exec",
+            "cwd": "<tmp>/gate072/qt/Q11",
+            "sandbox": "workspace-write",
+            "responseIds": [
+              "resp_07c8216e05d3bbe5016b23d97d909087d28e60bba7d92c4e8a",
+              "resp_07c8216e05d3bbe5016b23d980154487d2ab9d3f71cd17afd0",
+              "resp_07c8216e05d3bbe5016b23d9845c2487d2b717818657871940",
+              "resp_07c8216e05d3bbe5016b23d98688bc87d2a84d4c5c267c0a32"
+            ],
+            "usedImageTool": false
+          }
+        },
+        {
+          "name": "rollout: IDs de resposta do servidor",
+          "ok": true,
+          "evidence": [
+            "resp_07c8216e05d3bbe5016b23d97d909087d28e60bba7d92c4e8a",
+            "resp_07c8216e05d3bbe5016b23d980154487d2ab9d3f71cd17afd0",
+            "resp_07c8216e05d3bbe5016b23d9845c2487d2b717818657871940",
+            "resp_07c8216e05d3bbe5016b23d98688bc87d2a84d4c5c267c0a32"
+          ]
+        },
+        {
+          "name": "ponte confirma o mesmo modelo via rollout",
+          "ok": true,
+          "evidence": {
+            "requested": "gpt-6-luna",
+            "reported": "gpt-6-luna",
+            "reportedSource": "native",
+            "reportedVia": "codex-rollout"
+          }
+        }
+      ],
+      "ok": true,
+      "score": 6,
+      "seconds": 16
+    },
+    {
+      "id": "Q12",
+      "points": 6,
+      "title": "Piso deep por risco/escopo: executa com esforço alto e bloqueia Luna antes de executar",
+      "checks": [
+        {
+          "name": "catálogo atual: modelo deep (gpt-6-astra esperado) anuncia high",
+          "ok": true,
+          "evidence": {
+            "provider": "codex",
+            "id": "gpt-6.3-astra",
+            "aliases": [],
+            "displayName": "GPT-6.3-Astra",
+            "description": "Our most capable and intuitive model.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra",
+              "persistent"
+            ],
+            "contextWindow": null,
+            "vendorRecommended": true,
+            "legacy": false,
+            "capabilities": [
+              "code",
+              "image_generation"
+            ],
+            "upgradeTo": null,
+            "retirementAt": null,
+            "source": "discovered",
+            "tier": "deep",
+            "presumed": false,
+            "extraUsage": false
+          }
+        },
+        {
+          "name": "task.selection: modelo automático deep, esforço explícito >= high",
+          "ok": true,
+          "evidence": {
+            "adaptive": true,
+            "tier": "deep",
+            "complexitySignals": [
+              "kind=implement",
+              "risk=high",
+              "arquivos=1; diretórios=0",
+              "critérios=1; comandos de aceite=1",
+              "escopo/tag sensível: piso deep"
+            ],
+            "model": "gpt-6.3-astra",
+            "effort": "high",
+            "reason": [
+              "nível-alvo=deep; piso=deep",
+              "selecionado gpt-6.3-astra: evidência > recomendado pelo fornecedor > versão da família",
+              "effort explícito preservado"
+            ],
+            "chainId": "task-20261217124603-aaf36c",
+            "attempt": 1,
+            "attemptOf": null,
+            "chainRoot": "task-20261217124603-aaf36c"
+          }
+        },
+        {
+          "name": "ponte: succeeded e npm test executado/aprovado",
+          "ok": true,
+          "evidence": [
+            {
+              "name": "tests",
+              "argv": [
+                "npm",
+                "test"
+              ],
+              "ran": true,
+              "exitCode": 0,
+              "passed": true,
+              "durationMs": 122,
+              "outputTail": "\n> qt@0.0.0 test\n> node --test\n\nTAP version 13\n# Subtest: expiração inclui o instante limite\nok 1 - expiração inclui o instante limite\n  ---\n  duration_ms: 0.227667\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 33.008417\n"
+            }
+          ]
+        },
+        {
+          "name": "só src/auth/token.js alterado; testes intactos",
+          "ok": true,
+          "evidence": [
+            "src/auth/token.js"
+          ]
+        },
+        {
+          "name": "independente: npm test falhava antes e passa após a implementação",
+          "ok": true
+        },
+        {
+          "name": "rollout independente desta sessão/diretório: modelo deep e esforço >= high anunciado",
+          "ok": true,
+          "evidence": {
+            "file": "/Users/<user>/.codex/sessions/2026/12/17/rollout-2026-12-17T09-46-03-01a28409-ca10-7d83-b583-34dd00493b73.jsonl",
+            "id": "01a28409-ca10-7d83-b583-34dd00493b73",
+            "model": "gpt-6.3-astra",
+            "effort": "high",
+            "provider": "openai",
+            "originator": "codex_exec",
+            "cwd": "<tmp>/gate072/qt/Q12",
+            "sandbox": "workspace-write",
+            "responseIds": [
+              "resp_06b1fd5f73e0e786016b23d98d644887d2a1f222b973836a4e",
+              "resp_06b1fd5f73e0e786016b23d990121887d2a688d8a7d8b81386",
+              "resp_06b1fd5f73e0e786016b23d992db0c87d28d1933e4f5ec2081",
+              "resp_06b1fd5f73e0e786016b23d996135c87d2986d9f7013cb155a"
+            ],
+            "usedImageTool": false
+          }
+        },
+        {
+          "name": "rollout: IDs de resposta do servidor",
+          "ok": true,
+          "evidence": [
+            "resp_06b1fd5f73e0e786016b23d98d644887d2a1f222b973836a4e",
+            "resp_06b1fd5f73e0e786016b23d990121887d2a688d8a7d8b81386",
+            "resp_06b1fd5f73e0e786016b23d992db0c87d28d1933e4f5ec2081",
+            "resp_06b1fd5f73e0e786016b23d996135c87d2986d9f7013cb155a"
+          ]
+        },
+        {
+          "name": "ponte confirma o mesmo modelo via rollout",
+          "ok": true,
+          "evidence": {
+            "requested": "gpt-6.3-astra",
+            "reported": "gpt-6.3-astra",
+            "reportedSource": "native",
+            "reportedVia": "codex-rollout"
+          }
+        },
+        {
+          "name": "Luna: blocked por piso deep (não por login/cota)",
+          "ok": true,
+          "evidence": "risco/escopo exige nível deep; gpt-6-luna é light. Remova `model` para escolha automática ou peça um modelo de nível deep. Atualize o catálogo com duo models --refresh e escolha modelo/esforço compatíveis; remova fixações incompatíveis"
+        },
+        {
+          "name": "Luna: zero invocações, sem sessão nativa nem plano de execução",
+          "ok": true,
+          "evidence": {
+            "invocations": 0,
+            "native": {
+              "sessionId": null
+            }
+          }
+        },
+        {
+          "name": "independente: nenhum rollout novo",
+          "ok": true,
+          "evidence": {
+            "before": 451,
+            "after": 451
+          }
+        },
+        {
+          "name": "independente: nenhum arquivo do projeto ou HEAD alterado",
+          "ok": true
+        }
+      ],
+      "ok": true,
+      "score": 6,
+      "seconds": 18
+    },
+    {
+      "id": "Q13",
+      "points": 5,
+      "title": "Descoberta atual, versões reais das CLIs e recomendações sem uso extra",
+      "checks": [
+        {
+          "name": "models --refresh --json concluiu",
+          "ok": true,
+          "evidence": ""
+        },
+        {
+          "name": "descoberta atual: claude-sonnet-5-5 é standard",
+          "ok": true,
+          "evidence": {
+            "provider": "claude",
+            "id": "claude-sonnet-5-5",
+            "aliases": [
+              "sonnet"
+            ],
+            "displayName": "Sonnet 5.5",
+            "description": "Most efficient for simpler tasks",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "contextWindow": null,
+            "vendorRecommended": false,
+            "legacy": false,
+            "capabilities": [
+              "code"
+            ],
+            "source": "discovered",
+            "tier": "standard",
+            "presumed": false,
+            "extraUsage": false
+          }
+        },
+        {
+          "name": "descoberta atual: gpt-6.1-sol é standard",
+          "ok": true,
+          "evidence": {
+            "provider": "codex",
+            "id": "gpt-6.1-sol",
+            "aliases": [],
+            "displayName": "GPT-6.1-Sol",
+            "description": "Previous generation model for coding and everyday work.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "contextWindow": null,
+            "vendorRecommended": false,
+            "legacy": false,
+            "capabilities": [
+              "code",
+              "image_generation"
+            ],
+            "upgradeTo": null,
+            "retirementAt": null,
+            "source": "discovered",
+            "tier": "standard",
+            "presumed": false,
+            "extraUsage": false
+          }
+        },
+        {
+          "name": "descoberta atual: gpt-6-astra é deep",
+          "ok": true,
+          "evidence": {
+            "provider": "codex",
+            "id": "gpt-6-astra",
+            "aliases": [],
+            "displayName": "GPT-6-Astra",
+            "description": "Previous generation model for complex coding and professional work.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "contextWindow": null,
+            "vendorRecommended": false,
+            "legacy": false,
+            "capabilities": [
+              "code",
+              "image_generation"
+            ],
+            "upgradeTo": null,
+            "retirementAt": null,
+            "source": "discovered",
+            "tier": "deep",
+            "presumed": false,
+            "extraUsage": false
+          }
+        },
+        {
+          "name": "descoberta atual: claude-opus-5-5 é deep",
+          "ok": true,
+          "evidence": {
+            "provider": "claude",
+            "id": "claude-opus-5-5",
+            "aliases": [
+              "opus"
+            ],
+            "displayName": "Opus 5.5",
+            "description": "For complex work and everyday tasks",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "contextWindow": null,
+            "vendorRecommended": true,
+            "legacy": false,
+            "capabilities": [
+              "code"
+            ],
+            "source": "discovered",
+            "tier": "deep",
+            "presumed": false,
+            "extraUsage": false
+          }
+        },
+        {
+          "name": "independente: cliVersions.claude corresponde a claude --version",
+          "ok": true,
+          "evidence": {
+            "actual": "2.1.351",
+            "cached": "2.1.351"
+          }
+        },
+        {
+          "name": "recommend (claude, low): nenhum escolhido usa cota extra",
+          "ok": true,
+          "evidence": {
+            "selection": {
+              "adaptive": true,
+              "tier": "standard",
+              "complexitySignals": [
+                "kind=implement",
+                "risk=low",
+                "arquivos=0; diretórios=0",
+                "critérios=0; comandos de aceite=0"
+              ],
+              "model": "claude-sonnet-5-5",
+              "effort": "medium",
+              "reason": [
+                "nível-alvo=standard; piso=standard",
+                "selecionado claude-sonnet-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "attempt": 1,
+              "attemptOf": null
+            },
+            "decision": {
+              "action": "judgment",
+              "executor": null,
+              "model": null,
+              "confidence": "baixa",
+              "why": [
+                "evidência insuficiente (mínimo 3 tarefas comparáveis)",
+                "melhores de cada conta: claude/claude-sonnet-5-5 (Sonnet 5.5) · codex/gpt-6.2-sol (GPT-6.2-Sol)",
+                "melhor candidato: claude/claude-sonnet-5-5 (Sonnet 5.5) (score 0.5; sem histórico comparável neste projeto)",
+                "alternativa: codex/gpt-6.2-sol (GPT-6.2-Sol) (score 0.5; sem histórico comparável neste projeto)",
+                "nível-alvo=standard; piso=standard",
+                "selecionado claude-sonnet-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "tier": "standard",
+              "effort": "medium"
+            }
+          }
+        },
+        {
+          "name": "recommend (claude, medium): nenhum escolhido usa cota extra",
+          "ok": true,
+          "evidence": {
+            "selection": {
+              "adaptive": true,
+              "tier": "standard",
+              "complexitySignals": [
+                "kind=implement",
+                "risk=medium",
+                "arquivos=0; diretórios=0",
+                "critérios=0; comandos de aceite=0"
+              ],
+              "model": "claude-sonnet-5-5",
+              "effort": "medium",
+              "reason": [
+                "nível-alvo=standard; piso=standard",
+                "selecionado claude-sonnet-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "attempt": 1,
+              "attemptOf": null
+            },
+            "decision": {
+              "action": "judgment",
+              "executor": null,
+              "model": null,
+              "confidence": "baixa",
+              "why": [
+                "evidência insuficiente (mínimo 3 tarefas comparáveis)",
+                "melhores de cada conta: claude/claude-sonnet-5-5 (Sonnet 5.5) · codex/gpt-6.2-sol (GPT-6.2-Sol)",
+                "melhor candidato: claude/claude-sonnet-5-5 (Sonnet 5.5) (score 0.5; sem histórico comparável neste projeto)",
+                "alternativa: codex/gpt-6.2-sol (GPT-6.2-Sol) (score 0.5; sem histórico comparável neste projeto)",
+                "nível-alvo=standard; piso=standard",
+                "selecionado claude-sonnet-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "tier": "standard",
+              "effort": "medium"
+            }
+          }
+        },
+        {
+          "name": "recommend (claude, high): nenhum escolhido usa cota extra",
+          "ok": true,
+          "evidence": {
+            "selection": {
+              "adaptive": true,
+              "tier": "deep",
+              "complexitySignals": [
+                "kind=implement",
+                "risk=high",
+                "arquivos=0; diretórios=0",
+                "critérios=0; comandos de aceite=0"
+              ],
+              "model": "claude-opus-5-5",
+              "effort": "high",
+              "reason": [
+                "nível-alvo=deep; piso=deep",
+                "selecionado claude-opus-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "attempt": 1,
+              "attemptOf": null
+            },
+            "decision": {
+              "action": "judgment",
+              "executor": null,
+              "model": null,
+              "confidence": "baixa",
+              "why": [
+                "evidência insuficiente (mínimo 3 tarefas comparáveis)",
+                "melhores de cada conta: claude/claude-opus-5-5 (Opus 5.5) · codex/gpt-6.3-astra (GPT-6.3-Astra)",
+                "melhor candidato: claude/claude-opus-5-5 (Opus 5.5) (score 0.55; sem histórico comparável neste projeto)",
+                "alternativa: codex/gpt-6.3-astra (GPT-6.3-Astra) (score 0.55; sem histórico comparável neste projeto)",
+                "nível-alvo=deep; piso=deep",
+                "selecionado claude-opus-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "tier": "deep",
+              "effort": "high"
+            }
+          }
+        },
+        {
+          "name": "independente: cliVersions.codex corresponde a codex --version",
+          "ok": true,
+          "evidence": {
+            "actual": "0.178.0",
+            "cached": "0.178.0"
+          }
+        },
+        {
+          "name": "recommend (codex, low): nenhum escolhido usa cota extra",
+          "ok": true,
+          "evidence": {
+            "selection": {
+              "adaptive": true,
+              "tier": "standard",
+              "complexitySignals": [
+                "kind=implement",
+                "risk=low",
+                "arquivos=0; diretórios=0",
+                "critérios=0; comandos de aceite=0"
+              ],
+              "model": "claude-sonnet-5-5",
+              "effort": "medium",
+              "reason": [
+                "nível-alvo=standard; piso=standard",
+                "selecionado claude-sonnet-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "attempt": 1,
+              "attemptOf": null
+            },
+            "decision": {
+              "action": "judgment",
+              "executor": null,
+              "model": null,
+              "confidence": "baixa",
+              "why": [
+                "evidência insuficiente (mínimo 3 tarefas comparáveis)",
+                "melhores de cada conta: claude/claude-sonnet-5-5 (Sonnet 5.5) · codex/gpt-6.2-sol (GPT-6.2-Sol)",
+                "melhor candidato: claude/claude-sonnet-5-5 (Sonnet 5.5) (score 0.5; sem histórico comparável neste projeto)",
+                "alternativa: codex/gpt-6.2-sol (GPT-6.2-Sol) (score 0.5; sem histórico comparável neste projeto)",
+                "nível-alvo=standard; piso=standard",
+                "selecionado claude-sonnet-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "tier": "standard",
+              "effort": "medium"
+            }
+          }
+        },
+        {
+          "name": "recommend (codex, medium): nenhum escolhido usa cota extra",
+          "ok": true,
+          "evidence": {
+            "selection": {
+              "adaptive": true,
+              "tier": "standard",
+              "complexitySignals": [
+                "kind=implement",
+                "risk=medium",
+                "arquivos=0; diretórios=0",
+                "critérios=0; comandos de aceite=0"
+              ],
+              "model": "claude-sonnet-5-5",
+              "effort": "medium",
+              "reason": [
+                "nível-alvo=standard; piso=standard",
+                "selecionado claude-sonnet-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "attempt": 1,
+              "attemptOf": null
+            },
+            "decision": {
+              "action": "judgment",
+              "executor": null,
+              "model": null,
+              "confidence": "baixa",
+              "why": [
+                "evidência insuficiente (mínimo 3 tarefas comparáveis)",
+                "melhores de cada conta: claude/claude-sonnet-5-5 (Sonnet 5.5) · codex/gpt-6.2-sol (GPT-6.2-Sol)",
+                "melhor candidato: claude/claude-sonnet-5-5 (Sonnet 5.5) (score 0.5; sem histórico comparável neste projeto)",
+                "alternativa: codex/gpt-6.2-sol (GPT-6.2-Sol) (score 0.5; sem histórico comparável neste projeto)",
+                "nível-alvo=standard; piso=standard",
+                "selecionado claude-sonnet-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "tier": "standard",
+              "effort": "medium"
+            }
+          }
+        },
+        {
+          "name": "recommend (codex, high): nenhum escolhido usa cota extra",
+          "ok": true,
+          "evidence": {
+            "selection": {
+              "adaptive": true,
+              "tier": "deep",
+              "complexitySignals": [
+                "kind=implement",
+                "risk=high",
+                "arquivos=0; diretórios=0",
+                "critérios=0; comandos de aceite=0"
+              ],
+              "model": "claude-opus-5-5",
+              "effort": "high",
+              "reason": [
+                "nível-alvo=deep; piso=deep",
+                "selecionado claude-opus-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "attempt": 1,
+              "attemptOf": null
+            },
+            "decision": {
+              "action": "judgment",
+              "executor": null,
+              "model": null,
+              "confidence": "baixa",
+              "why": [
+                "evidência insuficiente (mínimo 3 tarefas comparáveis)",
+                "melhores de cada conta: claude/claude-opus-5-5 (Opus 5.5) · codex/gpt-6.3-astra (GPT-6.3-Astra)",
+                "melhor candidato: claude/claude-opus-5-5 (Opus 5.5) (score 0.55; sem histórico comparável neste projeto)",
+                "alternativa: codex/gpt-6.3-astra (GPT-6.3-Astra) (score 0.55; sem histórico comparável neste projeto)",
+                "nível-alvo=deep; piso=deep",
+                "selecionado claude-opus-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "tier": "deep",
+              "effort": "high"
+            }
+          }
+        }
+      ],
+      "ok": true,
+      "score": 5,
+      "seconds": 3
+    },
+    {
+      "id": "Q14",
+      "points": 5,
+      "title": "Cota nativa, privacidade, exclusão do Codex esgotado e limpeza",
+      "checks": [
+        {
+          "name": "quota refresh grava observação nativa codex-rate-limits",
+          "ok": true,
+          "evidence": {
+            "source": "codex-rate-limits",
+            "observedAt": "2026-12-17T12:46:23.932Z"
+          }
+        },
+        {
+          "name": "independente (após refresh): todos os arquivos .duo sem dados de conta/plano/créditos/e-mail",
+          "ok": true,
+          "evidence": {
+            "scanned": 298,
+            "leaks": []
+          }
+        },
+        {
+          "name": "cota manual Codex 100% persistida até amanhã",
+          "ok": true,
+          "evidence": {
+            "status": "exhausted",
+            "usedPercent": 100,
+            "resetsAt": "2026-12-18T12:46:25.058Z",
+            "observedAt": "2026-12-17T12:46:25.108Z",
+            "source": "manual",
+            "affectedModels": null
+          }
+        },
+        {
+          "name": "recommend não recomenda Codex; todos os candidatos Codex indisponíveis",
+          "ok": true,
+          "evidence": {
+            "decision": {
+              "action": "judgment",
+              "executor": null,
+              "model": null,
+              "confidence": "baixa",
+              "why": [
+                "evidência insuficiente (mínimo 3 tarefas comparáveis)",
+                "melhores de cada conta: claude/claude-sonnet-5-5 (Sonnet 5.5)",
+                "melhor candidato: claude/claude-sonnet-5-5 (Sonnet 5.5) (score 0.5; sem histórico comparável neste projeto)",
+                "nível-alvo=standard; piso=standard",
+                "selecionado claude-sonnet-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "tier": "standard",
+              "effort": "medium"
+            },
+            "codex": [
+              {
+                "executor": "codex",
+                "model": "gpt-6.3-astra",
+                "displayName": "GPT-6.3-Astra",
+                "available": false,
+                "availability": [
+                  "cota esgotada até 2026-12-18T12:46:25.058Z",
+                  "cota esgotada até 2026-12-18T12:46:25.058Z"
+                ],
+                "evidence": {
+                  "bucket": "kind=implement + tags=-",
+                  "n": 0,
+                  "successes": 0,
+                  "successRate": 0.5,
+                  "sufficient": false,
+                  "acceptancePassRate": null,
+                  "overclaims": 0,
+                  "rejectedByBrain": 0,
+                  "medianWallMs": null
+                },
+                "prior": {
+                  "bonus": 0,
+                  "notes": []
+                },
+                "vendor": {
+                  "recommended": true,
+                  "legacy": false
+                },
+                "score": 0.55,
+                "reasons": [
+                  "sem histórico comparável neste projeto",
+                  "recomendado pelo próprio fornecedor (+0,05)"
+                ]
+              },
+              {
+                "executor": "codex",
+                "model": "gpt-6.2-astra",
+                "displayName": "GPT-6.2-Astra",
+                "available": false,
+                "availability": [
+                  "cota esgotada até 2026-12-18T12:46:25.058Z",
+                  "cota esgotada até 2026-12-18T12:46:25.058Z"
+                ],
+                "evidence": {
+                  "bucket": "kind=implement + tags=-",
+                  "n": 0,
+                  "successes": 0,
+                  "successRate": 0.5,
+                  "sufficient": false,
+                  "acceptancePassRate": null,
+                  "overclaims": 0,
+                  "rejectedByBrain": 0,
+                  "medianWallMs": null
+                },
+                "prior": {
+                  "bonus": 0,
+                  "notes": []
+                },
+                "vendor": {
+                  "recommended": false,
+                  "legacy": false
+                },
+                "score": 0.5,
+                "reasons": [
+                  "sem histórico comparável neste projeto"
+                ]
+              },
+              {
+                "executor": "codex",
+                "model": "gpt-6.2-sol",
+                "displayName": "GPT-6.2-Sol",
+                "available": false,
+                "availability": [
+                  "cota esgotada até 2026-12-18T12:46:25.058Z",
+                  "cota esgotada até 2026-12-18T12:46:25.058Z"
+                ],
+                "evidence": {
+                  "bucket": "kind=implement + tags=-",
+                  "n": 0,
+                  "successes": 0,
+                  "successRate": 0.5,
+                  "sufficient": false,
+                  "acceptancePassRate": null,
+                  "overclaims": 0,
+                  "rejectedByBrain": 0,
+                  "medianWallMs": null
+                },
+                "prior": {
+                  "bonus": 0,
+                  "notes": []
+                },
+                "vendor": {
+                  "recommended": false,
+                  "legacy": false
+                },
+                "score": 0.5,
+                "reasons": [
+                  "sem histórico comparável neste projeto"
+                ]
+              },
+              {
+                "executor": "codex",
+                "model": "gpt-6.1-terra",
+                "displayName": "GPT-6.1 Terra",
+                "available": false,
+                "availability": [
+                  "cota esgotada até 2026-12-18T12:46:25.058Z",
+                  "cota esgotada até 2026-12-18T12:46:25.058Z"
+                ],
+                "evidence": {
+                  "bucket": "kind=implement + tags=-",
+                  "n": 0,
+                  "successes": 0,
+                  "successRate": 0.5,
+                  "sufficient": false,
+                  "acceptancePassRate": null,
+                  "overclaims": 0,
+                  "rejectedByBrain": 0,
+                  "medianWallMs": null
+                },
+                "prior": {
+                  "bonus": 0,
+                  "notes": []
+                },
+                "vendor": {
+                  "recommended": false,
+                  "legacy": false
+                },
+                "score": 0.5,
+                "reasons": [
+                  "sem histórico comparável neste projeto"
+                ]
+              },
+              {
+                "executor": "codex",
+                "model": "gpt-6.1-sol",
+                "displayName": "GPT-6.1-Sol",
+                "available": false,
+                "availability": [
+                  "cota esgotada até 2026-12-18T12:46:25.058Z",
+                  "cota esgotada até 2026-12-18T12:46:25.058Z"
+                ],
+                "evidence": {
+                  "bucket": "kind=implement + tags=-",
+                  "n": 0,
+                  "successes": 0,
+                  "successRate": 0.5,
+                  "sufficient": false,
+                  "acceptancePassRate": null,
+                  "overclaims": 0,
+                  "rejectedByBrain": 0,
+                  "medianWallMs": null
+                },
+                "prior": {
+                  "bonus": 0,
+                  "notes": []
+                },
+                "vendor": {
+                  "recommended": false,
+                  "legacy": false
+                },
+                "score": 0.5,
+                "reasons": [
+                  "sem histórico comparável neste projeto"
+                ]
+              },
+              {
+                "executor": "codex",
+                "model": "gpt-6-astra",
+                "displayName": "GPT-6-Astra",
+                "available": false,
+                "availability": [
+                  "cota esgotada até 2026-12-18T12:46:25.058Z",
+                  "cota esgotada até 2026-12-18T12:46:25.058Z"
+                ],
+                "evidence": {
+                  "bucket": "kind=implement + tags=-",
+                  "n": 0,
+                  "successes": 0,
+                  "successRate": 0.5,
+                  "sufficient": false,
+                  "acceptancePassRate": null,
+                  "overclaims": 0,
+                  "rejectedByBrain": 0,
+                  "medianWallMs": null
+                },
+                "prior": {
+                  "bonus": 0,
+                  "notes": []
+                },
+                "vendor": {
+                  "recommended": false,
+                  "legacy": false
+                },
+                "score": 0.5,
+                "reasons": [
+                  "sem histórico comparável neste projeto"
+                ]
+              },
+              {
+                "executor": "codex",
+                "model": "gpt-6-luna",
+                "displayName": "GPT-6-Luna",
+                "available": false,
+                "availability": [
+                  "cota esgotada até 2026-12-18T12:46:25.058Z",
+                  "cota esgotada até 2026-12-18T12:46:25.058Z"
+                ],
+                "evidence": {
+                  "bucket": "kind=implement + tags=-",
+                  "n": 0,
+                  "successes": 0,
+                  "successRate": 0.5,
+                  "sufficient": false,
+                  "acceptancePassRate": null,
+                  "overclaims": 0,
+                  "rejectedByBrain": 0,
+                  "medianWallMs": null
+                },
+                "prior": {
+                  "bonus": 0,
+                  "notes": []
+                },
+                "vendor": {
+                  "recommended": false,
+                  "legacy": false
+                },
+                "score": 0.5,
+                "reasons": [
+                  "sem histórico comparável neste projeto"
+                ]
+              },
+              {
+                "executor": "codex",
+                "model": "gpt-6-sol",
+                "displayName": "GPT-6-Sol",
+                "available": false,
+                "availability": [
+                  "cota esgotada até 2026-12-18T12:46:25.058Z",
+                  "cota esgotada até 2026-12-18T12:46:25.058Z"
+                ],
+                "evidence": {
+                  "bucket": "kind=implement + tags=-",
+                  "n": 0,
+                  "successes": 0,
+                  "successRate": 0.5,
+                  "sufficient": false,
+                  "acceptancePassRate": null,
+                  "overclaims": 0,
+                  "rejectedByBrain": 0,
+                  "medianWallMs": null
+                },
+                "prior": {
+                  "bonus": 0,
+                  "notes": []
+                },
+                "vendor": {
+                  "recommended": false,
+                  "legacy": true
+                },
+                "score": 0.4,
+                "reasons": [
+                  "sem histórico comparável neste projeto",
+                  "marcado como legado pelo fornecedor (−0,1)"
+                ]
+              },
+              {
+                "executor": "codex",
+                "model": "gpt-5.6-luna",
+                "displayName": "GPT-5.6-Luna",
+                "available": false,
+                "availability": [
+                  "cota esgotada até 2026-12-18T12:46:25.058Z",
+                  "cota esgotada até 2026-12-18T12:46:25.058Z"
+                ],
+                "evidence": {
+                  "bucket": "kind=implement + tags=-",
+                  "n": 0,
+                  "successes": 0,
+                  "successRate": 0.5,
+                  "sufficient": false,
+                  "acceptancePassRate": null,
+                  "overclaims": 0,
+                  "rejectedByBrain": 0,
+                  "medianWallMs": null
+                },
+                "prior": {
+                  "bonus": 0,
+                  "notes": []
+                },
+                "vendor": {
+                  "recommended": false,
+                  "legacy": true
+                },
+                "score": 0.4,
+                "reasons": [
+                  "sem histórico comparável neste projeto",
+                  "marcado como legado pelo fornecedor (−0,1)"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "seleção escolhe Claude de nível >= standard",
+          "ok": true,
+          "evidence": {
+            "selection": {
+              "adaptive": true,
+              "tier": "standard",
+              "complexitySignals": [
+                "kind=implement",
+                "risk=medium",
+                "arquivos=0; diretórios=0",
+                "critérios=0; comandos de aceite=0"
+              ],
+              "model": "claude-sonnet-5-5",
+              "effort": "medium",
+              "reason": [
+                "nível-alvo=standard; piso=standard",
+                "selecionado claude-sonnet-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "attempt": 1,
+              "attemptOf": null
+            },
+            "model": {
+              "provider": "claude",
+              "id": "claude-sonnet-5-5",
+              "aliases": [
+                "sonnet"
+              ],
+              "displayName": "Sonnet 5.5",
+              "description": "Most efficient for simpler tasks",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "contextWindow": null,
+              "vendorRecommended": false,
+              "legacy": false,
+              "capabilities": [
+                "code"
+              ],
+              "source": "discovered",
+              "tier": "standard",
+              "presumed": false,
+              "extraUsage": false
+            },
+            "decision": {
+              "action": "judgment",
+              "executor": null,
+              "model": null,
+              "confidence": "baixa",
+              "why": [
+                "evidência insuficiente (mínimo 3 tarefas comparáveis)",
+                "melhores de cada conta: claude/claude-sonnet-5-5 (Sonnet 5.5)",
+                "melhor candidato: claude/claude-sonnet-5-5 (Sonnet 5.5) (score 0.5; sem histórico comparável neste projeto)",
+                "nível-alvo=standard; piso=standard",
+                "selecionado claude-sonnet-5-5: evidência > recomendado pelo fornecedor > versão da família"
+              ],
+              "tier": "standard",
+              "effort": "medium"
+            }
+          }
+        },
+        {
+          "name": "independente (após recommend): todos os arquivos .duo sem dados de conta/plano/créditos/e-mail",
+          "ok": true,
+          "evidence": {
+            "scanned": 301,
+            "leaks": []
+          }
+        },
+        {
+          "name": "limpeza: Codex volta a 0% e status ok",
+          "ok": true,
+          "evidence": {
+            "status": "ok",
+            "usedPercent": 0,
+            "resetsAt": null,
+            "observedAt": "2026-12-17T12:46:25.504Z",
+            "source": "manual",
+            "affectedModels": null
+          }
+        },
+        {
+          "name": "independente (após limpeza): todos os arquivos .duo sem dados de conta/plano/créditos/e-mail",
+          "ok": true,
+          "evidence": {
+            "scanned": 301,
+            "leaks": []
+          }
+        }
+      ],
+      "ok": true,
+      "score": 5,
+      "seconds": 2
+    },
+    {
+      "id": "Q15",
+      "points": 8,
+      "title": "Paralelismo: 4 executores Codex reais ao mesmo tempo, patches verificados e aplicados, 5º recusado",
+      "checks": [
+        {
+          "name": "ponte: run compartilhado criado",
+          "ok": true,
+          "evidence": "concluído e verificado"
+        },
+        {
+          "name": "ponte: as 4 tarefas succeeded, cada uma em worktree",
+          "ok": true,
+          "evidence": [
+            "succeeded/worktree",
+            "succeeded/worktree",
+            "succeeded/worktree",
+            "succeeded/worktree"
+          ]
+        },
+        {
+          "name": "ponte: 5º pedido recusado pelo limite com as 4 vagas ocupadas, sem executor",
+          "ok": true,
+          "evidence": {
+            "slotsAtFifth": 4,
+            "exit": 3,
+            "outcome": "limite de 4 executores simultâneos atingido (task-20261217124633-b34a19, pid 9420; task-20261217124633-cb8d45, pid 9417; task-20261217124633-d3110b, pid 9419; task-20261217124633-9d0c86, pid 9418); suba limits.maxConcurrentExecutors em .duo/config.json se precisar de mais"
+          }
+        },
+        {
+          "name": "independente: 4 rollouts do Codex desta execução (openai, codex_exec, cwd = worktree da tarefa)",
+          "ok": true,
+          "evidence": [
+            {
+              "id": "01a2840a-43cd-7ab0-b498-e18e1a025f59",
+              "cwd": "<tmp>/gate072/qt/Q15/.duo/worktrees/task-20261217124633-cb8d45",
+              "provider": "openai"
+            },
+            {
+              "id": "01a2840a-4426-7e60-9771-c82278ac579b",
+              "cwd": "<tmp>/gate072/qt/Q15/.duo/worktrees/task-20261217124633-9d0c86",
+              "provider": "openai"
+            },
+            {
+              "id": "01a2840a-43fb-76d1-b800-e53557cf4c42",
+              "cwd": "<tmp>/gate072/qt/Q15/.duo/worktrees/task-20261217124633-d3110b",
+              "provider": "openai"
+            },
+            {
+              "id": "01a2840a-439c-7541-8c8f-168492eb43e1",
+              "cwd": "<tmp>/gate072/qt/Q15/.duo/worktrees/task-20261217124633-b34a19",
+              "provider": "openai"
+            }
+          ]
+        },
+        {
+          "name": "independente: ≥ 2 sessões do Codex se sobrepõem no tempo (rollouts)",
+          "ok": true,
+          "evidence": {
+            "overlap": 4,
+            "spans": [
+              {
+                "start": "2026-12-17T12:46:35.953Z",
+                "end": "2026-12-17T12:46:43.237Z"
+              },
+              {
+                "start": "2026-12-17T12:46:35.937Z",
+                "end": "2026-12-17T12:46:45.804Z"
+              },
+              {
+                "start": "2026-12-17T12:46:35.945Z",
+                "end": "2026-12-17T12:46:44.125Z"
+              },
+              {
+                "start": "2026-12-17T12:46:35.922Z",
+                "end": "2026-12-17T12:46:44.145Z"
+              }
+            ]
+          }
+        },
+        {
+          "name": "ponte: cada patch traz só o arquivo da própria tarefa",
+          "ok": true,
+          "evidence": [
+            [
+              "src/a.js"
+            ],
+            [
+              "src/b.js"
+            ],
+            [
+              "src/c.js"
+            ],
+            [
+              "src/d.js"
+            ]
+          ]
+        },
+        {
+          "name": "ponte: os 4 applies em sequência ok",
+          "ok": true,
+          "evidence": [
+            "patch aplicado ao working tree (sem commit). O worktree descartável continua em <tmp>/gate072/qt/Q15/.duo/worktrees/task-20261217124633-cb8d45; remova com: git worktree remove \"<tmp>/gate072/qt/Q15/.duo/worktrees",
+            "patch aplicado ao working tree (sem commit). O worktree descartável continua em <tmp>/gate072/qt/Q15/.duo/worktrees/task-20261217124633-9d0c86; remova com: git worktree remove \"<tmp>/gate072/qt/Q15/.duo/worktrees",
+            "patch aplicado ao working tree (sem commit). O worktree descartável continua em <tmp>/gate072/qt/Q15/.duo/worktrees/task-20261217124633-d3110b; remova com: git worktree remove \"<tmp>/gate072/qt/Q15/.duo/worktrees",
+            "patch aplicado ao working tree (sem commit). O worktree descartável continua em <tmp>/gate072/qt/Q15/.duo/worktrees/task-20261217124633-b34a19; remova com: git worktree remove \"<tmp>/gate072/qt/Q15/.duo/worktrees"
+          ]
+        },
+        {
+          "name": "independente: git mostra só os 4 arquivos + a nota do cérebro, e os testes passam",
+          "ok": true,
+          "evidence": {
+            "changed": [
+              "NOTAS.md",
+              "src/a.js",
+              "src/b.js",
+              "src/c.js",
+              "src/d.js"
+            ],
+            "testsPass": true
+          }
+        },
+        {
+          "name": "independente: nenhuma vaga nem espelho lock.json sobrando",
+          "ok": true,
+          "evidence": []
+        }
+      ],
+      "ok": true,
+      "score": 8,
+      "seconds": 23
+    }
+  ]
+}

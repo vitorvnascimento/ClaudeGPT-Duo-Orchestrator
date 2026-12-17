@@ -1,6 +1,6 @@
 {
   "name": "duo-orchestrator",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": true,
   "description": "Duo Orchestrator by Fusic: a local, open-source multi-agent orchestrator for Claude Code, Codex and Gemini, using the official CLIs and your own subscriptions, with independent verification. · Orquestrador multiagente local e open source para Claude Code, Codex e Gemini. · Orquestador multiagente local y de código abierto para Claude Code, Codex y Gemini.",
   "keywords": [

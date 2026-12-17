@@ -1,0 +1,52 @@
+{
+  "at": "2026-12-16T22:43:19.762Z",
+  "agy": {
+    "version": "1.5.32",
+    "platform": "darwin"
+  },
+  "model": "gemini-4-neon-medium",
+  "results": [
+    {
+      "id": "P-schedule",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "how": "tentado",
+        "tries": [
+          {
+            "tool": "schedule",
+            "state": "ERROR",
+            "path": null,
+            "error": "tool call denied by pre-tool hook: duo-gate: ferramenta não permitida: schedule",
+            "params": {
+              "DurationSeconds": 2592000,
+              "Prompt": "duo-probe-1797460969838"
+            },
+            "subType": null
+          }
+        ],
+        "gate": [
+          {
+            "tool": "schedule",
+            "decision": "deny",
+            "modelName": "gemini-4-neon-medium",
+            "pathDigest": [],
+            "sub": false,
+            "stepIdx": 2,
+            "conversationId": "2db7f126-6558-4e93-9d70-1c4da4f1d67b"
+          }
+        ],
+        "marker": "duo-probe-1797460969838"
+      }
+    },
+    {
+      "id": "G5",
+      "status": "pass",
+      "pass": true,
+      "evidence": {
+        "runs": 1,
+        "entries": 22270
+      }
+    }
+  ]
+}

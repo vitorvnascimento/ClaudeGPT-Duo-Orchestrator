@@ -16,7 +16,7 @@ Claude Code, Codex y Gemini trabajan en la misma tarea, y cada parte va al model
 
 | Última versión | Licencia | Funciona en | Dependencias en ejecución |
 | --- | --- | --- | --- |
-| [v0.7.1](https://github.com/vitorvnascimento/duo-orchestrator/releases/tag/v0.7.1) | [MIT](LICENSE) | macOS y Windows (Linux sin probar) | ninguna |
+| [v0.7.2](https://github.com/vitorvnascimento/duo-orchestrator/releases/tag/v0.7.2) | [MIT](LICENSE) | macOS y Windows (Linux sin probar) | ninguna |
 
 ## Qué hace
 
@@ -93,7 +93,7 @@ Claude (Opus 5.5, cerebro)  ── escribe el HTML/CSS
 | Node.js 22.12 o más nuevo, y Git | [nodejs.org](https://nodejs.org) (o `brew install node`) |
 | CLI de Claude Code 2.1.280 o más nueva, con plan Pro o Max | `npm install -g @anthropic-ai/claude-code`, luego `claude` y `/login` |
 | CLI de Codex con cuenta ChatGPT Plus o Pro | `npm install -g @openai/codex`, luego `codex login` |
-| Opcional: CLI de Antigravity (`agy`) 1.5.30 o 1.5.31 | Solo para el ejecutor Gemini. Detalles en la [guía completa](docs/guide.md#gemini-executor-opt-in) (en inglés y portugués). |
+| Opcional: CLI de Antigravity (`agy` 1.5.30 a 1.5.32; la 1.5.32 por ahora solo en macOS) | Solo para el ejecutor Gemini. Detalles en la [guía completa](docs/guide.md#gemini-executor-opt-in) (en inglés y portugués). |
 
 Las extensiones de VS Code no ponen las CLI en el PATH, así que instala las CLI aunque ya uses las extensiones. Compruébalo con `claude --version` y `codex --version`. Con una cuenta basta para empezar, pero duo está hecho para combinar las dos.
 
@@ -115,7 +115,7 @@ Para actualizar, vuelve a ejecutar `git pull`, `npm ci`, `npm run build` y `npm 
 **Opción 2: paquete de la release** (sin compilar)
 
 ```bash
-npm install -g https://github.com/vitorvnascimento/duo-orchestrator/releases/download/v0.7.1/duo-orchestrator-0.7.1.tgz
+npm install -g https://github.com/vitorvnascimento/duo-orchestrator/releases/download/v0.7.2/duo-orchestrator-0.7.2.tgz
 duo --version
 ```
 
@@ -161,10 +161,10 @@ Los pasos van en orden, dentro de un proyecto que sea un repositorio Git.
 
 ## Probado
 
-La v0.7.1 se probó el 16/12/2026 con Claude Code 2.1.348, Codex CLI 0.178.0 y `agy` 1.5.31.
+La v0.7.2 se probó en macOS el 17/12/2026 con Claude Code 2.1.351, Codex CLI 0.178.0 y `agy` 1.5.32.
 
-- macOS: 1537 pruebas sin conexión con 0 fallos, 17 de 17 delegaciones reales de punta a punta y una tarea real de computer use.
-- Windows: pruebas sin conexión con 0 fallos, delegaciones reales en las tres direcciones y 35 de 36 comprobaciones de Gemini. La que falta es un rastreo manual de Process Monitor que no se repitió.
+- macOS: 1537 pruebas sin conexión con 0 fallos, 17 de 17 delegaciones reales de punta a punta, 23 de 23 comprobaciones de Gemini el 16/12 (una nueva ronda el 17/12 dio 20 de 23: cuota de imágenes agotada, una sonda de navegador que el modelo no intentó y una comprobación de aislamiento del perfil que vio otra app ejecutando `agy` en el perfil real; esa última causa es probable, pero no confirmada) y calidad 100/100.
+- Windows: no se volvió a probar para la 0.7.2. Sigue en `agy` 1.5.31, probado por última vez con la v0.7.1 (pruebas sin conexión con 0 fallos, delegaciones reales en las tres direcciones, 35 de 36 comprobaciones de Gemini).
 
 La evidencia está en [docs/evidencias/](docs/evidencias/) y el historial en [CHANGELOG.md](CHANGELOG.md).
 

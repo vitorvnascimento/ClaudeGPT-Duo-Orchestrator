@@ -1,0 +1,10 @@
+# npm test, macOS, final 0.7.2 code (2026-12-17)
+# tests 1537
+# suites 153
+# pass 1536
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 1
+# duration_ms 595953.443583
+exit=0
